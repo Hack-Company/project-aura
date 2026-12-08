@@ -19,6 +19,12 @@ class AudioRouteSource implements ContextSource {
     AudioDeviceType.hearingAid,
   };
 
+  /// Bluetooth LE Audio earbuds (e.g. Galaxy Buds 3 on Android 13+) report
+  /// TYPE_BLE_HEADSET (26), which audio_session decodes as `unknown`:
+  /// an unknown output is never the built-in speaker, so count it too.
+  static bool isPersonalOutput(AudioDevice d) =>
+      _personal.contains(d.type) || d.type == AudioDeviceType.unknown;
+
   @override
   SignalKind get kind => SignalKind.audioRoute;
 
@@ -30,7 +36,7 @@ class AudioRouteSource implements ContextSource {
     final session = await AudioSession.instance;
     Future<ContextSignal> current() async {
       final outs = await session.getDevices(includeInputs: false);
-      final earbuds = outs.any((d) => _personal.contains(d.type));
+      final earbuds = outs.any(isPersonalOutput);
       return ContextSignal(
         kind: SignalKind.audioRoute,
         at: DateTime.now(),
