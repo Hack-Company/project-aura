@@ -134,4 +134,5 @@ Italia/UE. Gestione tramite RevenueCat (gratis fino a 2.500 $/mese di ricavi) so
 | M5b | Apple Watch (SwiftUI + WatchConnectivity, richiede Mac/account Apple per compilare), ricezione dal Wear OS anche con l'app del telefono in background |
 | M6a ✅ | Primo avvio guidato (5 passi, permessi chiesti solo dopo), impostazioni: livello di ironia e quanto spesso Aura interviene (le emergenze passano sempre), salvate nella memoria cifrata |
 | M6 | Abbonamento (RevenueCat), informative, preparazione store |
-| M7 | Desktop e web (solo nuovi adattatori) |
+| M7 ✅ | Desktop Windows, macOS e Linux dallo stesso codice: chat, memoria cifrata, impostazioni, privacy; voce di sistema su Windows/macOS. Build Linux in CI |
+| M7b | Voce e parola di attivazione su desktop (sherpa-onnx gira già su desktop), web |
