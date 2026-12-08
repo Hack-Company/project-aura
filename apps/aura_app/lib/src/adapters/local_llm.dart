@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:llamadart/llamadart.dart';
@@ -11,10 +12,17 @@ import 'package:llamadart/llamadart.dart';
 import 'model_store.dart';
 
 class LocalLlmClient implements LlmClient {
-  LocalLlmClient(this._models, {this.model = SpeechModel.offlineBrain});
+  LocalLlmClient(
+    this._models, {
+    this.model = SpeechModel.offlineBrain,
+    this.mobile = false,
+  });
 
   final ModelStore _models;
   final SpeechModel model;
+
+  /// Phones: smaller context and shorter answers, to limit memory and heat.
+  final bool mobile;
   Future<LlamaEngine>? _engine;
 
   /// Why the model could not start or answer, for the settings page.
@@ -34,9 +42,17 @@ class LocalLlmClient implements LlmClient {
     final file = await _models.path(model, model.files.first);
     return LlamaEngine.load(
       LlamaModel(ModelSource.path(file)),
-      // Aura only keeps the last 8 turns: 4k tokens of context is plenty
-      // and keeps memory use low on phones.
-      params: const ModelParams(contextSize: 4096),
+      // Aura only keeps the last 8 turns of short spoken answers, so a
+      // small context is enough and keeps memory low. CPU everywhere but
+      // Apple (Metal): GPU drivers on phones and PCs are the usual cause
+      // of crashes, and a model this small runs well on the CPU. Four
+      // threads use the fast cores and leave the rest to the app.
+      params: ModelParams(
+        contextSize: mobile ? 2048 : 4096,
+        device: _apple ? ComputeDevice.auto : ComputeDevice.cpu,
+        numberOfThreads: 4,
+        numberOfThreadsBatch: 4,
+      ),
     );
   }();
 
@@ -83,7 +99,7 @@ class LocalLlmClient implements LlmClient {
       // Spoken answers: no hidden reasoning, it would only add delay.
       enableThinking: false,
       params: GenerationParams(
-        maxTokens: request.maxTokens,
+        maxTokens: mobile && request.maxTokens > 160 ? 160 : request.maxTokens,
         temp: 0.7,
         topP: 0.8,
         topK: 20,
@@ -96,6 +112,8 @@ class LocalLlmClient implements LlmClient {
     }
     yield const LlmDelta('', done: true);
   }
+
+  static bool get _apple => Platform.isMacOS || Platform.isIOS;
 
   Future<void> dispose() async {
     final e = _engine;

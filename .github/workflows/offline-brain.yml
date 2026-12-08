@@ -36,14 +36,21 @@ jobs:
           mkdir -p "$RUNNER_TEMP/brain/models/qwen3.5-2b-q4km"
           curl -sSfL -o "$RUNNER_TEMP/brain/models/qwen3.5-2b-q4km/model.gguf" \
             https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
-          ls -la "$RUNNER_TEMP/brain/models/qwen3.5-2b-q4km"
+          mkdir -p "$RUNNER_TEMP/brain/models/qwen3.5-0.8b-q4km"
+          curl -sSfL -o "$RUNNER_TEMP/brain/models/qwen3.5-0.8b-q4km/model.gguf" \
+            https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf
+          ls -la "$RUNNER_TEMP/brain/models/"*
       - run: flutter pub get
       - name: Ask Aura some questions (Linux, unit test)
         if: runner.os == 'Linux'
         working-directory: apps/aura_app
         env:
           AURA_BRAIN_DIR: ${{ runner.temp }}/brain
-        run: flutter test test/models/offline_brain_test.dart --run-skipped --reporter expanded
+        run: |
+          echo "== PC: Qwen3.5 2B =="
+          flutter test test/models/offline_brain_test.dart --run-skipped --reporter expanded
+          echo "== Telefono: Qwen3.5 0.8B =="
+          AURA_BRAIN_LITE=1 flutter test test/models/offline_brain_test.dart --run-skipped --reporter expanded
       - name: Ask Aura some questions (inside the real desktop app)
         if: runner.os != 'Linux'
         working-directory: apps/aura_app

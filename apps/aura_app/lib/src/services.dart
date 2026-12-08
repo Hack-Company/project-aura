@@ -176,8 +176,12 @@ class AuraServices {
     final cloud = cloudLlm;
     if (brainLlm != null && cloud != null) {
       if (s.brain == BrainEngine.device &&
-          await m.isReady(SpeechModel.offlineBrain)) {
-        final local = _localLlm ??= LocalLlmClient(m);
+          await m.isReady(SpeechModel.brainFor(mobile: _mobile))) {
+        final local = _localLlm ??= LocalLlmClient(
+          m,
+          model: SpeechModel.brainFor(mobile: _mobile),
+          mobile: _mobile,
+        );
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
         brainLlm.use(
@@ -254,6 +258,10 @@ class AuraServices {
 
   /// Starts context sources and the hands-free loop.
   Future<void> start() async {
+    // Phones used the 2B brain before the lite one: free 1.3 GB.
+    if (_mobile) {
+      unawaited(models?.delete(SpeechModel.offlineBrain));
+    }
     await brain.init();
     await applyVoice(await AuraSettings.load(memory));
     // Sequential on purpose: one permission prompt at a time.

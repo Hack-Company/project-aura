@@ -16,7 +16,12 @@ void main() {
   final dir = Platform.environment['AURA_BRAIN_DIR'] ?? '';
 
   test('Aura answers in Italian with her persona, on the device', () async {
-    final llm = LocalLlmClient(ModelStore(root: () async => Directory(dir)));
+    final lite = Platform.environment['AURA_BRAIN_LITE'] == '1';
+    final llm = LocalLlmClient(
+      ModelStore(root: () async => Directory(dir)),
+      model: SpeechModel.brainFor(mobile: lite),
+      mobile: lite,
+    );
     final watch = Stopwatch()..start();
     await llm.warmUp();
     stdout.writeln('Caricamento: ${watch.elapsedMilliseconds} ms');

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'adapters/model_store.dart';
@@ -52,7 +53,11 @@ class _SettingsPageState extends State<SettingsPage> {
       ModelTile(
         key: const Key('model-brain'),
         store: models,
-        model: SpeechModel.offlineBrain,
+        model: SpeechModel.brainFor(
+          mobile:
+              defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS,
+        ),
         description:
             'Ragiono direttamente sul dispositivo: gratis, privato e senza '
             'internet. Un po\' meno brillante del cloud, ma onesta.',
