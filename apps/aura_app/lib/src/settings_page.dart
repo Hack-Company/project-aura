@@ -1,10 +1,24 @@
+import 'dart:async';
+
 import 'package:aura_core/aura_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'adapters/model_store.dart';
+
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.brain, required this.store});
+  const SettingsPage({
+    super.key,
+    required this.brain,
+    required this.store,
+    this.models,
+    this.onVoiceChanged,
+  });
   final AuraBrain brain;
   final MemoryStore store;
+
+  /// On-device models; null hides the voice section (tests, web).
+  final ModelStore? models;
+  final Future<void> Function(AuraSettings)? onVoiceChanged;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -20,9 +34,44 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _update(AuraSettings s) async {
+    final voiceChanged = s.voice != _s?.voice || s.listen != _s?.listen;
     setState(() => _s = s);
     s.applyTo(widget.brain);
     await s.save(widget.store);
+    if (voiceChanged) await widget.onVoiceChanged?.call(s);
+  }
+
+  List<Widget> _voiceSection(BuildContext context, AuraSettings s) {
+    final models = widget.models;
+    if (models == null) return const [];
+    final title = Theme.of(context).textTheme.titleMedium;
+    return [
+      const SizedBox(height: 24),
+      Text('Voce', style: title),
+      ModelTile(
+        key: const Key('model-voice'),
+        store: models,
+        model: SpeechModel.auraVoice,
+        description: 'La voce tutta mia, generata sul telefono, anche offline.',
+        enabled: s.voice == VoiceEngine.aura,
+        onEnabled: (on) => _update(
+          s.copyWith(voice: on ? VoiceEngine.aura : VoiceEngine.system),
+        ),
+      ),
+      const SizedBox(height: 16),
+      Text('Ascolto', style: title),
+      ModelTile(
+        key: const Key('model-listen'),
+        store: models,
+        model: SpeechModel.offlineListening,
+        description:
+            'Capisco quello che dici senza internet e senza mandare audio a nessuno.',
+        enabled: s.listen == ListenEngine.offline,
+        onEnabled: (on) => _update(
+          s.copyWith(listen: on ? ListenEngine.offline : ListenEngine.system),
+        ),
+      ),
+    ];
   }
 
   @override
@@ -49,17 +98,29 @@ class _SettingsPageState extends State<SettingsPage> {
                   onChanged: (v) => _update(s.copyWith(irony: v)),
                 ),
                 const SizedBox(height: 16),
-                Text('Quanto spesso posso intervenire di mia iniziativa',
-                    style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  'Quanto spesso posso intervenire di mia iniziativa',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 const SizedBox(height: 8),
                 SegmentedButton<Chattiness>(
                   segments: const [
-                    ButtonSegment(value: Chattiness.minimal, label: Text('Poco')),
-                    ButtonSegment(value: Chattiness.balanced, label: Text('Il giusto')),
-                    ButtonSegment(value: Chattiness.talkative, label: Text('Spesso')),
+                    ButtonSegment(
+                      value: Chattiness.minimal,
+                      label: Text('Poco'),
+                    ),
+                    ButtonSegment(
+                      value: Chattiness.balanced,
+                      label: Text('Il giusto'),
+                    ),
+                    ButtonSegment(
+                      value: Chattiness.talkative,
+                      label: Text('Spesso'),
+                    ),
                   ],
                   selected: {s.chattiness},
-                  onSelectionChanged: (v) => _update(s.copyWith(chattiness: v.first)),
+                  onSelectionChanged: (v) =>
+                      _update(s.copyWith(chattiness: v.first)),
                 ),
                 const SizedBox(height: 8),
                 const Text(
@@ -67,8 +128,125 @@ class _SettingsPageState extends State<SettingsPage> {
                   'anche con "Poco".',
                   style: TextStyle(color: Colors.white60),
                 ),
+                ..._voiceSection(context, s),
               ],
             ),
+    );
+  }
+}
+
+/// One downloadable model: download with progress, then an on/off switch.
+class ModelTile extends StatefulWidget {
+  const ModelTile({
+    super.key,
+    required this.store,
+    required this.model,
+    required this.description,
+    required this.enabled,
+    required this.onEnabled,
+  });
+
+  final ModelStore store;
+  final SpeechModel model;
+  final String description;
+  final bool enabled;
+  final ValueChanged<bool> onEnabled;
+
+  @override
+  State<ModelTile> createState() => _ModelTileState();
+}
+
+class _ModelTileState extends State<ModelTile> {
+  bool? _ready;
+  ModelProgress? _progress;
+  String? _error;
+  StreamSubscription<ModelProgress>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.isReady(widget.model).then((r) {
+      if (mounted) setState(() => _ready = r);
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  void _download() {
+    setState(() {
+      _error = null;
+      _progress = const ModelProgress('Avvio', -1);
+    });
+    _sub = widget.store
+        .install(widget.model)
+        .listen(
+          (p) => setState(() => _progress = p),
+          onError: (Object e) => setState(() {
+            _progress = null;
+            _error =
+                'Non sono riuscita a scaricarla. Riprova con una rete stabile.';
+          }),
+          onDone: () async {
+            final ok = await widget.store.isReady(widget.model);
+            if (!mounted) return;
+            setState(() {
+              _progress = null;
+              _ready = ok;
+            });
+            if (ok) widget.onEnabled(true);
+          },
+        );
+  }
+
+  Future<void> _remove() async {
+    widget.onEnabled(false);
+    await widget.store.delete(widget.model);
+    if (mounted) setState(() => _ready = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = widget.model;
+    final p = _progress;
+    final muted = const TextStyle(color: Colors.white60);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(m.title),
+          subtitle: Text(widget.description, style: muted),
+          value: widget.enabled && _ready == true,
+          onChanged: _ready == true ? widget.onEnabled : null,
+        ),
+        if (p != null) ...[
+          LinearProgressIndicator(value: p.fraction < 0 ? null : p.fraction),
+          const SizedBox(height: 4),
+          Text(
+            p.fraction < 0
+                ? '${p.stage}…'
+                : '${p.stage}: ${(p.fraction * 100).round()}%',
+            style: muted,
+          ),
+        ] else if (_ready == false)
+          OutlinedButton.icon(
+            key: Key('download-${m.id}'),
+            onPressed: _download,
+            icon: const Icon(Icons.download),
+            label: Text('Scarica (circa ${m.approxMb} MB, meglio in Wi-Fi)'),
+          )
+        else if (_ready == true)
+          TextButton(
+            onPressed: _remove,
+            child: const Text('Elimina dal dispositivo'),
+          ),
+        if (_error != null)
+          Text(_error!, style: const TextStyle(color: Colors.orangeAccent)),
+      ],
     );
   }
 }

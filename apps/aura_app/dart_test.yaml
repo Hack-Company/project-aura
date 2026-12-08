@@ -1,3 +1,5 @@
 tags:
   screenshots:
     skip: "On demand: flutter test test/screenshots --update-goldens --run-skipped"
+  models:
+    skip: "On demand, needs the models: see test/models/speech_models_test.dart"

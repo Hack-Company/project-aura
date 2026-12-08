@@ -85,3 +85,15 @@ class NativeTextToSpeech implements TextToSpeech {
   @override
   Future<void> stop() async => _tts.stop();
 }
+
+/// Placeholder where the OS has no recognizer (Linux): ends at once, so the
+/// loop goes back to standby; the offline model replaces it when installed.
+class NoSpeechToText implements SpeechToText {
+  const NoSpeechToText();
+
+  @override
+  Stream<Transcript> listen({String locale = 'it-IT'}) => const Stream.empty();
+
+  @override
+  Future<void> cancel() async {}
+}
