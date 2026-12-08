@@ -1,0 +1,10 @@
+name: project_aura_workspace
+publish_to: none
+environment:
+  sdk: ^3.10.0
+workspace:
+  - packages/aura_core
+  - packages/aura_cloud
+  - apps/aura_app
+dev_dependencies:
+  lints: ^6.0.0

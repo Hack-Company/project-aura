@@ -1,0 +1,10 @@
+name: aura_core
+description: Aura brain, pure Dart. Domain models, ports (interfaces), orchestration, proactivity policy, persona. No Flutter, no platform code.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.10.0
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.6

@@ -1,0 +1,150 @@
+import 'dart:async';
+
+import 'package:aura_core/aura_core.dart';
+import 'package:flutter/material.dart';
+
+import 'aura_orb.dart';
+import 'services.dart';
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key, required this.services});
+  final AuraServices services;
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final _input = TextEditingController();
+  final _log = <AuraOutput>[];
+  final _subs = <StreamSubscription<Object?>>[];
+  AuraPhase _phase = AuraPhase.idle;
+
+  AuraBrain get _brain => widget.services.brain;
+
+  @override
+  void initState() {
+    super.initState();
+    _subs
+      ..add(_brain.phases.listen((p) => setState(() => _phase = p)))
+      ..add(_brain.outputs.listen((o) => setState(() => _log.add(o))));
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _input.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final text = _input.text;
+    _input.clear();
+    setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
+    await _brain.handleUtterance(text);
+  }
+
+  void _toggleEarbuds(bool v) => setState(
+      () => _brain.estimator.set(_brain.state.copyWith(earbudsConnected: v)));
+
+  Future<void> _demoSignal() => _brain.onSignal(ContextSignal(
+        kind: SignalKind.calendar,
+        at: DateTime.now(),
+        summary: 'Tra 10 minuti hai la call. Ti conviene partire ora.',
+        urgency: 0.85,
+        sensitivity: Sensitivity.low,
+      ));
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 720; // tablet / desktop
+    final orb = Column(mainAxisSize: MainAxisSize.min, children: [
+      AuraOrb(phase: _phase, size: wide ? 240 : 160),
+      const SizedBox(height: 12),
+      Text(_phase.name, style: Theme.of(context).textTheme.labelLarge),
+      if (widget.services.demoMode)
+        const Padding(
+          padding: EdgeInsets.only(top: 4),
+          child: Text('modalità demo', style: TextStyle(color: Colors.white54)),
+        ),
+    ]);
+    final chat = Column(children: [
+      Expanded(
+        child: ListView.builder(
+          padding: const EdgeInsets.all(16),
+          itemCount: _log.length,
+          itemBuilder: (_, i) {
+            final o = _log[i];
+            final mine = o.text.startsWith('› ');
+            return Align(
+              alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+              child: Container(
+                margin: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: mine
+                      ? Colors.white10
+                      : (o.proactive
+                          ? Colors.orange.withValues(alpha: 0.15)
+                          : Colors.indigo.withValues(alpha: 0.25)),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(mine ? o.text.substring(2) : o.text),
+              ),
+            );
+          },
+        ),
+      ),
+      SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _input,
+                onSubmitted: (_) => _send(),
+                decoration: const InputDecoration(
+                    hintText: 'Scrivi ad Aura…', border: OutlineInputBorder()),
+              ),
+            ),
+            IconButton(
+                key: const Key('send'),
+                onPressed: _send,
+                icon: const Icon(Icons.send)),
+          ]),
+        ),
+      ),
+    ]);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('AuraOS'),
+        actions: [
+          IconButton(
+              tooltip: 'Simula un evento',
+              onPressed: _demoSignal,
+              icon: const Icon(Icons.bolt)),
+          Row(children: [
+            const Icon(Icons.headphones, size: 18),
+            Switch(
+                value: _brain.state.earbudsConnected,
+                onChanged: _toggleEarbuds),
+          ]),
+        ],
+      ),
+      body: wide
+          ? Row(children: [
+              Expanded(child: Center(child: orb)),
+              const VerticalDivider(width: 1),
+              Expanded(child: chat),
+            ])
+          : Column(children: [
+              Padding(padding: const EdgeInsets.all(16), child: orb),
+              Expanded(child: chat),
+            ]),
+    );
+  }
+}
