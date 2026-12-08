@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:aura_cloud/aura_cloud.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:record/record.dart';
 
 import 'adapters/audio_devices.dart';
 import 'adapters/device_context.dart';
@@ -45,7 +46,10 @@ class AuraServices {
     this.stt,
     this.systemTts,
     this.systemStt,
-  });
+    EarbudButtonSource? button,
+  }) : _button = button;
+
+  final EarbudButtonSource? _button;
 
   MemoryStore get memory => brain.memory!;
   final AuraBrain brain;
@@ -83,7 +87,6 @@ class AuraServices {
       );
     }
     final button = await EarbudButtonSource.init();
-    await button?.arm();
     final watch = WatchBridge()..attach(brain);
     final systemStt = NativeSpeechToText();
     final stt = SwitchableSpeechToText(systemStt);
@@ -109,6 +112,7 @@ class AuraServices {
       stt: stt,
       systemTts: systemTts,
       systemStt: systemStt,
+      button: button,
     );
   }
 
@@ -193,7 +197,21 @@ class AuraServices {
         // A failing source must never stop Aura from starting.
       }
     }
+    if (voice != null) {
+      try {
+        await configureVoiceSession();
+      } catch (_) {
+        // Desktop / tests: no audio session to configure.
+      }
+    }
     await voice?.start();
+    // Background listening: arm the media session (Android foreground
+    // service with the microphone type) only once the mic is allowed,
+    // otherwise Android 14 refuses to start the service.
+    final button = _button;
+    if (button != null && await AudioRecorder().hasPermission(request: false)) {
+      await button.arm();
+    }
   }
 
   Future<void> dispose() async {

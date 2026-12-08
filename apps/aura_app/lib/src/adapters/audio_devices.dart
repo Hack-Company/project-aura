@@ -47,6 +47,27 @@ class AudioRouteSource implements ContextSource {
   }
 }
 
+/// Audio session for an always-listening assistant: record and play at the
+/// same time, earbuds (Bluetooth) allowed, kept active so iOS lets the wake
+/// word run in the background (UIBackgroundModes: audio).
+Future<void> configureVoiceSession() async {
+  final session = await AudioSession.instance;
+  await session.configure(AudioSessionConfiguration(
+    avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
+    avAudioSessionCategoryOptions: AVAudioSessionCategoryOptions.allowBluetooth |
+        AVAudioSessionCategoryOptions.allowBluetoothA2dp |
+        AVAudioSessionCategoryOptions.mixWithOthers,
+    avAudioSessionMode: AVAudioSessionMode.spokenAudio,
+    androidAudioAttributes: const AndroidAudioAttributes(
+      contentType: AndroidAudioContentType.speech,
+      usage: AndroidAudioUsage.assistant,
+    ),
+    androidAudioFocusGainType: AndroidAudioFocusGainType.gainTransientMayDuck,
+    androidWillPauseWhenDucked: false,
+  ));
+  await session.setActive(true);
+}
+
 /// Earbud tap / play-pause → activation. Uses the OS media session
 /// (MediaSession on Android, remote commands on iOS).
 class EarbudButtonSource extends BaseAudioHandler implements MediaButtonSource {
@@ -71,6 +92,9 @@ class EarbudButtonSource extends BaseAudioHandler implements MediaButtonSource {
   }
 
   /// Mark Aura as the active media app so the OS routes buttons to it.
+  /// On Android this also starts the foreground service (media + microphone)
+  /// that keeps listening with the screen off: call it only once the
+  /// microphone permission is granted, with the app on screen.
   Future<void> arm() async {
     playbackState.add(PlaybackState(
       controls: const [MediaControl.play, MediaControl.pause],
