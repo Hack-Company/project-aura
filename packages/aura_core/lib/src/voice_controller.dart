@@ -48,36 +48,52 @@ class VoiceController {
 
   /// Any activation: wake word, earbud button, screen, watch.
   /// While Aura talks, an activation means "stop and listen to me".
-  Future<void> activate([ActivationSource source = ActivationSource.screen]) async {
+  Future<void> activate([
+    ActivationSource source = ActivationSource.screen,
+  ]) async {
     if (_listening) {
       // Second press while listening = cancel.
       await stt.cancel();
       return;
     }
-    if (brain.phase == AuraPhase.speaking || brain.phase == AuraPhase.thinking) {
+    if (brain.phase == AuraPhase.speaking ||
+        brain.phase == AuraPhase.thinking) {
       await brain.interrupt();
     }
     _listening = true;
     // The microphone is exclusive on most platforms: pause the spotter.
     await wakeWord?.stop();
     String finalText = '';
+    String lastPartial = '';
+    Object? error;
     try {
       brain.setListening(true);
       await for (final t in stt.listen(locale: locale)) {
         _partials.add(t.text);
+        if (t.text.trim().isNotEmpty) lastPartial = t.text;
         if (t.isFinal) {
           finalText = t.text;
           break;
         }
       }
-    } catch (_) {
-      // Recognition errors end the turn silently; the user can retry.
+    } catch (e) {
+      error = e;
     } finally {
       _listening = false;
       brain.setListening(false);
     }
+    // Some recognizers end without a final result: the last partial is
+    // what the user said.
+    if (finalText.trim().isEmpty) finalText = lastPartial;
     if (finalText.trim().isNotEmpty) {
       await brain.handleUtterance(finalText);
+    } else if (source != ActivationSource.wakeWord || error != null) {
+      // Say on screen why nothing happened instead of failing silently.
+      brain.notice(
+        error == null
+            ? 'Non ho sentito nulla. Riprova.'
+            : 'Non ho capito: il riconoscimento vocale ha risposto "$error".',
+      );
     }
     if (_running) await wakeWord?.start();
   }
