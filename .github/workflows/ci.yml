@@ -59,13 +59,17 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - name: Build debug APK (installabile a mano, nessun account Play richiesto)
+      # Release (compiled, fast) build signed with the fixed test key, so it
+      # installs over earlier test builds. The version shows in Settings.
+      - name: Build APK (installabile a mano, nessun account Play richiesto)
         working-directory: apps/aura_app
-        run: flutter build apk --debug --target-platform android-arm64
+        run: >
+          flutter build apk --release --target-platform android-arm64
+          --dart-define=AURA_BUILD="$(date -u +%Y-%m-%d) ${GITHUB_SHA::7}"
       - uses: actions/upload-artifact@v4
         with:
-          name: auraos-debug-apk
-          path: apps/aura_app/build/app/outputs/flutter-apk/app-debug.apk
+          name: auraos-apk
+          path: apps/aura_app/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 14
 
   wear-os:

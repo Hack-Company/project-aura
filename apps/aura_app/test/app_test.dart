@@ -26,6 +26,26 @@ void main() {
       await tester.pump(const Duration(milliseconds: 20));
     }
     expect(find.textContaining('Sono le'), findsOneWidget);
+    expect(find.text('che ore sono'), findsOneWidget, reason: 'heard text');
+  });
+
+  testWidgets('settings: notification categories and build version', (
+    tester,
+  ) async {
+    final services = AuraServices.create(llm: FakeLlm(delay: Duration.zero));
+    await tester.pumpWidget(AuraApp(services: services));
+    expect(find.byTooltip('Simula un evento'), findsNothing);
+    await tester.tap(find.byKey(const Key('settings')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('build-version')), 200);
+    expect(find.text('AuraOS sviluppo'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('notify-categories')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('notify-battery')));
+    await tester.pumpAndSettle();
+    final s = await AuraSettings.load(services.memory);
+    expect(s.muted, {NotifyCategory.battery});
+    expect(services.brain.mutedKinds, contains(SignalKind.battery));
   });
 
   testWidgets('onboarding walks through and lands on home', (tester) async {

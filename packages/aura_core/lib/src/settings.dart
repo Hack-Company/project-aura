@@ -2,6 +2,7 @@
 library;
 
 import 'brain.dart';
+import 'models.dart';
 import 'persona.dart';
 import 'ports.dart';
 import 'proactivity.dart';
@@ -24,6 +25,37 @@ enum ListenEngine { system, offline }
 /// is the lighter one for phones: faster and cooler, less clever.
 enum BrainEngine { cloud, device, deviceLite }
 
+/// Kinds of things Aura may tell you on her own, each one can be turned off
+/// in settings. Emergencies always get through.
+enum NotifyCategory {
+  appointments('Appuntamenti', 'Promemoria del calendario e quando partire', {
+    SignalKind.calendar,
+  }),
+  messages('Messaggi e chiamate', 'Chi ti scrive o ti chiama', {
+    SignalKind.notification,
+    SignalKind.message,
+    SignalKind.email,
+  }),
+  health('Salute', 'Battito, sonno e stress dall\'orologio', {
+    SignalKind.heartRate,
+    SignalKind.hrv,
+    SignalKind.sleep,
+    SignalKind.stress,
+  }),
+  movement('Spostamenti', 'Quando parti, arrivi o sei in movimento', {
+    SignalKind.location,
+    SignalKind.motion,
+  }),
+  battery('Batteria', 'Telefono e orologio quasi scarichi', {
+    SignalKind.battery,
+  });
+
+  const NotifyCategory(this.label, this.description, this.kinds);
+  final String label;
+  final String description;
+  final Set<SignalKind> kinds;
+}
+
 class AuraSettings {
   const AuraSettings({
     this.irony = 0.6,
@@ -32,6 +64,8 @@ class AuraSettings {
     this.voice = VoiceEngine.aura,
     this.listen = ListenEngine.offline,
     this.brain = BrainEngine.device,
+    this.muted = const {},
+    this.permissionsAsked = false,
   });
 
   /// 0 = neutral assistant, 1 = maximum sarcasm.
@@ -42,6 +76,12 @@ class AuraSettings {
   final ListenEngine listen;
   final BrainEngine brain;
 
+  /// Categories Aura must not bring up on her own.
+  final Set<NotifyCategory> muted;
+
+  /// All OS permissions were asked once (first run).
+  final bool permissionsAsked;
+
   static const _prefix = 'settings:';
 
   AuraSettings copyWith({
@@ -51,6 +91,8 @@ class AuraSettings {
     VoiceEngine? voice,
     ListenEngine? listen,
     BrainEngine? brain,
+    Set<NotifyCategory>? muted,
+    bool? permissionsAsked,
   }) => AuraSettings(
     irony: irony ?? this.irony,
     chattiness: chattiness ?? this.chattiness,
@@ -58,6 +100,8 @@ class AuraSettings {
     voice: voice ?? this.voice,
     listen: listen ?? this.listen,
     brain: brain ?? this.brain,
+    muted: muted ?? this.muted,
+    permissionsAsked: permissionsAsked ?? this.permissionsAsked,
   );
 
   InterventionPolicy get policy => switch (chattiness) {
@@ -77,7 +121,8 @@ class AuraSettings {
   void applyTo(AuraBrain brain) {
     brain
       ..persona = Persona(ironyLevel: irony)
-      ..policy = policy;
+      ..policy = policy
+      ..mutedKinds = {for (final c in muted) ...c.kinds};
   }
 
   static Future<AuraSettings> load(MemoryStore store) async {
@@ -97,6 +142,11 @@ class AuraSettings {
       brain:
           BrainEngine.values.asNameMap()[all['${_prefix}brain']] ??
           BrainEngine.device,
+      muted: {
+        for (final n in (all['${_prefix}muted'] ?? '').split(','))
+          ?NotifyCategory.values.asNameMap()[n],
+      },
+      permissionsAsked: all['${_prefix}permissionsAsked'] == 'true',
     );
   }
 
@@ -107,5 +157,7 @@ class AuraSettings {
     await store.remember('${_prefix}voice', voice.name);
     await store.remember('${_prefix}listen', listen.name);
     await store.remember('${_prefix}brain', brain.name);
+    await store.remember('${_prefix}muted', muted.map((c) => c.name).join(','));
+    await store.remember('${_prefix}permissionsAsked', '$permissionsAsked');
   }
 }

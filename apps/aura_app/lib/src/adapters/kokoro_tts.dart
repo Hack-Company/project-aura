@@ -89,11 +89,9 @@ class KokoroTextToSpeech implements TextToSpeech {
     if (gen != _generation || audio.samples.isEmpty) return;
     final dir = await getTemporaryDirectory();
     final file = '${dir.path}/aura-$gen.wav';
-    so.writeWave(
-      filename: file,
-      samples: audio.samples,
-      sampleRate: audio.sampleRate,
-    );
+    // Pure Dart: sherpa's own writer needs its bindings initialized in this
+    // isolate, which only the worker does (silent voice on Android).
+    await File(file).writeAsBytes(wavBytes(audio.samples, audio.sampleRate));
     final done = _playing = Completer<void>();
     final sub = _player.onPlayerComplete.listen((_) {
       if (!done.isCompleted) done.complete();
@@ -208,4 +206,73 @@ class KokoroWorker {
       out.send('$e');
     }
   }
+}
+
+/// Speaks with [primary]; on an error or a stall, says the sentence with
+/// [fallback] and reports why once.
+class FallbackTextToSpeech implements TextToSpeech {
+  FallbackTextToSpeech(
+    this.primary,
+    this.fallback, {
+    this.onError,
+    this.timeout = const Duration(seconds: 25),
+  });
+  final TextToSpeech primary;
+  final TextToSpeech fallback;
+  final void Function(Object error)? onError;
+  final Duration timeout;
+  bool _reported = false;
+
+  @override
+  Future<void> speak(String sentence, {required OutputChannel channel}) async {
+    try {
+      await primary.speak(sentence, channel: channel).timeout(timeout);
+    } catch (e) {
+      await primary.stop();
+      if (!_reported) {
+        _reported = true;
+        onError?.call(e is TimeoutException ? 'troppo lenta' : e);
+      }
+      await fallback.speak(sentence, channel: channel);
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    await primary.stop();
+    await fallback.stop();
+  }
+}
+
+/// 16-bit PCM mono WAV from float samples (-1..1).
+Uint8List wavBytes(Float32List samples, int sampleRate) {
+  final n = samples.length;
+  final b = ByteData(44 + n * 2);
+  void tag(int at, String s) {
+    for (var i = 0; i < 4; i++) {
+      b.setUint8(at + i, s.codeUnitAt(i));
+    }
+  }
+
+  tag(0, 'RIFF');
+  b.setUint32(4, 36 + n * 2, Endian.little);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  b.setUint32(16, 16, Endian.little);
+  b.setUint16(20, 1, Endian.little); // PCM
+  b.setUint16(22, 1, Endian.little); // mono
+  b.setUint32(24, sampleRate, Endian.little);
+  b.setUint32(28, sampleRate * 2, Endian.little);
+  b.setUint16(32, 2, Endian.little);
+  b.setUint16(34, 16, Endian.little);
+  tag(36, 'data');
+  b.setUint32(40, n * 2, Endian.little);
+  for (var i = 0; i < n; i++) {
+    b.setInt16(
+      44 + i * 2,
+      (samples[i].clamp(-1.0, 1.0) * 32767).round(),
+      Endian.little,
+    );
+  }
+  return b.buffer.asUint8List();
 }

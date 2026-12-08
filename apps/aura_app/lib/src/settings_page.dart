@@ -163,11 +163,93 @@ class _SettingsPageState extends State<SettingsPage> {
                   'anche con "Poco".',
                   style: TextStyle(color: Colors.white60),
                 ),
+                const SizedBox(height: 8),
+                ListTile(
+                  key: const Key('notify-categories'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.notifications_outlined),
+                  title: const Text('Notifiche'),
+                  subtitle: Text(
+                    s.muted.isEmpty
+                        ? 'Tutte attive'
+                        : '${NotifyCategory.values.length - s.muted.length} '
+                              'di ${NotifyCategory.values.length} attive',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => NotifyCategoriesPage(
+                        initial: s.muted,
+                        onChanged: (muted) =>
+                            _update(_s!.copyWith(muted: muted)),
+                      ),
+                    ),
+                  ),
+                ),
                 ..._voiceSection(context, s),
+                const SizedBox(height: 32),
+                Center(
+                  child: Text(
+                    'AuraOS $auraBuild',
+                    key: const Key('build-version'),
+                    style: const TextStyle(color: Colors.white38),
+                  ),
+                ),
               ],
             ),
     );
   }
+}
+
+/// Build stamp passed by CI with --dart-define=AURA_BUILD (date and commit).
+const auraBuild = String.fromEnvironment(
+  'AURA_BUILD',
+  defaultValue: 'sviluppo',
+);
+
+/// Which kinds of things Aura may bring up on her own.
+class NotifyCategoriesPage extends StatefulWidget {
+  const NotifyCategoriesPage({
+    super.key,
+    required this.initial,
+    required this.onChanged,
+  });
+  final Set<NotifyCategory> initial;
+  final Future<void> Function(Set<NotifyCategory>) onChanged;
+
+  @override
+  State<NotifyCategoriesPage> createState() => _NotifyCategoriesPageState();
+}
+
+class _NotifyCategoriesPageState extends State<NotifyCategoriesPage> {
+  late final _muted = {...widget.initial};
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Notifiche')),
+    body: ListView(
+      children: [
+        for (final c in NotifyCategory.values)
+          SwitchListTile(
+            key: Key('notify-${c.name}'),
+            title: Text(c.label),
+            subtitle: Text(c.description),
+            value: !_muted.contains(c),
+            onChanged: (on) {
+              setState(() => on ? _muted.remove(c) : _muted.add(c));
+              widget.onChanged({..._muted});
+            },
+          ),
+        const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text(
+            'Le emergenze passano sempre, anche dalle categorie spente.',
+            style: TextStyle(color: Colors.white60),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// One downloadable model: download with progress, then an on/off switch.

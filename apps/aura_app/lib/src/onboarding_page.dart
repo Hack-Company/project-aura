@@ -28,7 +28,7 @@ const _steps = [
   _Step(Icons.mic_none, 'Chiamami per nome.',
       'Di\' "Aura", tocca gli auricolari o l\'orologio. La parola di attivazione viene riconosciuta sul telefono: l\'audio non esce mai.'),
   _Step(Icons.event_note, 'Cosa mi serve sapere.',
-      'Calendario, posizione, battito e sonno dall\'orologio e, su Android, chi ti scrive. Ti chiederò i permessi uno alla volta: puoi dire di no a qualsiasi cosa.'),
+      'Calendario, posizione, battito e sonno dall\'orologio e, su Android, chi ti scrive. Appena tocchi "Iniziamo" ti chiedo tutti i permessi, uno dopo l\'altro: puoi dire di no a qualsiasi cosa.'),
   _Step(Icons.shield_outlined, 'I tuoi dati restano tuoi.',
       'Quello che ricordo è cifrato sul telefono. Al cloud arrivano solo domande anonimizzate, mai salute, posizione o messaggi. Puoi vedere, esportare e cancellare tutto da "I miei dati".'),
 ];

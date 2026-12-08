@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:aura_cloud/aura_cloud.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
 import 'adapters/audio_devices.dart';
@@ -208,8 +209,25 @@ class AuraServices {
       if (s.voice == VoiceEngine.aura &&
           await m.isReady(SpeechModel.auraVoice)) {
         final k = _auraTts ??= KokoroTextToSpeech(m);
-        await tts!.use(k);
-        unawaited(k.warmUp().catchError((Object _) => tts!.use(systemTts!)));
+        // If Aura's voice fails or stalls, the system voice says it instead
+        // and the reason shows on screen: never silence.
+        await tts!.use(
+          FallbackTextToSpeech(
+            k,
+            systemTts!,
+            onError: (e) => brain.notice(
+              'La mia voce non è partita ($e): uso quella del telefono.',
+            ),
+          ),
+        );
+        unawaited(
+          k.warmUp().catchError((Object e) {
+            brain.notice(
+              'La mia voce non si carica ($e): uso quella del telefono.',
+            );
+            return tts!.use(systemTts!);
+          }),
+        );
       } else {
         await tts!.use(systemTts!);
       }
@@ -280,10 +298,51 @@ class AuraServices {
     return null;
   }
 
+  /// First run: every OS permission Aura uses, asked once, one at a time.
+  /// The notification access (Android) is a system page, so it comes last.
+  Future<void> _askAllPermissions() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      for (final p in [
+        Permission.microphone,
+        Permission.notification,
+        Permission.bluetoothConnect,
+        Permission.calendarFullAccess,
+        Permission.locationWhenInUse,
+        Permission.activityRecognition,
+      ]) {
+        try {
+          await p.request();
+        } catch (_) {}
+      }
+    } else {
+      // iOS and desktop: each plugin asks for its own permission.
+      try {
+        await AudioRecorder().hasPermission();
+      } catch (_) {}
+    }
+    if (!_mobile) return;
+    try {
+      await HealthSource().isAvailable(); // Health Connect / HealthKit sheet
+    } catch (_) {}
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        if (!await AndroidNotificationSource().isAvailable()) {
+          await AndroidNotificationSource.requestPermission();
+        }
+      } catch (_) {}
+    }
+  }
+
   /// Starts context sources and the hands-free loop.
   Future<void> start() async {
     await brain.init();
-    await applyVoice(await AuraSettings.load(memory));
+    var settings = await AuraSettings.load(memory);
+    if (!settings.permissionsAsked && !kIsWeb) {
+      await _askAllPermissions();
+      settings = settings.copyWith(permissionsAsked: true);
+      await settings.save(memory);
+    }
+    await applyVoice(settings);
     // Sequential on purpose: one permission prompt at a time.
     for (final source in contextSources) {
       try {

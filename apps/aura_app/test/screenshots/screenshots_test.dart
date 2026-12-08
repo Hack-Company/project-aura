@@ -77,7 +77,13 @@ void main() {
 
       await say('che ore sono');
       await say('domani mi serve l\'ombrello?');
-      await t.tap(find.byTooltip('Simula un evento'));
+      await s.brain.onSignal(ContextSignal(
+        kind: SignalKind.calendar,
+        at: DateTime.now(),
+        summary: 'Tra 10 minuti hai la call. Ti conviene partire ora.',
+        urgency: 0.85,
+        sensitivity: Sensitivity.low,
+      ));
       await _settle(t);
       await expectLater(
           find.byType(AuraApp), matchesGoldenFile('out/$name-1-home.png'));
