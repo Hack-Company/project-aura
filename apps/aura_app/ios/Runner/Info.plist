@@ -26,8 +26,18 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Aura legge il calendario per avvisarti in tempo dei tuoi impegni. I dati restano sul dispositivo.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Aura legge il calendario per avvisarti in tempo dei tuoi impegni. I dati restano sul dispositivo.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Aura legge battito e sonno dal tuo orologio per adattare quando e come parlarti. I dati sanitari non lasciano mai il dispositivo.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Aura usa la posizione per capire se sei in viaggio e parlarti solo quando è sicuro. La posizione non lascia il dispositivo.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Aura usa il microfono per sentire la parola di attivazione e le tue richieste. L'audio della parola di attivazione resta sul dispositivo.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Aura usa i sensori di movimento per capire se stai camminando o guidando.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Aura trascrive le tue richieste vocali per poterti rispondere.</string>
 	<key>UIApplicationSceneManifest</key>

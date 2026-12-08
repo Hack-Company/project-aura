@@ -127,7 +127,8 @@ Italia/UE. Gestione tramite RevenueCat (gratis fino a 2.500 $/mese di ricavi) so
 | M2 ✅ | Ciclo vocale a mani libere (`VoiceController`), parola "Aura" on-device (sherpa-onnx), STT/TTS dei motori del sistema in italiano, rilevamento auricolari, tasto auricolari (MediaSession / comandi remoti iOS) |
 | M2b | Voce originale di Aura (TTS sherpa-onnx), STT sherpa offline, ascolto in background (servizio in primo piano Android), modello parola chiave dedicato |
 | M3 ✅ | Gateway in Dart (`gateway/`): auth, limite richieste, streaming SSE, prompt caching, log dei soli token; pronto per Cloud Run Milano. Manca solo il deploy con account e chiave |
-| M4 | Sorgenti dati: calendario, posizione, salute, notifiche (Android), email; memoria cifrata; pannello privacy |
+| M4 ✅ | Sorgenti dati: calendario, batteria, movimento (dalla velocità GPS, posizione mai salvata), battito e sonno (HealthKit/Health Connect), notifiche di messaggi e chiamate (solo Android, nessun testo dei messaggi). Logica in `aura_core/advisors.dart`, adattatori in `apps/aura_app/lib/src/adapters/device_context.dart` |
+| M4b | Memoria cifrata, pannello "I miei dati", email via OAuth, entitlement HealthKit (richiede account Apple) |
 | M5 | App Apple Watch e Wear OS |
 | M6 | Abbonamento, onboarding, permessi, informative; preparazione store |
 | M7 | Desktop e web (solo nuovi adattatori) |

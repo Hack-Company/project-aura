@@ -1,6 +1,7 @@
 /// Aura brain: platform independent core of AuraOS.
 library;
 
+export 'src/advisors.dart';
 export 'src/brain.dart';
 export 'src/models.dart';
 export 'src/persona.dart';
