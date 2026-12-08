@@ -1,9 +1,7 @@
 name: Desktop builds (Windows, macOS)
-# Only on push to main and manual trigger: Windows (2x) and macOS (10x)
-# runner minutes are expensive on private repos, so never on pull requests.
+# Manual trigger only: Windows (2x) and macOS (10x) runner minutes are
+# expensive on private repos and used up the free monthly quota.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 concurrency:
   group: desktop-${{ github.ref }}
