@@ -6,5 +6,6 @@ workspace:
   - packages/aura_core
   - packages/aura_cloud
   - apps/aura_app
+  - gateway
 dev_dependencies:
   lints: ^6.0.0

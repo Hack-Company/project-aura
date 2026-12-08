@@ -27,6 +27,9 @@ jobs:
       - name: Cloud client
         working-directory: packages/aura_cloud
         run: dart analyze --fatal-infos && dart test
+      - name: Gateway
+        working-directory: gateway
+        run: dart analyze --fatal-infos && dart test
       - name: App
         working-directory: apps/aura_app
         run: flutter analyze && flutter test

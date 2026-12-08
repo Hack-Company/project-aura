@@ -1,0 +1,13 @@
+name: aura_gateway
+description: Hack Company EU gateway for Aura. Authenticates subscriptions, rate limits, streams the cloud model. Stores no conversation content.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.10.0
+dependencies:
+  http: ^1.2.0
+  shelf: ^1.4.3
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.6
