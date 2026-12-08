@@ -45,6 +45,14 @@ private fun AuraWatchFace() {
     val phase by AuraLink.phase.collectAsState()
     val scope = rememberCoroutineScope()
     val activity = androidx.compose.ui.platform.LocalContext.current
+    AuraWatchScreen(text, phase) {
+        scope.launch { runCatching { AuraLink.activate(activity) } }
+    }
+}
+
+/** Stateless screen, also rendered by the screenshot test. */
+@androidx.compose.runtime.Composable
+internal fun AuraWatchScreen(text: String, phase: String, onTap: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().background(Color(0xFF0B0D17)).padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -55,7 +63,7 @@ private fun AuraWatchFace() {
                 .size(72.dp)
                 .clip(CircleShape)
                 .background(phaseColor(phase))
-                .clickable { scope.launch { runCatching { AuraLink.activate(activity) } } },
+                .clickable(onClick = onTap),
         )
         Text(
             text = text,

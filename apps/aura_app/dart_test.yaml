@@ -1,0 +1,3 @@
+tags:
+  screenshots:
+    skip: "On demand: flutter test test/screenshots --update-goldens --run-skipped"
