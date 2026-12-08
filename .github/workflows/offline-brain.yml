@@ -6,6 +6,7 @@ on:
     paths:
       - apps/aura_app/lib/src/adapters/local_llm.dart
       - apps/aura_app/test/models/offline_brain_test.dart
+      - apps/aura_app/integration_test/**
       - packages/aura_core/lib/src/persona.dart
       - .github/workflows/offline-brain.yml
   workflow_dispatch:
@@ -30,25 +31,34 @@ jobs:
           channel: stable
           cache: true
       - name: Download the model (same file the app downloads)
+        if: runner.os == 'Linux'
         run: |
           mkdir -p "$RUNNER_TEMP/brain/models/qwen3.5-2b-q4km"
           curl -sSfL -o "$RUNNER_TEMP/brain/models/qwen3.5-2b-q4km/model.gguf" \
             https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
           ls -la "$RUNNER_TEMP/brain/models/qwen3.5-2b-q4km"
       - run: flutter pub get
-      - name: Ask Aura some questions
+      - name: Ask Aura some questions (Linux, unit test)
+        if: runner.os == 'Linux'
         working-directory: apps/aura_app
         env:
           AURA_BRAIN_DIR: ${{ runner.temp }}/brain
         run: flutter test test/models/offline_brain_test.dart --run-skipped --reporter expanded
+      - name: Ask Aura some questions (inside the real desktop app)
+        if: runner.os != 'Linux'
+        working-directory: apps/aura_app
+        run: >
+          flutter test integration_test/offline_brain_test.dart
+          -d ${{ runner.os == 'Windows' && 'windows' || 'macos' }}
+          --reporter expanded
       - name: Native libraries bundled in the release app (Windows)
-        if: runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         working-directory: apps/aura_app
         run: |
           flutter build windows --release
           ls -la build/windows/x64/runner/Release/
       - name: Native libraries bundled in the release app (macOS)
-        if: runner.os == 'macOS'
+        if: always() && runner.os == 'macOS'
         working-directory: apps/aura_app
         run: |
           flutter build macos --release
