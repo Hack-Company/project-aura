@@ -6,30 +6,47 @@ library;
 import 'dart:async';
 
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 class NativeSpeechToText implements SpeechToText {
   final _engine = stt.SpeechToText();
   bool _ready = false;
+  StreamController<Transcript>? _out;
 
   @override
   Stream<Transcript> listen({String locale = 'it-IT'}) {
     final out = StreamController<Transcript>();
     Future<void> run() async {
+      // The plugin keeps the first callbacks it was initialized with, so
+      // they forward to whichever listen() is current.
+      _out = out;
       _ready = _ready ||
           await _engine.initialize(
-            onError: (_) => out.isClosed ? null : out.close(),
+            onError: (e) {
+              final o = _out;
+              if (o == null || o.isClosed) return;
+              o.addError(e.errorMsg);
+              o.close();
+            },
             onStatus: (s) {
-              if ((s == 'done' || s == 'notListening') && !out.isClosed) {
-                // Let a pending final result arrive first.
-                Future<void>.delayed(const Duration(milliseconds: 300), () {
-                  if (!out.isClosed) out.close();
+              final o = _out;
+              if (o == null || o.isClosed) return;
+              if (s == 'done') {
+                o.close();
+              } else if (s == 'notListening') {
+                // On some phones (Samsung) the final result arrives well
+                // after the mic closes: wait for it, 'done' usually ends
+                // this earlier.
+                Future<void>.delayed(const Duration(seconds: 3), () {
+                  if (!o.isClosed) o.close();
                 });
               }
             },
           );
       if (!_ready) {
+        out.addError('riconoscimento vocale non disponibile su questo telefono');
         await out.close();
         return;
       }
@@ -63,9 +80,20 @@ class NativeTextToSpeech implements TextToSpeech {
   final String language;
   final _tts = FlutterTts();
   bool _ready = false;
+  static const _googleTts = 'com.google.android.tts';
 
   Future<void> _init() async {
     if (_ready) return;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      // Samsung phones default to their own engine, often without Italian:
+      // prefer Google's when installed.
+      try {
+        final engines = await _tts.getEngines;
+        if (engines is List && engines.contains(_googleTts)) {
+          await _tts.setEngine(_googleTts);
+        }
+      } catch (_) {}
+    }
     await _tts.setLanguage(language);
     await _tts.setSpeechRate(0.52);
     await _tts.setPitch(1.0);

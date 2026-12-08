@@ -43,7 +43,7 @@ class IntentRouter {
     (RegExp(r'\bche or[ae] (sono|è)'), LocalIntent.time),
     (RegExp(r'\bche (giorno|data) è'), LocalIntent.date),
     (
-      RegExp(r'\b(parla|usa)\b.*\b(ad alta voce|vivavoce|altoparlante)\b'),
+      RegExp(r'\b(parla|usa|attiva|accendi)\b.*\b(ad alta voce|vivavoce|altoparlante)\b'),
       LocalIntent.speakerOn
     ),
     (

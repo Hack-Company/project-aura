@@ -206,6 +206,10 @@ class AuraBrain {
     return [...signals, ...facts].join('; ');
   }
 
+  /// A short on-screen note (never spoken), e.g. why listening failed.
+  void notice(String text) =>
+      _outputs.add(AuraOutput(text, OutputChannel.silent));
+
   Future<void> _say(String text, int gen) async {
     _history.add(Turn(TurnRole.aura, text, at: clock.now()));
     await _speakSentence(text, gen);
