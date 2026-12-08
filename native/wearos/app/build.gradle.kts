@@ -6,7 +6,9 @@ plugins {
 android {
     // Same applicationId as the phone app: required by the Wearable Data Layer.
     namespace = "com.hackcompany.aura_app.wear"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.hackcompany.aura_app"
@@ -24,8 +26,17 @@ android {
     }
 }
 
+// Stable releases only: "latest.release" alone also picks alphas.
+configurations.all {
+    resolutionStrategy.componentSelection.all {
+        if (Regex("(?i)(alpha|beta|rc|dev)").containsMatchIn(candidate.version)) {
+            reject("pre-release")
+        }
+    }
+}
+
 dependencies {
-    // Pinned after the first CI resolution (see .github/workflows/ci.yml).
+    // Resolved versions are printed by CI; pin them once stable.
     implementation(platform("androidx.compose:compose-bom:latest.release"))
     implementation("androidx.activity:activity-compose:latest.release")
     implementation("androidx.wear.compose:compose-material3:latest.release")
