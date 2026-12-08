@@ -21,6 +21,12 @@ const _gateway = String.fromEnvironment('AURA_GATEWAY');
 /// Test token until subscriptions (M6): --dart-define=AURA_TOKEN=...
 const _token = String.fromEnvironment('AURA_TOKEN', defaultValue: 'dev');
 
+bool get _desktop =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.linux);
+
 bool get _mobile =>
     !kIsWeb &&
     (defaultTargetPlatform == TargetPlatform.android ||
@@ -79,8 +85,13 @@ class AuraServices {
                     baseUrl: Uri.parse(_gateway),
                     // Milestone 3: real subscription session token.
                     tokenProvider: () async => _token)),
-        tts: tts ?? (_mobile ? NativeTextToSpeech() : RecordingTts()),
-        memory: memory ?? (_mobile ? EncryptedMemoryStore() : InMemoryStore()),
+        // Desktop: same encrypted memory; OS TTS on Windows/macOS. Desktop
+        // voice input and wake word are M7b (same ports, new adapters).
+        tts: tts ??
+            (_mobile || (_desktop && defaultTargetPlatform != TargetPlatform.linux)
+                ? NativeTextToSpeech()
+                : RecordingTts()),
+        memory: memory ?? (_mobile || _desktop ? EncryptedMemoryStore() : InMemoryStore()),
       );
 
   /// Starts context sources and the hands-free loop.
