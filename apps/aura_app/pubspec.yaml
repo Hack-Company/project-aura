@@ -31,6 +31,7 @@ dependencies:
   llamadart: ^0.26.1
   llamadart_llama_cpp_flutter: ^0.26.1
   web: ^1.1.2
+  ffi: ^2.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -39,3 +40,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/kws/
+    - assets/wake/

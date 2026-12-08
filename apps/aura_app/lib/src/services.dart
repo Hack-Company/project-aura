@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart';
 import 'package:record/record.dart';
 
 import 'adapters/audio_devices.dart';
+import 'adapters/aura_wake_word.dart'
+    if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
 import 'adapters/device_context.dart';
 import 'adapters/encrypted_memory.dart';
 import 'adapters/kokoro_tts.dart';
@@ -98,7 +100,7 @@ class AuraServices {
       final voice = VoiceController(
         brain: brain,
         stt: stt,
-        wakeWord: SherpaWakeWord(),
+        wakeWord: FallbackWakeWord(AuraWakeWord(), SherpaWakeWord()),
       );
       return AuraServices._(
         brain,
@@ -135,7 +137,7 @@ class AuraServices {
     final voice = VoiceController(
       brain: brain,
       stt: stt,
-      wakeWord: SherpaWakeWord(),
+      wakeWord: FallbackWakeWord(AuraWakeWord(), SherpaWakeWord()),
       buttons: [?button, watch],
     );
     return AuraServices._(
