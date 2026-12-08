@@ -76,15 +76,31 @@ class AuraServices {
     final tts = SwitchableTextToSpeech(systemTts);
     final brain = _brain(tts: tts);
     final models = ModelStore();
-    if (!_mobile) {
+    if (_desktop) {
+      // PC: same wake word and loop; Linux has no system recognizer, so
+      // listening needs the offline model there (downloaded from settings).
+      final systemStt = defaultTargetPlatform == TargetPlatform.linux
+          ? const NoSpeechToText()
+          : NativeSpeechToText();
+      final stt = SwitchableSpeechToText(systemStt);
+      final voice = VoiceController(
+        brain: brain,
+        stt: stt,
+        wakeWord: SherpaWakeWord(),
+      );
       return AuraServices._(
         brain,
-        null,
-        const [],
+        voice,
+        [BatterySource()],
         models: models,
         tts: tts,
+        stt: stt,
         systemTts: systemTts,
+        systemStt: systemStt,
       );
+    }
+    if (!_mobile) {
+      return AuraServices._(brain, null, const [], tts: tts, systemTts: systemTts);
     }
     final button = await EarbudButtonSource.init();
     final watch = WatchBridge()..attach(brain);
