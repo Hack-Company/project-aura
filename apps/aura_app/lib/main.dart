@@ -1,10 +1,15 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'src/home_page.dart';
 import 'src/services.dart';
 
-void main() {
-  runApp(AuraApp(services: AuraServices.create()));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final services = await AuraServices.forPlatform();
+  runApp(AuraApp(services: services));
+  // Mic and wake word start after the first frame, so permission prompts
+  // appear over a visible app.
+  await services.start();
 }
 
 class AuraApp extends StatelessWidget {

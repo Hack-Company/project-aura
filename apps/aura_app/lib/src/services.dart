@@ -2,30 +2,86 @@
 /// platform. Adding desktop or web = adding adapters here, nothing else.
 library;
 
+import 'dart:async';
+
 import 'package:aura_cloud/aura_cloud.dart';
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
+
+import 'adapters/audio_devices.dart';
+import 'adapters/native_speech.dart';
+import 'adapters/sherpa_wake_word.dart';
 
 /// Gateway URL passed at build time: --dart-define=AURA_GATEWAY=https://...
 const _gateway = String.fromEnvironment('AURA_GATEWAY');
 
+bool get _mobile =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
+
 class AuraServices {
-  AuraServices._(this.brain);
+  AuraServices._(this.brain, this.voice, this.contextSources);
   final AuraBrain brain;
 
-  factory AuraServices.create({LlmClient? llm, TextToSpeech? tts}) {
-    final brainLlm = llm ??
-        (_gateway.isEmpty
-            ? FakeLlm()
-            : GatewayLlmClient(
-                baseUrl: Uri.parse(_gateway),
-                // Milestone 3: real subscription session token.
-                tokenProvider: () async => 'dev'));
-    return AuraServices._(AuraBrain(
-      llm: brainLlm,
-      // Milestone 2: on-device TTS (sherpa-onnx) behind this port.
-      tts: tts ?? RecordingTts(),
-      memory: InMemoryStore(),
-    ));
+  /// Null where no voice adapters exist yet (tests, desktop for now).
+  final VoiceController? voice;
+  final List<ContextSource> contextSources;
+  final _subs = <StreamSubscription<Object?>>[];
+
+  /// Production wiring for the current platform.
+  static Future<AuraServices> forPlatform() async {
+    final brain = _brain();
+    if (!_mobile) return AuraServices._(brain, null, const []);
+    final button = await EarbudButtonSource.init();
+    await button?.arm();
+    final voice = VoiceController(
+      brain: brain,
+      stt: NativeSpeechToText(),
+      wakeWord: SherpaWakeWord(),
+      buttons: [?button],
+    );
+    return AuraServices._(brain, voice, [AudioRouteSource()]);
+  }
+
+  /// Test / demo wiring with injectable fakes.
+  factory AuraServices.create({
+    LlmClient? llm,
+    TextToSpeech? tts,
+    SpeechToText? stt,
+  }) {
+    final brain = _brain(llm: llm, tts: tts ?? RecordingTts());
+    final voice = stt == null ? null : VoiceController(brain: brain, stt: stt);
+    return AuraServices._(brain, voice, const []);
+  }
+
+  static AuraBrain _brain({LlmClient? llm, TextToSpeech? tts}) => AuraBrain(
+        llm: llm ??
+            (_gateway.isEmpty
+                ? FakeLlm()
+                : GatewayLlmClient(
+                    baseUrl: Uri.parse(_gateway),
+                    // Milestone 3: real subscription session token.
+                    tokenProvider: () async => 'dev')),
+        tts: tts ?? (_mobile ? NativeTextToSpeech() : RecordingTts()),
+        memory: InMemoryStore(),
+      );
+
+  /// Starts context sources and the hands-free loop.
+  Future<void> start() async {
+    for (final source in contextSources) {
+      if (await source.isAvailable()) {
+        _subs.add(source.signals.listen(brain.onSignal));
+      }
+    }
+    await voice?.start();
+  }
+
+  Future<void> dispose() async {
+    for (final s in _subs) {
+      await s.cancel();
+    }
+    await voice?.dispose();
   }
 
   bool get demoMode => _gateway.isEmpty;

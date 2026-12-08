@@ -1,7 +1,7 @@
 import 'dart:math';
 
 import 'package:aura_core/aura_core.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Aura's visual identity: an abstract breathing light. Original design,
 /// no faces, no references to existing characters.
