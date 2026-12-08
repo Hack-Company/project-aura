@@ -68,6 +68,10 @@ class AuraBrain {
     _phase.add(p);
   }
 
+  /// Called by the voice loop while the microphone is open.
+  void setListening(bool on) =>
+      _setPhase(on ? AuraPhase.listening : AuraPhase.idle);
+
   /// Barge-in: the user talks over Aura, or says "stop".
   Future<void> interrupt() async {
     _generation++;

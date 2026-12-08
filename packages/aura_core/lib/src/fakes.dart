@@ -57,3 +57,38 @@ class FixedClock implements Clock {
   @override
   DateTime now() => value;
 }
+
+/// Wake word / button source driven by tests or the UI.
+class ManualActivation implements WakeWordEngine, MediaButtonSource {
+  final _c = StreamController<ActivationSource>.broadcast();
+  bool running = false;
+  void fire([ActivationSource s = ActivationSource.wakeWord]) => _c.add(s);
+  @override
+  Stream<ActivationSource> get activations => _c.stream;
+  @override
+  Stream<ActivationSource> get presses => _c.stream;
+  @override
+  Future<void> start() async => running = true;
+  @override
+  Future<void> stop() async => running = false;
+}
+
+/// Speech recognizer that "hears" scripted phrases.
+class ScriptedStt implements SpeechToText {
+  ScriptedStt(this.phrases);
+  final List<String> phrases;
+  var _i = 0;
+  @override
+  Stream<Transcript> listen({String locale = 'it-IT'}) async* {
+    if (_i >= phrases.length) return;
+    final text = phrases[_i++];
+    final words = text.split(' ');
+    for (var n = 1; n < words.length; n++) {
+      yield Transcript(words.take(n).join(' '), isFinal: false);
+    }
+    yield Transcript(text, isFinal: true);
+  }
+
+  @override
+  Future<void> cancel() async {}
+}

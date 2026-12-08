@@ -56,6 +56,8 @@ Interruzione (barge-in): se l'utente parla o dice "stop", la generazione in cors
 
 Tutte dietro le porte di `aura_core/lib/src/ports.dart`, quindi sostituibili.
 
+Stato M2: STT e TTS usano per ora i motori del sistema (riconoscimento on-device dove disponibile), per partire senza download. La parola di attivazione usa un modello sherpa-onnx generico inglese con la parola "Aura" (5 MB, incluso nell'app). Prima del lancio va addestrato un modello dedicato con pronuncia italiana. In M2 l'ascolto è attivo con l'app aperta. L'ascolto con lo schermo spento arriva in M2b.
+
 ## 5. Cloud (solo quando serve)
 
 - **Gateway** sottile ospitato in UE: verifica l'abbonamento, applica limiti, inoltra al provider. Le chiavi del provider non stanno mai nell'app. Nessun contenuto salvato, solo metriche di consumo.
@@ -122,7 +124,8 @@ Italia/UE. Gestione tramite RevenueCat (gratis fino a 2.500 $/mese di ricavi) so
 | Milestone | Contenuto |
 |---|---|
 | M1 ✅ | Architettura, workspace, cervello (router, persona, proattività, redazione, streaming per frasi), client gateway, app con UI demo, CI |
-| M2 | Voce on-device: sherpa-onnx (parola "Aura", VAD, STT, TTS), sessione audio, tasto auricolari, instradamento auricolari/vivavoce |
+| M2 ✅ | Ciclo vocale a mani libere (`VoiceController`), parola "Aura" on-device (sherpa-onnx), STT/TTS dei motori del sistema in italiano, rilevamento auricolari, tasto auricolari (MediaSession / comandi remoti iOS) |
+| M2b | Voce originale di Aura (TTS sherpa-onnx), STT sherpa offline, ascolto in background (servizio in primo piano Android), modello parola chiave dedicato |
 | M3 | Gateway EU + modello reale in streaming, misura latenza e costo per turno |
 | M4 | Sorgenti dati: calendario, posizione, salute, notifiche (Android), email; memoria cifrata; pannello privacy |
 | M5 | App Apple Watch e Wear OS |

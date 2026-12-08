@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:aura_core/aura_core.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'aura_orb.dart';
 import 'services.dart';
@@ -19,6 +19,7 @@ class _HomePageState extends State<HomePage> {
   final _log = <AuraOutput>[];
   final _subs = <StreamSubscription<Object?>>[];
   AuraPhase _phase = AuraPhase.idle;
+  String _partial = '';
 
   AuraBrain get _brain => widget.services.brain;
 
@@ -28,6 +29,10 @@ class _HomePageState extends State<HomePage> {
     _subs
       ..add(_brain.phases.listen((p) => setState(() => _phase = p)))
       ..add(_brain.outputs.listen((o) => setState(() => _log.add(o))));
+    final voice = widget.services.voice;
+    if (voice != null) {
+      _subs.add(voice.partials.listen((p) => setState(() => _partial = p)));
+    }
   }
 
   @override
@@ -64,6 +69,13 @@ class _HomePageState extends State<HomePage> {
       AuraOrb(phase: _phase, size: wide ? 240 : 160),
       const SizedBox(height: 12),
       Text(_phase.name, style: Theme.of(context).textTheme.labelLarge),
+      if (_phase == AuraPhase.listening && _partial.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text('“$_partial”',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70)),
+        ),
       if (widget.services.demoMode)
         const Padding(
           padding: EdgeInsets.only(top: 4),
@@ -110,6 +122,14 @@ class _HomePageState extends State<HomePage> {
                     hintText: 'Scrivi ad Aura…', border: OutlineInputBorder()),
               ),
             ),
+            if (widget.services.voice != null)
+              IconButton(
+                  key: const Key('mic'),
+                  tooltip: 'Parla con Aura',
+                  onPressed: () => widget.services.voice!.activate(),
+                  icon: Icon(_phase == AuraPhase.listening
+                      ? Icons.mic
+                      : Icons.mic_none)),
             IconButton(
                 key: const Key('send'),
                 onPressed: _send,

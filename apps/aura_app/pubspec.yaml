@@ -10,9 +10,19 @@ dependencies:
     sdk: flutter
   aura_core: any
   aura_cloud: any
+  audio_service: ^0.18.19
+  audio_session: ^0.2.4
+  flutter_tts: ^4.2.5
+  material_ui: ^1.13.0
+  path_provider: ^2.1.6
+  record: ^7.2.0
+  sherpa_onnx: ^2.0.3
+  speech_to_text: ^7.5.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
 flutter:
   uses-material-design: true
+  assets:
+    - assets/kws/
