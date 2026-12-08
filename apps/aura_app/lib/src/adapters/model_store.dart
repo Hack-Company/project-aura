@@ -1,0 +1,168 @@
+/// Downloads and unpacks on-device speech models once, then keeps them in
+/// the app's private storage. Models come from public releases, so there is
+/// no server of ours to pay for.
+library;
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:archive/archive_io.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+
+/// A model packed as .tar.bz2, of which only [files] are kept.
+class SpeechModel {
+  const SpeechModel({
+    required this.id,
+    required this.title,
+    required this.url,
+    required this.files,
+    required this.approxMb,
+    this.extraUrls = const {},
+  });
+
+  final String id;
+  final String title;
+  final String url;
+
+  /// File names inside the archive (any folder) to keep.
+  final List<String> files;
+
+  /// Plain files fetched next to the archive: file name -> URL.
+  final Map<String, String> extraUrls;
+  final int approxMb;
+
+  static const _base =
+      'https://github.com/k2-fsa/sherpa-onnx/releases/download';
+
+  /// Kokoro v1.0 (Apache 2.0): Aura's voice.
+  static const auraVoice = SpeechModel(
+    id: 'kokoro-v1_0',
+    title: 'Voce di Aura',
+    url: '$_base/tts-models/kokoro-multi-lang-v1_0.tar.bz2',
+    files: ['model.onnx', 'voices.bin', 'tokens.txt'],
+    approxMb: 330,
+  );
+
+  /// NVIDIA Parakeet TDT 0.6B v3 int8 (CC-BY-4.0), 25 European languages,
+  /// plus Silero VAD (MIT) to find where a sentence ends.
+  static const offlineListening = SpeechModel(
+    id: 'parakeet-tdt-0.6b-v3-int8',
+    title: 'Ascolto offline',
+    url: '$_base/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2',
+    files: [
+      'encoder.int8.onnx',
+      'decoder.int8.onnx',
+      'joiner.int8.onnx',
+      'tokens.txt',
+    ],
+    extraUrls: {'silero_vad.onnx': '$_base/asr-models/silero_vad.onnx'},
+    approxMb: 650,
+  );
+}
+
+/// Progress of a download: 0..1 while downloading, then unpacking.
+class ModelProgress {
+  const ModelProgress(this.stage, this.fraction);
+  final String stage;
+  final double fraction;
+}
+
+class ModelStore {
+  ModelStore({Future<Directory> Function()? root, http.Client? client})
+    : _root = root ?? getApplicationSupportDirectory,
+      _client = client ?? http.Client();
+
+  final Future<Directory> Function() _root;
+  final http.Client _client;
+
+  Future<Directory> dirOf(SpeechModel m) async =>
+      Directory('${(await _root()).path}/models/${m.id}');
+
+  Future<bool> isReady(SpeechModel m) async {
+    final dir = await dirOf(m);
+    return File('${dir.path}/.ready').existsSync();
+  }
+
+  Future<String> path(SpeechModel m, String file) async =>
+      '${(await dirOf(m)).path}/$file';
+
+  Future<void> delete(SpeechModel m) async {
+    final dir = await dirOf(m);
+    if (dir.existsSync()) await dir.delete(recursive: true);
+  }
+
+  /// Downloads and unpacks [m]; safe to call again after a failure.
+  Stream<ModelProgress> install(SpeechModel m) async* {
+    final dir = await dirOf(m);
+    await dir.create(recursive: true);
+    final archive = File('${dir.path}/download.tar.bz2');
+    yield* _download(m.url, archive, 'Scarico ${m.title}');
+    for (final MapEntry(key: name, value: url) in m.extraUrls.entries) {
+      yield* _download(url, File('${dir.path}/$name'), 'Scarico $name');
+    }
+    yield const ModelProgress('Preparo i file', -1);
+    await Isolate.run(() => _unpack(archive.path, dir.path, m.files));
+    await File(
+      '${dir.path}/.ready',
+    ).writeAsString(DateTime.now().toIso8601String());
+    yield const ModelProgress('Pronto', 1);
+  }
+
+  Stream<ModelProgress> _download(String url, File to, String stage) async* {
+    final res = await _client.send(http.Request('GET', Uri.parse(url)));
+    if (res.statusCode != 200) {
+      throw HttpException(
+        'Download fallito (${res.statusCode})',
+        uri: Uri.parse(url),
+      );
+    }
+    final total = res.contentLength ?? 0;
+    final sink = to.openWrite();
+    var got = 0;
+    var lastShown = -1;
+    try {
+      await for (final chunk in res.stream) {
+        sink.add(chunk);
+        got += chunk.length;
+        final pct = total > 0 ? (got * 100 ~/ total) : -1;
+        if (pct != lastShown) {
+          lastShown = pct;
+          yield ModelProgress(stage, total > 0 ? got / total : -1);
+        }
+      }
+    } finally {
+      await sink.close();
+    }
+  }
+}
+
+/// Runs in a background isolate: bz2 -> tar -> wanted files only.
+void _unpack(String archivePath, String outDir, List<String> wanted) {
+  final tarPath = '$outDir/download.tar';
+  final input = InputFileStream(archivePath);
+  final tarOut = OutputFileStream(tarPath);
+  BZip2Decoder().decodeStream(input, tarOut);
+  tarOut.closeSync();
+  input.closeSync();
+  File(archivePath).deleteSync();
+
+  final tarIn = InputFileStream(tarPath);
+  final tar = TarDecoder().decodeStream(tarIn);
+  for (final entry in tar.files) {
+    if (!entry.isFile) continue;
+    final name = entry.name.split('/').last;
+    if (!wanted.contains(name)) continue;
+    final out = OutputFileStream('$outDir/$name');
+    entry.writeContent(out);
+    out.closeSync();
+  }
+  tarIn.closeSync();
+  File(tarPath).deleteSync();
+  for (final f in wanted) {
+    if (!File('$outDir/$f').existsSync()) {
+      throw StateError('File mancante nel modello: $f');
+    }
+  }
+}

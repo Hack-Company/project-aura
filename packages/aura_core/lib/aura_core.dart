@@ -14,3 +14,5 @@ export 'src/settings.dart';
 export 'src/voice_controller.dart';
 export 'src/watch_protocol.dart';
 export 'src/fakes.dart';
+export 'src/italian_g2p.dart';
+export 'src/switchable.dart';

@@ -49,12 +49,19 @@ Interruzione (barge-in): se l'utente parla o dice "stop", la generazione in cors
 | Funzione | Scelta | Motivo |
 |---|---|---|
 | Parola di attivazione | sherpa-onnx keyword spotting (modello "Aura" custom) | Open source (Apache 2.0), nessuna royalty per utente, gira su Android/iOS/desktop/web |
-| VAD + STT streaming | sherpa-onnx (Zipformer italiano) con fallback al riconoscimento nativo on-device di iOS/Android | Privacy e latenza; nessun costo cloud |
-| TTS | sherpa-onnx (Piper/Kokoro) con voce originale Aura | Voce di proprietà, nessun costo per carattere; voce premium cloud opzionale |
+| VAD + STT | Riconoscimento del sistema (on-device dove c'è) oppure "Ascolto offline": Silero VAD + Parakeet TDT 0.6B v3 int8 via sherpa-onnx | Privacy e latenza; nessun costo cloud |
+| TTS | Voce del sistema oppure "Voce di Aura": Kokoro v1.0 via sherpa-onnx, stile miscelato solo per Aura | Voce di proprietà, nessun costo per carattere |
 | Memoria | File cifrato AES-256-GCM (crittografia in Dart puro), chiave nel Keychain/Keystore | Dati solo sul dispositivo; stesso codice su desktop e web; export e cancellazione GDPR in un tocco |
 | Stato utente | `StateEstimator` locale da battito, HRV, sonno, calendario, movimento, schermo | I dati sanitari grezzi non escono mai |
 
 Tutte dietro le porte di `aura_core/lib/src/ports.dart`, quindi sostituibili.
+
+Stato M2b: la voce di Aura e l'ascolto offline sono modelli da scaricare una volta dalle impostazioni (circa 330 MB e 650 MB, da GitHub releases di sherpa-onnx, gratis). Finché non sono scaricati si usano i motori del sistema.
+
+- **Voce di Aura.** Kokoro v1.0 (Apache 2.0) con lo stile miscelato 70% `if_sara` + 30% `bf_emma`, calcolato sul dispositivo (`auraVoiceBlend`). La miscela rende la voce esclusiva di Aura. sherpa-onnx non ha la fonetica italiana per Kokoro, quindi il testo diventa IPA con `ItalianG2p` in `aura_core` (regole, eccezioni di accento, numeri e orari). Il round-trip voce → riconoscitore dà circa il 10% di errori, dovuti quasi tutti a cifre e forestierismi, pari o meglio di espeak.
+- **Ascolto offline.** Silero VAD (MIT) chiude la frase dopo 0,8 s di silenzio, poi Parakeet TDT 0.6B v3 int8 (CC-BY-4.0, 25 lingue europee) trascrive tutto sul dispositivo. La licenza CC-BY richiede l'attribuzione a NVIDIA nei crediti dell'app.
+- Scartate: le voci Piper italiane "paola" (derivata da lessac, licenza non commerciale) e "riccardo" (qualità bassa).
+- Sintesi e riconoscimento girano in isolate separati, quindi l'interfaccia resta fluida. Verifica con i modelli veri: `test/models/speech_models_test.dart`.
 
 Stato M2: STT e TTS usano per ora i motori del sistema (riconoscimento on-device dove disponibile), per partire senza download. La parola di attivazione usa un modello sherpa-onnx generico inglese con la parola "Aura" (5 MB, incluso nell'app). Prima del lancio va addestrato un modello dedicato con pronuncia italiana. In M2 l'ascolto è attivo con l'app aperta. L'ascolto con lo schermo spento arriva in M2b.
 
@@ -125,7 +132,8 @@ Italia/UE. Gestione tramite RevenueCat (gratis fino a 2.500 $/mese di ricavi) so
 |---|---|
 | M1 ✅ | Architettura, workspace, cervello (router, persona, proattività, redazione, streaming per frasi), client gateway, app con UI demo, CI |
 | M2 ✅ | Ciclo vocale a mani libere (`VoiceController`), parola "Aura" on-device (sherpa-onnx), STT/TTS dei motori del sistema in italiano, rilevamento auricolari, tasto auricolari (MediaSession / comandi remoti iOS) |
-| M2b | Voce originale di Aura (TTS sherpa-onnx), STT sherpa offline, ascolto in background (servizio in primo piano Android), modello parola chiave dedicato |
+| M2b ✅ | Voce originale di Aura (Kokoro, miscela esclusiva) e ascolto offline (Parakeet), scaricabili dalle impostazioni |
+| M2c | Ascolto in background (servizio in primo piano Android), modello parola chiave dedicato |
 | M3 ✅ | Gateway in Dart (`gateway/`): auth, limite richieste, streaming SSE, prompt caching, log dei soli token; pronto per Cloud Run Milano. Manca solo il deploy con account e chiave |
 | M4 ✅ | Sorgenti dati: calendario, batteria, movimento (dalla velocità GPS, posizione mai salvata), battito e sonno (HealthKit/Health Connect), notifiche di messaggi e chiamate (solo Android, nessun testo dei messaggi). Logica in `aura_core/advisors.dart`, adattatori in `apps/aura_app/lib/src/adapters/device_context.dart` |
 | M4b ✅ | Memoria cifrata AES-256-GCM sul dispositivo (chiave nel Keychain/Keystore), "Aura, ricordati che..." / "cosa sai di me" / "dimentica tutto" gestiti in locale, pannello "I miei dati" (elenco, cancella singolo, esporta JSON, cancella tutto) |
