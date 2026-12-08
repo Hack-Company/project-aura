@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:aura_core/aura_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'adapters/device_context.dart';
 import 'aura_orb.dart';
 import 'services.dart';
 
@@ -143,6 +144,12 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('AuraOS'),
         actions: [
+          if (widget.services.voice != null &&
+              Theme.of(context).platform == TargetPlatform.android)
+            IconButton(
+                tooltip: 'Permetti ad Aura di leggere le notifiche',
+                onPressed: AndroidNotificationSource.requestPermission,
+                icon: const Icon(Icons.notifications_active_outlined)),
           IconButton(
               tooltip: 'Simula un evento',
               onPressed: _demoSignal,

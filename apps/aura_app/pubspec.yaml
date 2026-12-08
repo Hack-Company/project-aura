@@ -12,6 +12,11 @@ dependencies:
   aura_cloud: any
   audio_service: ^0.18.19
   audio_session: ^0.2.4
+  battery_plus: ^7.1.2
+  eventide: ^3.0.0
+  geolocator: ^14.2.0
+  health: ^14.0.0
+  notification_listener_service: ^1.0.0
   flutter_tts: ^4.2.5
   material_ui: ^1.13.0
   path_provider: ^2.1.6

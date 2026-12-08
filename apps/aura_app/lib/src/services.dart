@@ -9,6 +9,7 @@ import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
 
 import 'adapters/audio_devices.dart';
+import 'adapters/device_context.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/sherpa_wake_word.dart';
 
@@ -44,7 +45,14 @@ class AuraServices {
       wakeWord: SherpaWakeWord(),
       buttons: [?button],
     );
-    return AuraServices._(brain, voice, [AudioRouteSource()]);
+    return AuraServices._(brain, voice, [
+      AudioRouteSource(),
+      CalendarSource(),
+      BatterySource(),
+      MotionSource(),
+      HealthSource(),
+      AndroidNotificationSource(),
+    ]);
   }
 
   /// Test / demo wiring with injectable fakes.
@@ -72,9 +80,14 @@ class AuraServices {
 
   /// Starts context sources and the hands-free loop.
   Future<void> start() async {
+    // Sequential on purpose: one permission prompt at a time.
     for (final source in contextSources) {
-      if (await source.isAvailable()) {
-        _subs.add(source.signals.listen(brain.onSignal));
+      try {
+        if (await source.isAvailable()) {
+          _subs.add(source.signals.listen(brain.onSignal));
+        }
+      } catch (_) {
+        // A failing source must never stop Aura from starting.
       }
     }
     await voice?.start();
