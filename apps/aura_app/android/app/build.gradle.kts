@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.hackcompany.aura_app"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37 // health / Health Connect client require 37+
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
