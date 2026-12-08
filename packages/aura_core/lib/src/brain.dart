@@ -95,13 +95,56 @@ class AuraBrain {
         if (route.intent == LocalIntent.forgetEverything) {
           await memory?.eraseAll();
           _history.clear();
+          _facts = const [];
         }
-        if (answer != null) await _say(answer, gen);
+        final memoryAnswer = await _memoryIntent(route);
+        final reply = answer ?? memoryAnswer;
+        if (reply != null) await _say(reply, gen);
       case CloudRoute(:final tier):
         await _askCloud(tier, gen);
     }
     if (gen == _generation) _setPhase(AuraPhase.idle);
   }
+
+  /// Facts the user asked Aura to remember. Stored only on the device.
+  static const factPrefix = 'fact:';
+
+  Future<String?> _memoryIntent(LocalRoute route) async {
+    final mem = memory;
+    switch (route.intent) {
+      case LocalIntent.remember:
+        if (mem == null) return 'Non ho dove scriverlo. Imbarazzante.';
+        final fact = route.args['fact']!;
+        final stamp = clock.now().microsecondsSinceEpoch.toString().padLeft(20, '0');
+        await mem.remember('$factPrefix$stamp-${_factSeq++}', fact);
+        await _refreshFacts();
+        return 'Fatto, me lo ricordo.';
+      case LocalIntent.recall:
+        final facts = await _loadFacts();
+        if (facts.isEmpty) return 'Di te so solo che mi parli. Dimmi tu cosa ricordare.';
+        final shown = facts.take(3).join('; ');
+        return facts.length <= 3
+            ? 'Ricordo che: $shown.'
+            : 'So ${facts.length} cose di te. Le ultime: $shown.';
+      default:
+        return null;
+    }
+  }
+
+  List<String> _facts = const [];
+  int _factSeq = 0;
+
+  Future<List<String>> _loadFacts() async {
+    final all = await memory?.all() ?? const <String, String>{};
+    final keys = all.keys.where((k) => k.startsWith(factPrefix)).toList()
+      ..sort((a, b) => b.compareTo(a));
+    return [for (final k in keys) all[k]!];
+  }
+
+  Future<void> _refreshFacts() async => _facts = await _loadFacts();
+
+  /// Load stored facts at startup.
+  Future<void> init() => _refreshFacts();
 
   void _applyLocal(LocalIntent intent) {
     switch (intent) {
@@ -152,13 +195,15 @@ class AuraBrain {
   }
 
   /// Only low-sensitivity signals, redacted, from the last 30 minutes.
+  /// Plus up to 5 remembered facts, redacted.
   String _cloudContext() {
     final cutoff = clock.now().subtract(const Duration(minutes: 30));
-    return _recent
+    final signals = _recent
         .where((s) => s.sensitivity != Sensitivity.high && s.at.isAfter(cutoff))
         .take(6)
-        .map((s) => redactor.redact(s.summary))
-        .join('; ');
+        .map((s) => redactor.redact(s.summary));
+    final facts = _facts.take(5).map((f) => 'L\'utente ha detto: ${redactor.redact(f)}');
+    return [...signals, ...facts].join('; ');
   }
 
   Future<void> _say(String text, int gen) async {

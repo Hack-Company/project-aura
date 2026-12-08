@@ -92,6 +92,7 @@ abstract interface class MemoryStore {
   Future<void> remember(String key, String value);
   Future<String?> recall(String key);
   Future<Map<String, String>> all();
+  Future<void> forget(String key);
 
   /// GDPR: full export and full erase, always available to the user.
   Future<String> exportJson();

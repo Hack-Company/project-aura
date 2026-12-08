@@ -44,6 +44,8 @@ class InMemoryStore implements MemoryStore {
   @override
   Future<void> eraseAll() async => _data.clear();
   @override
+  Future<void> forget(String key) async => _data.remove(key);
+  @override
   Future<String> exportJson() async => jsonEncode(_data);
   @override
   Future<String?> recall(String key) async => _data[key];

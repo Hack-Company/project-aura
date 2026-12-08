@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 
 import 'adapters/audio_devices.dart';
 import 'adapters/device_context.dart';
+import 'adapters/encrypted_memory.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/sherpa_wake_word.dart';
 
@@ -26,6 +27,8 @@ bool get _mobile =>
 
 class AuraServices {
   AuraServices._(this.brain, this.voice, this.contextSources);
+
+  MemoryStore get memory => brain.memory!;
   final AuraBrain brain;
 
   /// Null where no voice adapters exist yet (tests, desktop for now).
@@ -61,12 +64,12 @@ class AuraServices {
     TextToSpeech? tts,
     SpeechToText? stt,
   }) {
-    final brain = _brain(llm: llm, tts: tts ?? RecordingTts());
+    final brain = _brain(llm: llm, tts: tts ?? RecordingTts(), memory: InMemoryStore());
     final voice = stt == null ? null : VoiceController(brain: brain, stt: stt);
     return AuraServices._(brain, voice, const []);
   }
 
-  static AuraBrain _brain({LlmClient? llm, TextToSpeech? tts}) => AuraBrain(
+  static AuraBrain _brain({LlmClient? llm, TextToSpeech? tts, MemoryStore? memory}) => AuraBrain(
         llm: llm ??
             (_gateway.isEmpty
                 ? FakeLlm()
@@ -75,11 +78,12 @@ class AuraServices {
                     // Milestone 3: real subscription session token.
                     tokenProvider: () async => _token)),
         tts: tts ?? (_mobile ? NativeTextToSpeech() : RecordingTts()),
-        memory: InMemoryStore(),
+        memory: memory ?? (_mobile ? EncryptedMemoryStore() : InMemoryStore()),
       );
 
   /// Starts context sources and the hands-free loop.
   Future<void> start() async {
+    await brain.init();
     // Sequential on purpose: one permission prompt at a time.
     for (final source in contextSources) {
       try {

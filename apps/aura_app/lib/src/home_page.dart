@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'adapters/device_context.dart';
 import 'aura_orb.dart';
+import 'privacy_page.dart';
 import 'services.dart';
 
 class HomePage extends StatefulWidget {
@@ -150,6 +151,13 @@ class _HomePageState extends State<HomePage> {
                 tooltip: 'Permetti ad Aura di leggere le notifiche',
                 onPressed: AndroidNotificationSource.requestPermission,
                 icon: const Icon(Icons.notifications_active_outlined)),
+          IconButton(
+              key: const Key('privacy'),
+              tooltip: 'I miei dati',
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => PrivacyPage(store: widget.services.memory)))
+                  .then((_) => _brain.init()),
+              icon: const Icon(Icons.shield_outlined)),
           IconButton(
               tooltip: 'Simula un evento',
               onPressed: _demoSignal,

@@ -31,6 +31,8 @@ enum LocalIntent {
   speakerOff,
   quiet,
   forgetEverything,
+  remember,
+  recall,
 }
 
 class IntentRouter {
@@ -57,8 +59,18 @@ class IntentRouter {
   static final _complex = RegExp(
       r'\b(pianifica|organizza|confronta|analizza|strategia|spiegami|riassumi|scrivi)\b');
 
+  static final _remember =
+      RegExp(r'^(?:aura,?\s*)?(?:ricorda(?:ti)?|tieni a mente)\s+(?:che\s+)?(.+)$', caseSensitive: false);
+  static final _recall =
+      RegExp(r'\b(cosa (ricordi|sai) di me|cosa ti ricordi)');
+
   Route route(String utterance) {
     final text = utterance.toLowerCase().trim();
+    final rem = _remember.firstMatch(utterance.trim());
+    if (rem != null) {
+      return LocalRoute(LocalIntent.remember, {'fact': rem.group(1)!.trim()});
+    }
+    if (_recall.hasMatch(text)) return const LocalRoute(LocalIntent.recall);
     for (final (pattern, intent) in _rules) {
       if (pattern.hasMatch(text)) return LocalRoute(intent);
     }
@@ -92,7 +104,9 @@ class IntentRouter {
       case LocalIntent.forgetEverything:
         return 'Memoria cancellata. Piacere, sono Aura.';
       case LocalIntent.stop:
-        return null;
+      case LocalIntent.remember:
+      case LocalIntent.recall:
+        return null; // handled by the brain (needs memory)
     }
   }
 }
