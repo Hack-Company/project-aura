@@ -130,6 +130,7 @@ Italia/UE. Gestione tramite RevenueCat (gratis fino a 2.500 $/mese di ricavi) so
 | M4 ✅ | Sorgenti dati: calendario, batteria, movimento (dalla velocità GPS, posizione mai salvata), battito e sonno (HealthKit/Health Connect), notifiche di messaggi e chiamate (solo Android, nessun testo dei messaggi). Logica in `aura_core/advisors.dart`, adattatori in `apps/aura_app/lib/src/adapters/device_context.dart` |
 | M4b ✅ | Memoria cifrata AES-256-GCM sul dispositivo (chiave nel Keychain/Keystore), "Aura, ricordati che..." / "cosa sai di me" / "dimentica tutto" gestiti in locale, pannello "I miei dati" (elenco, cancella singolo, esporta JSON, cancella tutto) |
 | M4c | Email via OAuth sul dispositivo, entitlement HealthKit (richiede account Apple) |
-| M5 | App Apple Watch e Wear OS |
+| M5 ✅ (Wear OS) | App Wear OS in Kotlin/Compose (`native/wearos`): tocco = parla con Aura, mostra l'ultima risposta e lo stato, vibrazione per gli avvisi. Ponte Data Layer nel telefono (`MainActivity.kt` + `watch_bridge.dart`), protocollo unico in `aura_core/watch_protocol.dart` |
+| M5b | Apple Watch (SwiftUI + WatchConnectivity, richiede Mac/account Apple per compilare), ricezione dal Wear OS anche con l'app del telefono in background |
 | M6 | Abbonamento, onboarding, permessi, informative; preparazione store |
 | M7 | Desktop e web (solo nuovi adattatori) |
