@@ -12,6 +12,8 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'blob_io_io.dart' if (dart.library.js_interop) 'blob_io_web.dart';
+
 /// Where the encrypted bytes live (a file in production, RAM in tests).
 abstract interface class BlobIO {
   Future<List<int>?> read();
@@ -52,7 +54,7 @@ Future<List<int>> secureStorageKey() async {
 
 class EncryptedMemoryStore implements MemoryStore {
   EncryptedMemoryStore({BlobIO? io, Future<List<int>> Function()? keyProvider})
-      : _io = io ?? FileBlobIO(),
+      : _io = io ?? platformBlobIO(),
         _keyProvider = keyProvider ?? secureStorageKey;
 
   final BlobIO _io;

@@ -145,4 +145,5 @@ Italia/UE. Gestione tramite RevenueCat (gratis fino a 2.500 $/mese di ricavi) so
 | M6a ✅ | Primo avvio guidato (5 passi, permessi chiesti solo dopo), impostazioni: livello di ironia e quanto spesso Aura interviene (le emergenze passano sempre), salvate nella memoria cifrata |
 | M6 | Abbonamento (RevenueCat), informative, preparazione store |
 | M7 ✅ | Desktop Windows, macOS e Linux dallo stesso codice: chat, memoria cifrata, impostazioni, privacy; voce di sistema su Windows/macOS. Build Linux in CI |
-| M7b | Voce e parola di attivazione su desktop (sherpa-onnx gira già su desktop), web |
+| M7b ✅ | Voce e parola di attivazione su desktop (Windows, macOS, Linux), voce di Aura e ascolto offline anche su PC |
+| M7c ✅ | Versione web: stessa app, memoria cifrata nel browser, tasto microfono con il riconoscimento del browser (niente parola chiave), CanvasKit incluso senza CDN |

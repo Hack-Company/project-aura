@@ -19,7 +19,10 @@ class ScreenshotTest {
     @get:Rule val compose = createComposeRule()
 
     private fun shot(name: String, text: String, phase: String) {
+        // The orb breathes forever: freeze the clock so the UI can go idle.
+        compose.mainClock.autoAdvance = false
         compose.setContent { MaterialTheme { AuraWatchScreen(text, phase) {} } }
+        compose.mainClock.advanceTimeBy(1500)
         compose.onRoot().captureRoboImage("build/screenshots/orologio-$name.png")
     }
 

@@ -99,8 +99,20 @@ class AuraServices {
         systemStt: systemStt,
       );
     }
-    if (!_mobile) {
-      return AuraServices._(brain, null, const [], tts: tts, systemTts: systemTts);
+    if (kIsWeb) {
+      // Browser: no wake word and no downloadable models; the mic button
+      // uses the browser's recognizer (in Chrome audio goes to Google, the
+      // privacy page says so). Memory is still encrypted, in localStorage.
+      final systemStt = NativeSpeechToText();
+      final voice = VoiceController(brain: brain, stt: systemStt);
+      return AuraServices._(
+        brain,
+        voice,
+        const [],
+        tts: tts,
+        systemTts: systemTts,
+        systemStt: systemStt,
+      );
     }
     final button = await EarbudButtonSource.init();
     final watch = WatchBridge()..attach(brain);
@@ -133,7 +145,9 @@ class AuraServices {
   }
 
   static TextToSpeech _systemTts() =>
-      _mobile || (_desktop && defaultTargetPlatform != TargetPlatform.linux)
+      kIsWeb ||
+          _mobile ||
+          (_desktop && defaultTargetPlatform != TargetPlatform.linux)
       ? NativeTextToSpeech()
       : RecordingTts();
 
@@ -194,9 +208,7 @@ class AuraServices {
                 tokenProvider: () async => _token,
               )),
     tts: tts ?? _systemTts(),
-    memory:
-        memory ??
-        (_mobile || _desktop ? EncryptedMemoryStore() : InMemoryStore()),
+    memory: memory ?? EncryptedMemoryStore(),
   );
 
   /// Starts context sources and the hands-free loop.

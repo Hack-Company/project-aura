@@ -119,3 +119,24 @@ jobs:
           name: auraos-linux
           path: apps/aura_app/build/linux/x64/release/bundle
           retention-days: 14
+
+  web:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Build web
+        working-directory: apps/aura_app
+        # CanvasKit bundled: no requests to Google's CDN.
+        run: flutter build web --release --no-web-resources-cdn --no-wasm-dry-run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auraos-web
+          path: apps/aura_app/build/web/
+          retention-days: 14
