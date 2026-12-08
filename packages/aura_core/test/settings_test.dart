@@ -27,17 +27,21 @@ void main() {
   test('voice and listening engines persist', () async {
     final store = InMemoryStore();
     final d = await AuraSettings.load(store);
-    expect(d.voice, VoiceEngine.system);
-    expect(d.listen, ListenEngine.system);
+    // On-device models by default: used as soon as they are downloaded.
+    expect(d.voice, VoiceEngine.aura);
+    expect(d.listen, ListenEngine.offline);
+    expect(d.brain, BrainEngine.device);
     await d
-        .copyWith(voice: VoiceEngine.aura, listen: ListenEngine.offline)
+        .copyWith(
+          voice: VoiceEngine.system,
+          listen: ListenEngine.system,
+          brain: BrainEngine.cloud,
+        )
         .save(store);
     final s = await AuraSettings.load(store);
-    expect(s.voice, VoiceEngine.aura);
-    expect(s.listen, ListenEngine.offline);
+    expect(s.voice, VoiceEngine.system);
+    expect(s.listen, ListenEngine.system);
     expect(s.brain, BrainEngine.cloud);
-    await s.copyWith(brain: BrainEngine.device).save(store);
-    expect((await AuraSettings.load(store)).brain, BrainEngine.device);
   });
 
   test('fallback brain answers when the cloud is unreachable', () async {
