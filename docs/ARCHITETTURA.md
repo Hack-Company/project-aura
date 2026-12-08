@@ -18,7 +18,7 @@ apps/aura_app/        App Flutter (UI + composizione degli adattatori)
 packages/aura_core/   Cervello in Dart puro: modelli, porte, router, persona,
                       politica di intervento, orchestratore. Testato al 100% senza Flutter.
 packages/aura_cloud/  Client streaming verso il gateway (Dart puro, gira ovunque)
-gateway/              (M3) Gateway EU: auth abbonamento, rate limit, proxy LLM
+gateway/              Gateway EU (Dart, Cloud Run): auth abbonamento, rate limit, proxy LLM
 native/watchos/       (M5) App Apple Watch, Swift
 native/wearos/        (M5) App Wear OS, Kotlin
 docs/                 Questo documento e le decisioni
@@ -61,7 +61,7 @@ Stato M2: STT e TTS usano per ora i motori del sistema (riconoscimento on-device
 ## 5. Cloud (solo quando serve)
 
 - **Gateway** sottile ospitato in UE: verifica l'abbonamento, applica limiti, inoltra al provider. Le chiavi del provider non stanno mai nell'app. Nessun contenuto salvato, solo metriche di consumo.
-- **Modello**: interfaccia indipendente dal provider. Default: modello veloce ed economico per il tier `fast`, modello più capace per `smart`, con prompt caching del prompt di sistema (stabile e corto). Preferenza per endpoint con elaborazione in regione UE e zero retention contrattuale.
+- **Modello**: interfaccia indipendente dal provider. Implementazione attuale: Claude via API Anthropic, modello e livello di "effort" configurabili per tier dal gateway senza aggiornare l'app (default `claude-opus-5-5`, effort `low` per il tier veloce). L'API Anthropic oggi non offre l'elaborazione vincolata all'UE: per la residenza UE dei dati si valuterà Claude su Vertex AI/Bedrock in regione europea, cambiando solo il gateway. Default: modello veloce ed economico per il tier `fast`, modello più capace per `smart`, con prompt caching del prompt di sistema (stabile e corto). Preferenza per endpoint con elaborazione in regione UE e zero retention contrattuale.
 - **Budget per utente**: `max_tokens` adattivo (120 se l'utente è impegnato, 300 di base), solo ultimi 8 turni, intent locali per le richieste frequenti. Obiettivo: costo AI medio sotto il 15% del prezzo dell'abbonamento.
 
 ## 6. Proattività: "intervenire solo quando utile"
@@ -126,7 +126,7 @@ Italia/UE. Gestione tramite RevenueCat (gratis fino a 2.500 $/mese di ricavi) so
 | M1 ✅ | Architettura, workspace, cervello (router, persona, proattività, redazione, streaming per frasi), client gateway, app con UI demo, CI |
 | M2 ✅ | Ciclo vocale a mani libere (`VoiceController`), parola "Aura" on-device (sherpa-onnx), STT/TTS dei motori del sistema in italiano, rilevamento auricolari, tasto auricolari (MediaSession / comandi remoti iOS) |
 | M2b | Voce originale di Aura (TTS sherpa-onnx), STT sherpa offline, ascolto in background (servizio in primo piano Android), modello parola chiave dedicato |
-| M3 | Gateway EU + modello reale in streaming, misura latenza e costo per turno |
+| M3 ✅ | Gateway in Dart (`gateway/`): auth, limite richieste, streaming SSE, prompt caching, log dei soli token; pronto per Cloud Run Milano. Manca solo il deploy con account e chiave |
 | M4 | Sorgenti dati: calendario, posizione, salute, notifiche (Android), email; memoria cifrata; pannello privacy |
 | M5 | App Apple Watch e Wear OS |
 | M6 | Abbonamento, onboarding, permessi, informative; preparazione store |

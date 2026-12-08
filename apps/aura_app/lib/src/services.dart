@@ -15,6 +15,9 @@ import 'adapters/sherpa_wake_word.dart';
 /// Gateway URL passed at build time: --dart-define=AURA_GATEWAY=https://...
 const _gateway = String.fromEnvironment('AURA_GATEWAY');
 
+/// Test token until subscriptions (M6): --dart-define=AURA_TOKEN=...
+const _token = String.fromEnvironment('AURA_TOKEN', defaultValue: 'dev');
+
 bool get _mobile =>
     !kIsWeb &&
     (defaultTargetPlatform == TargetPlatform.android ||
@@ -62,7 +65,7 @@ class AuraServices {
                 : GatewayLlmClient(
                     baseUrl: Uri.parse(_gateway),
                     // Milestone 3: real subscription session token.
-                    tokenProvider: () async => 'dev')),
+                    tokenProvider: () async => _token)),
         tts: tts ?? (_mobile ? NativeTextToSpeech() : RecordingTts()),
         memory: InMemoryStore(),
       );
