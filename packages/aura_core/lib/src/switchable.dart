@@ -47,3 +47,40 @@ class SwitchableSpeechToText implements SpeechToText {
   @override
   Future<void> cancel() => _current.cancel();
 }
+
+/// The model that answers free-form questions, swappable at runtime
+/// (cloud, on-device, or cloud with the on-device model as backup).
+class SwitchableLlmClient implements LlmClient {
+  SwitchableLlmClient(this._current);
+  LlmClient _current;
+
+  LlmClient get current => _current;
+
+  void use(LlmClient next) => _current = next;
+
+  @override
+  Stream<LlmDelta> stream(LlmRequest request) => _current.stream(request);
+}
+
+/// Asks [primary] first; if it fails before saying anything (no network,
+/// gateway down), the same request goes to [fallback]. A failure in the
+/// middle of an answer is not retried, so the user never hears it twice.
+class FallbackLlmClient implements LlmClient {
+  const FallbackLlmClient(this.primary, this.fallback);
+  final LlmClient primary;
+  final LlmClient fallback;
+
+  @override
+  Stream<LlmDelta> stream(LlmRequest request) async* {
+    var started = false;
+    try {
+      await for (final d in primary.stream(request)) {
+        if (d.text.isNotEmpty) started = true;
+        yield d;
+      }
+    } catch (_) {
+      if (started) rethrow;
+      yield* fallback.stream(request);
+    }
+  }
+}

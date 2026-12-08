@@ -40,4 +40,21 @@ void main() {
     await store.delete(m);
     expect(await store.isReady(m), isFalse);
   });
+
+  test('a single-file model is saved as is', () async {
+    final client = MockClient((req) async => http.Response('gguf', 200));
+    final root = await Directory.systemTemp.createTemp('aura-models');
+    addTearDown(() => root.delete(recursive: true));
+    final store = ModelStore(root: () async => root, client: client);
+    const m = SpeechModel(
+      id: 'brain',
+      title: 'Brain',
+      url: 'https://example.org/m.gguf',
+      files: ['model.gguf'],
+      approxMb: 1,
+    );
+    await store.install(m).drain<void>();
+    expect(await store.isReady(m), isTrue);
+    expect(File(await store.path(m, 'model.gguf')).readAsStringSync(), 'gguf');
+  });
 }

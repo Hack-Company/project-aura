@@ -15,6 +15,10 @@ enum VoiceEngine { system, aura }
 /// Who listens: the OS recognizer or Aura's offline model.
 enum ListenEngine { system, offline }
 
+/// Who thinks: the cloud model, or a small model running on the device
+/// (free and private; with the cloud available it is the backup brain).
+enum BrainEngine { cloud, device }
+
 class AuraSettings {
   const AuraSettings({
     this.irony = 0.6,
@@ -22,6 +26,7 @@ class AuraSettings {
     this.onboarded = false,
     this.voice = VoiceEngine.system,
     this.listen = ListenEngine.system,
+    this.brain = BrainEngine.cloud,
   });
 
   /// 0 = neutral assistant, 1 = maximum sarcasm.
@@ -30,6 +35,7 @@ class AuraSettings {
   final bool onboarded;
   final VoiceEngine voice;
   final ListenEngine listen;
+  final BrainEngine brain;
 
   static const _prefix = 'settings:';
 
@@ -39,12 +45,14 @@ class AuraSettings {
     bool? onboarded,
     VoiceEngine? voice,
     ListenEngine? listen,
+    BrainEngine? brain,
   }) => AuraSettings(
     irony: irony ?? this.irony,
     chattiness: chattiness ?? this.chattiness,
     onboarded: onboarded ?? this.onboarded,
     voice: voice ?? this.voice,
     listen: listen ?? this.listen,
+    brain: brain ?? this.brain,
   );
 
   InterventionPolicy get policy => switch (chattiness) {
@@ -81,6 +89,9 @@ class AuraSettings {
       listen:
           ListenEngine.values.asNameMap()[all['${_prefix}listen']] ??
           ListenEngine.system,
+      brain:
+          BrainEngine.values.asNameMap()[all['${_prefix}brain']] ??
+          BrainEngine.cloud,
     );
   }
 
@@ -90,5 +101,6 @@ class AuraSettings {
     await store.remember('${_prefix}onboarded', '$onboarded');
     await store.remember('${_prefix}voice', voice.name);
     await store.remember('${_prefix}listen', listen.name);
+    await store.remember('${_prefix}brain', brain.name);
   }
 }
