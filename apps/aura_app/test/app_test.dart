@@ -27,4 +27,18 @@ void main() {
     }
     expect(find.textContaining('Sono le'), findsOneWidget);
   });
+
+  testWidgets('onboarding walks through and lands on home', (tester) async {
+    final services = AuraServices.create(llm: FakeLlm(delay: Duration.zero));
+    await tester.pumpWidget(AuraApp(services: services, onboarded: false));
+    expect(find.text('Piacere, sono Aura.'), findsOneWidget);
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(find.byKey(const Key('onboarding-next')));
+      for (var k = 0; k < 5; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+    expect(find.text('AuraOS'), findsOneWidget);
+    expect((await AuraSettings.load(services.memory)).onboarded, isTrue);
+  });
 }

@@ -132,5 +132,6 @@ Italia/UE. Gestione tramite RevenueCat (gratis fino a 2.500 $/mese di ricavi) so
 | M4c | Email via OAuth sul dispositivo, entitlement HealthKit (richiede account Apple) |
 | M5 ✅ (Wear OS) | App Wear OS in Kotlin/Compose (`native/wearos`): tocco = parla con Aura, mostra l'ultima risposta e lo stato, vibrazione per gli avvisi. Ponte Data Layer nel telefono (`MainActivity.kt` + `watch_bridge.dart`), protocollo unico in `aura_core/watch_protocol.dart` |
 | M5b | Apple Watch (SwiftUI + WatchConnectivity, richiede Mac/account Apple per compilare), ricezione dal Wear OS anche con l'app del telefono in background |
-| M6 | Abbonamento, onboarding, permessi, informative; preparazione store |
+| M6a ✅ | Primo avvio guidato (5 passi, permessi chiesti solo dopo), impostazioni: livello di ironia e quanto spesso Aura interviene (le emergenze passano sempre), salvate nella memoria cifrata |
+| M6 | Abbonamento (RevenueCat), informative, preparazione store |
 | M7 | Desktop e web (solo nuovi adattatori) |
