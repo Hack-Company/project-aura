@@ -51,7 +51,7 @@ Interruzione (barge-in): se l'utente parla o dice "stop", la generazione in cors
 | Parola di attivazione | sherpa-onnx keyword spotting (modello "Aura" custom) | Open source (Apache 2.0), nessuna royalty per utente, gira su Android/iOS/desktop/web |
 | VAD + STT streaming | sherpa-onnx (Zipformer italiano) con fallback al riconoscimento nativo on-device di iOS/Android | Privacy e latenza; nessun costo cloud |
 | TTS | sherpa-onnx (Piper/Kokoro) con voce originale Aura | Voce di proprietà, nessun costo per carattere; voce premium cloud opzionale |
-| Memoria | SQLite cifrato (SQLCipher) via drift, chiave nel Keychain/Keystore | Dati solo sul dispositivo; export e cancellazione GDPR in un tocco |
+| Memoria | File cifrato AES-256-GCM (crittografia in Dart puro), chiave nel Keychain/Keystore | Dati solo sul dispositivo; stesso codice su desktop e web; export e cancellazione GDPR in un tocco |
 | Stato utente | `StateEstimator` locale da battito, HRV, sonno, calendario, movimento, schermo | I dati sanitari grezzi non escono mai |
 
 Tutte dietro le porte di `aura_core/lib/src/ports.dart`, quindi sostituibili.
@@ -128,7 +128,8 @@ Italia/UE. Gestione tramite RevenueCat (gratis fino a 2.500 $/mese di ricavi) so
 | M2b | Voce originale di Aura (TTS sherpa-onnx), STT sherpa offline, ascolto in background (servizio in primo piano Android), modello parola chiave dedicato |
 | M3 ✅ | Gateway in Dart (`gateway/`): auth, limite richieste, streaming SSE, prompt caching, log dei soli token; pronto per Cloud Run Milano. Manca solo il deploy con account e chiave |
 | M4 ✅ | Sorgenti dati: calendario, batteria, movimento (dalla velocità GPS, posizione mai salvata), battito e sonno (HealthKit/Health Connect), notifiche di messaggi e chiamate (solo Android, nessun testo dei messaggi). Logica in `aura_core/advisors.dart`, adattatori in `apps/aura_app/lib/src/adapters/device_context.dart` |
-| M4b | Memoria cifrata, pannello "I miei dati", email via OAuth, entitlement HealthKit (richiede account Apple) |
+| M4b ✅ | Memoria cifrata AES-256-GCM sul dispositivo (chiave nel Keychain/Keystore), "Aura, ricordati che..." / "cosa sai di me" / "dimentica tutto" gestiti in locale, pannello "I miei dati" (elenco, cancella singolo, esporta JSON, cancella tutto) |
+| M4c | Email via OAuth sul dispositivo, entitlement HealthKit (richiede account Apple) |
 | M5 | App Apple Watch e Wear OS |
 | M6 | Abbonamento, onboarding, permessi, informative; preparazione store |
 | M7 | Desktop e web (solo nuovi adattatori) |
