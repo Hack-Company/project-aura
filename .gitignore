@@ -1,0 +1,7 @@
+.dart_tool/
+build/
+*.iml
+.idea/
+.env
+*.env
+local.properties

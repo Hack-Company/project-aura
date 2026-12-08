@@ -1,0 +1,98 @@
+/// On-device intent router. Handles what it can locally (zero latency,
+/// zero cost, zero data leaving the phone) and sends the rest to the cloud
+/// model, choosing the cheapest tier that fits.
+library;
+
+import 'models.dart';
+import 'ports.dart';
+
+sealed class Route {
+  const Route();
+}
+
+/// Answered entirely on device.
+class LocalRoute extends Route {
+  const LocalRoute(this.intent, [this.args = const {}]);
+  final LocalIntent intent;
+  final Map<String, String> args;
+}
+
+/// Needs the cloud model.
+class CloudRoute extends Route {
+  const CloudRoute(this.tier);
+  final ModelTier tier;
+}
+
+enum LocalIntent {
+  stop,
+  time,
+  date,
+  speakerOn,
+  speakerOff,
+  quiet,
+  forgetEverything,
+}
+
+class IntentRouter {
+  const IntentRouter();
+
+  static final _rules = <(RegExp, LocalIntent)>[
+    (RegExp(r'^(stop|basta|zitta|silenzio)\b'), LocalIntent.stop),
+    (RegExp(r'\bche or[ae] (sono|è)'), LocalIntent.time),
+    (RegExp(r'\bche (giorno|data) è'), LocalIntent.date),
+    (
+      RegExp(r'\b(parla|usa)\b.*\b(ad alta voce|vivavoce|altoparlante)\b'),
+      LocalIntent.speakerOn
+    ),
+    (
+      RegExp(r'\b(disattiva|spegni|niente)\b.*\b(vivavoce|altoparlante)\b'),
+      LocalIntent.speakerOff
+    ),
+    (RegExp(r'\b(non disturbarmi|lasciami in pace|modalità silenzio)\b'),
+        LocalIntent.quiet),
+    (RegExp(r'\b(cancella|dimentica) tutt[oi]\b'),
+        LocalIntent.forgetEverything),
+  ];
+
+  static final _complex = RegExp(
+      r'\b(pianifica|organizza|confronta|analizza|strategia|spiegami|riassumi|scrivi)\b');
+
+  Route route(String utterance) {
+    final text = utterance.toLowerCase().trim();
+    for (final (pattern, intent) in _rules) {
+      if (pattern.hasMatch(text)) return LocalRoute(intent);
+    }
+    final long = text.split(RegExp(r'\s+')).length > 40;
+    return CloudRoute(
+        _complex.hasMatch(text) || long ? ModelTier.smart : ModelTier.fast);
+  }
+
+  /// Local answers. Returns null when the intent only changes state.
+  String? answer(LocalRoute route, DateTime now, UserState state) {
+    switch (route.intent) {
+      case LocalIntent.time:
+        final m = now.minute.toString().padLeft(2, '0');
+        return 'Sono le ${now.hour}:$m.';
+      case LocalIntent.date:
+        const days = [
+          'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato',
+          'domenica'
+        ];
+        const months = [
+          'gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno',
+          'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'
+        ];
+        return 'Oggi è ${days[now.weekday - 1]} ${now.day} ${months[now.month - 1]}.';
+      case LocalIntent.speakerOn:
+        return 'Vivavoce attivo. Spero che tu sia solo.';
+      case LocalIntent.speakerOff:
+        return 'Torno a sussurrare.';
+      case LocalIntent.quiet:
+        return 'Ricevuto. Parlo solo se brucia qualcosa.';
+      case LocalIntent.forgetEverything:
+        return 'Memoria cancellata. Piacere, sono Aura.';
+      case LocalIntent.stop:
+        return null;
+    }
+  }
+}

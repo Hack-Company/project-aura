@@ -1,0 +1,110 @@
+/// Ports: the only contracts between Aura's brain and the outside world.
+///
+/// Every platform (Android, iOS, watch, desktop, web) provides adapters for
+/// these interfaces. The brain never imports platform code, so adding a new
+/// device means writing adapters, not changing the brain.
+library;
+
+import 'models.dart';
+
+/// Activation sources: wake word, earbud button, on-screen button, watch tap.
+enum ActivationSource { wakeWord, earbudButton, screen, watch, proactive }
+
+/// Always-on, on-device keyword spotter ("Aura").
+abstract interface class WakeWordEngine {
+  Stream<ActivationSource> get activations;
+  Future<void> start();
+  Future<void> stop();
+}
+
+/// Hardware media buttons (earbud tap / play-pause long press).
+abstract interface class MediaButtonSource {
+  Stream<ActivationSource> get presses;
+}
+
+/// Partial or final transcription.
+class Transcript {
+  const Transcript(this.text, {required this.isFinal});
+  final String text;
+  final bool isFinal;
+}
+
+/// On-device speech recognition, streaming.
+abstract interface class SpeechToText {
+  /// Listens until end of speech (VAD) and emits partials then one final.
+  Stream<Transcript> listen({String locale = 'it-IT'});
+  Future<void> cancel();
+}
+
+/// Speech synthesis. Must accept text incrementally so Aura starts talking
+/// before the full answer exists.
+abstract interface class TextToSpeech {
+  Future<void> speak(String sentence, {required OutputChannel channel});
+  Future<void> stop();
+}
+
+/// A provider of context signals (calendar, notifications, health...).
+abstract interface class ContextSource {
+  SignalKind get kind;
+
+  /// False when the OS does not allow it (e.g. SMS on iOS) or the user
+  /// did not grant permission. The brain degrades gracefully.
+  Future<bool> isAvailable();
+  Stream<ContextSignal> get signals;
+}
+
+/// Chunk of a streamed model answer.
+class LlmDelta {
+  const LlmDelta(this.text, {this.done = false});
+  final String text;
+  final bool done;
+}
+
+/// Model tiers. The router picks the cheapest one able to answer.
+enum ModelTier {
+  /// Fast, cheap model for most turns.
+  fast,
+
+  /// Stronger model for complex reasoning or planning.
+  smart,
+}
+
+class LlmRequest {
+  const LlmRequest({
+    required this.system,
+    required this.turns,
+    this.tier = ModelTier.fast,
+    this.maxTokens = 300,
+  });
+  final String system;
+  final List<Turn> turns;
+  final ModelTier tier;
+  final int maxTokens;
+}
+
+/// Cloud language model, always streamed.
+abstract interface class LlmClient {
+  Stream<LlmDelta> stream(LlmRequest request);
+}
+
+/// Encrypted on-device memory (preferences, facts, history).
+abstract interface class MemoryStore {
+  Future<void> remember(String key, String value);
+  Future<String?> recall(String key);
+  Future<Map<String, String>> all();
+
+  /// GDPR: full export and full erase, always available to the user.
+  Future<String> exportJson();
+  Future<void> eraseAll();
+}
+
+/// Clock abstraction for testability.
+abstract interface class Clock {
+  DateTime now();
+}
+
+class SystemClock implements Clock {
+  const SystemClock();
+  @override
+  DateTime now() => DateTime.now();
+}

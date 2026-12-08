@@ -1,0 +1,130 @@
+# Project: Aura (AuraOS) · Architettura
+
+Hack Company · versione 0.1 · 8 dicembre 2026
+
+## 1. Principi
+
+1. **Una sola base di codice.** Flutter/Dart per Android e iOS (phone e tablet) oggi, desktop (Windows, macOS, Linux) e web domani, senza riscrivere nulla.
+2. **Il cervello non conosce la piattaforma.** Tutta la logica è in Dart puro (`aura_core`). Ogni dispositivo fornisce solo *adattatori* per interfacce fisse (*porte*). Un nuovo dispositivo = nuovi adattatori, zero modifiche al cervello.
+3. **Privacy per costruzione.** Tutto ciò che si può fare sul dispositivo si fa sul dispositivo. Al cloud arriva solo il minimo, già anonimizzato.
+4. **Latenza percepita < 1 s.** Risposte locali istantanee, streaming dal modello, voce che parte alla prima frase.
+5. **Costo per utente minimo.** Il cloud si usa solo quando serve, col modello più economico adatto, con cache del prompt.
+6. **Interviene solo quando serve.** Una politica locale decide se parlare, vibrare, rimandare o tacere.
+
+## 2. Struttura del repository
+
+```
+apps/aura_app/        App Flutter (UI + composizione degli adattatori)
+packages/aura_core/   Cervello in Dart puro: modelli, porte, router, persona,
+                      politica di intervento, orchestratore. Testato al 100% senza Flutter.
+packages/aura_cloud/  Client streaming verso il gateway (Dart puro, gira ovunque)
+gateway/              (M3) Gateway EU: auth abbonamento, rate limit, proxy LLM
+native/watchos/       (M5) App Apple Watch, Swift
+native/wearos/        (M5) App Wear OS, Kotlin
+docs/                 Questo documento e le decisioni
+```
+
+Workspace Dart (pub workspaces): un solo `pub get`, versioni condivise.
+
+## 3. Flusso di una richiesta
+
+```
+Attivazione (parola "Aura" | tasto auricolari | schermo | orologio)
+  → STT on-device in streaming (VAD chiude il turno)
+  → IntentRouter locale
+      ├─ intent locale (ora, data, vivavoce, silenzio, stop, cancella memoria...)
+      │     → risposta immediata, 0 € e 0 dati in uscita
+      └─ cloud: tier "fast" (default) o "smart" (pianificare, analizzare, testi lunghi)
+            → Redactor (email, telefoni, IBAN, carte, codice fiscale)
+            → ultimi 8 turni + contesto a bassa sensibilità
+            → gateway EU → modello in streaming
+            → SentenceChunker → TTS frase per frase
+  → Uscita: auricolari | vivavoce SOLO se chiesto | testo silenzioso
+```
+
+Interruzione (barge-in): se l'utente parla o dice "stop", la generazione in corso viene annullata subito.
+
+## 4. Componenti on-device
+
+| Funzione | Scelta | Motivo |
+|---|---|---|
+| Parola di attivazione | sherpa-onnx keyword spotting (modello "Aura" custom) | Open source (Apache 2.0), nessuna royalty per utente, gira su Android/iOS/desktop/web |
+| VAD + STT streaming | sherpa-onnx (Zipformer italiano) con fallback al riconoscimento nativo on-device di iOS/Android | Privacy e latenza; nessun costo cloud |
+| TTS | sherpa-onnx (Piper/Kokoro) con voce originale Aura | Voce di proprietà, nessun costo per carattere; voce premium cloud opzionale |
+| Memoria | SQLite cifrato (SQLCipher) via drift, chiave nel Keychain/Keystore | Dati solo sul dispositivo; export e cancellazione GDPR in un tocco |
+| Stato utente | `StateEstimator` locale da battito, HRV, sonno, calendario, movimento, schermo | I dati sanitari grezzi non escono mai |
+
+Tutte dietro le porte di `aura_core/lib/src/ports.dart`, quindi sostituibili.
+
+## 5. Cloud (solo quando serve)
+
+- **Gateway** sottile ospitato in UE: verifica l'abbonamento, applica limiti, inoltra al provider. Le chiavi del provider non stanno mai nell'app. Nessun contenuto salvato, solo metriche di consumo.
+- **Modello**: interfaccia indipendente dal provider. Default: modello veloce ed economico per il tier `fast`, modello più capace per `smart`, con prompt caching del prompt di sistema (stabile e corto). Preferenza per endpoint con elaborazione in regione UE e zero retention contrattuale.
+- **Budget per utente**: `max_tokens` adattivo (120 se l'utente è impegnato, 300 di base), solo ultimi 8 turni, intent locali per le richieste frequenti. Obiettivo: costo AI medio sotto il 15% del prezzo dell'abbonamento.
+
+## 6. Proattività: "intervenire solo quando utile"
+
+`InterventionPolicy` assegna a ogni segnale un punteggio: urgenza meno carico cognitivo, conversazione in corso, guida, frequenza degli ultimi interventi. Le emergenze passano sempre.
+
+- ≥ 0,60 → **parla** (se ci sono gli auricolari, altrimenti vibra/notifica)
+- ≥ 0,35 → **nudge** silenzioso (notifica, vibrazione sull'orologio)
+- ≥ 0,15 → **rimanda** al prossimo momento libero
+- sotto → **scarta**
+
+Sonno e modalità concentrazione bloccano tutto tranne le emergenze. Soglie regolabili dall'utente.
+
+## 7. Personaggio
+
+**Aura** è un personaggio originale di Hack Company: ironia secca da maggiordomo britannico moderno, risposte brevi e parlate, prima l'aiuto e poi la battuta, livello di ironia regolabile. Identità visiva: sfera luminosa astratta che "respira" e cambia colore per stato. Voce: da creare con un doppiatore sotto contratto di cessione diritti, o con un modello TTS con licenza commerciale. **Divieto**: nessun nome, battuta, voce, aspetto o riferimento a personaggi esistenti (videogiochi, film, libri), né nel prodotto né nel marketing.
+
+## 8. Sorgenti di dati e limiti delle piattaforme
+
+| Dato | Android | iOS | Soluzione su iOS |
+|---|---|---|---|
+| Calendario, promemoria | ✅ | ✅ EventKit | |
+| Posizione, movimento | ✅ | ✅ CoreLocation/CoreMotion | |
+| Salute, sonno, battito, HRV | ✅ Health Connect | ✅ HealthKit | |
+| Notifiche di altre app | ✅ NotificationListener | ❌ vietato | Comandi Rapidi/automazioni che inviano eventi ad Aura (App Intents), filtri Focus |
+| SMS / messaggi | ✅ (permessi speciali Play) | ❌ vietato | Intent "leggi/rispondi" via Siri e Comandi Rapidi; nessuna lettura passiva |
+| Email | ✅ via OAuth Gmail/Outlook/IMAP, sul dispositivo | ✅ idem | Stessa soluzione, nessun server in mezzo |
+| Uso app / tempo schermo | ✅ UsageStats | ⚠️ solo Screen Time API aggregata | Solo indicatori aggregati |
+| Tasto auricolari | ✅ MediaSession | ⚠️ solo con sessione audio attiva | Sessione audio silenziosa mentre Aura è "in ascolto" |
+| Ascolto continuo parola chiave | ✅ servizio in primo piano | ⚠️ possibile con audio in background, indicatore arancione, rischio revisione App Store | Modalità "sempre attiva" opzionale + attivazione da tasto/Action Button/orologio |
+
+Nota Play Store: SMS e NotificationListener richiedono una dichiarazione d'uso e una motivazione forte. Le funzioni proibite da una piattaforma sono semplicemente "non disponibili" lì (`ContextSource.isAvailable()`), il cervello si adatta.
+
+## 9. Wearable
+
+- **Apple Watch**: app nativa SwiftUI (Flutter non supporta watchOS). Ruolo: tasto di attivazione, vibrazioni per i nudge, dati salute via HealthKit, mini risposte testuali. Comunica col telefono via WatchConnectivity.
+- **Wear OS / Galaxy Watch**: app Kotlin (Compose for Wear OS) con Health Services e Wearable Data Layer.
+- Entrambe parlano col telefono con lo stesso protocollo di messaggi JSON (attivazione, segnale, uscita), definito una volta in `aura_core`.
+
+## 10. Privacy e GDPR
+
+- Sensibilità per segnale: `low` (può andare in cloud), `medium` (solo dopo redazione), `high` (mai fuori dal dispositivo).
+- Memoria cifrata solo locale; backup cifrato end-to-end opzionale.
+- Pannello "I miei dati": cosa sa Aura, export JSON, cancella tutto (anche a voce: "dimentica tutto").
+- Nessun tracciamento pubblicitario. Analytics solo aggregate e opt-in.
+- Da preparare prima del lancio: informativa, DPIA (dati sanitari = categoria particolare, art. 9), registro dei trattamenti, DPA con provider LLM e hosting.
+
+## 11. Abbonamento
+
+Italia/UE. Gestione tramite RevenueCat (gratis fino a 2.500 $/mese di ricavi) sopra gli acquisti in-app nativi: una sola integrazione per iOS, Android e poi web/desktop (Stripe). Il gateway verifica il diritto d'uso a ogni sessione. Proposta: prova gratuita 7 giorni, piano mensile e annuale; livello gratuito limitato agli intent locali.
+
+## 12. Build e test senza account store
+
+- **CI GitHub Actions** (Linux, economica): analisi, test, APK Android di prova scaricabile e installabile a mano.
+- **iOS**: build per simulatore su macOS solo su richiesta manuale (i minuti macOS costano 10 volte tanto). Su iPhone reale servirà l'account Apple (TestFlight).
+- Il PC dell'utente non è necessario.
+
+## 13. Roadmap
+
+| Milestone | Contenuto |
+|---|---|
+| M1 ✅ | Architettura, workspace, cervello (router, persona, proattività, redazione, streaming per frasi), client gateway, app con UI demo, CI |
+| M2 | Voce on-device: sherpa-onnx (parola "Aura", VAD, STT, TTS), sessione audio, tasto auricolari, instradamento auricolari/vivavoce |
+| M3 | Gateway EU + modello reale in streaming, misura latenza e costo per turno |
+| M4 | Sorgenti dati: calendario, posizione, salute, notifiche (Android), email; memoria cifrata; pannello privacy |
+| M5 | App Apple Watch e Wear OS |
+| M6 | Abbonamento, onboarding, permessi, informative; preparazione store |
+| M7 | Desktop e web (solo nuovi adattatori) |
