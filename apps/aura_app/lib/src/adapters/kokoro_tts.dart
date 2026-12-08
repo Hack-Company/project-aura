@@ -209,3 +209,39 @@ class KokoroWorker {
     }
   }
 }
+
+/// Speaks with [primary]; on an error or a stall, says the sentence with
+/// [fallback] and reports why once.
+class FallbackTextToSpeech implements TextToSpeech {
+  FallbackTextToSpeech(
+    this.primary,
+    this.fallback, {
+    this.onError,
+    this.timeout = const Duration(seconds: 25),
+  });
+  final TextToSpeech primary;
+  final TextToSpeech fallback;
+  final void Function(Object error)? onError;
+  final Duration timeout;
+  bool _reported = false;
+
+  @override
+  Future<void> speak(String sentence, {required OutputChannel channel}) async {
+    try {
+      await primary.speak(sentence, channel: channel).timeout(timeout);
+    } catch (e) {
+      await primary.stop();
+      if (!_reported) {
+        _reported = true;
+        onError?.call(e is TimeoutException ? 'troppo lenta' : e);
+      }
+      await fallback.speak(sentence, channel: channel);
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    await primary.stop();
+    await fallback.stop();
+  }
+}

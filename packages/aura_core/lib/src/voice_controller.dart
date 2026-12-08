@@ -25,12 +25,16 @@ class VoiceController {
   final String locale;
 
   final _partials = StreamController<String>.broadcast();
+  final _heard = StreamController<String>.broadcast();
   final _subs = <StreamSubscription<Object?>>[];
   bool _listening = false;
   bool _running = false;
 
   /// Live transcription for the UI.
   Stream<String> get partials => _partials.stream;
+
+  /// What the user said, once per turn, for the chat.
+  Stream<String> get heard => _heard.stream;
   bool get isListening => _listening;
 
   Future<void> start() async {
@@ -86,6 +90,7 @@ class VoiceController {
     // what the user said.
     if (finalText.trim().isEmpty) finalText = lastPartial;
     if (finalText.trim().isNotEmpty) {
+      _heard.add(finalText);
       await brain.handleUtterance(finalText);
     } else if (source != ActivationSource.wakeWord || error != null) {
       // Say on screen why nothing happened instead of failing silently.
@@ -111,5 +116,6 @@ class VoiceController {
   Future<void> dispose() async {
     await stop();
     await _partials.close();
+    await _heard.close();
   }
 }

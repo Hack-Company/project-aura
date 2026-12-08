@@ -72,6 +72,30 @@ void main() {
     expect(a.spoken.map((e) => e.$1), ['uno']);
     expect(b.spoken.map((e) => e.$1), ['due']);
   });
+
+  test('muted categories persist and silence their signals', () async {
+    final store = InMemoryStore();
+    await const AuraSettings(
+      muted: {NotifyCategory.battery},
+      permissionsAsked: true,
+    ).save(store);
+    final s = await AuraSettings.load(store);
+    expect(s.muted, {NotifyCategory.battery});
+    expect(s.permissionsAsked, isTrue);
+    final tts = RecordingTts();
+    final brain = AuraBrain(llm: FakeLlm(delay: Duration.zero), tts: tts);
+    s.applyTo(brain);
+    brain.estimator.set(const UserState(earbudsConnected: true));
+    final low = await brain.onSignal(ContextSignal(
+      kind: SignalKind.battery,
+      at: DateTime.now(),
+      summary: 'Batteria al 5%',
+      urgency: 0.85,
+      sensitivity: Sensitivity.low,
+    ));
+    expect(low.action, InterventionAction.drop);
+    expect(tts.spoken, isEmpty);
+  });
 }
 
 class _FailingLlm implements LlmClient {

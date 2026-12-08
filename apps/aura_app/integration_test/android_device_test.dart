@@ -1,0 +1,154 @@
+// Everything that only a real Android build can prove, on an emulator, with
+// the real models downloaded by the app itself like a user would:
+//   flutter drive --profile --driver=test_driver/integration_test.dart \
+//     --target=integration_test/android_device_test.dart
+// 1. Aura's own voice: synthesis and playback through the app's player.
+// 2. The Italian wake word, through the onnxruntime bundled in the APK,
+//    must fire when Aura's voice says "Aura" and stay quiet otherwise.
+// 3. Offline listening understands Aura's voice.
+// 4. The light on-device brain answers in Italian.
+// ignore_for_file: avoid_print
+import 'dart:typed_data';
+
+import 'package:aura_app/src/adapters/aura_wake_word.dart';
+import 'package:aura_app/src/adapters/kokoro_tts.dart';
+import 'package:aura_app/src/adapters/local_llm.dart';
+import 'package:aura_app/src/adapters/model_store.dart';
+import 'package:aura_app/src/adapters/offline_stt.dart';
+import 'package:aura_app/src/adapters/ort_lite.dart';
+import 'package:aura_core/aura_core.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+Future<void> _ensure(ModelStore models, SpeechModel m) async {
+  if (await models.isReady(m)) return;
+  final w = Stopwatch()..start();
+  await models.install(m).drain<void>();
+  print('${m.id}: scaricato e installato in ${w.elapsed.inSeconds} s');
+}
+
+/// Naive 24 kHz -> 16 kHz.
+Float32List _to16k(Float32List x) {
+  final n = x.length * 2 ~/ 3;
+  return Float32List.fromList(List.generate(n, (i) => x[i * 3 ~/ 2]));
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final models = ModelStore();
+  const voice = SpeechModel.auraVoice;
+
+  Future<KokoroWorker> kokoro() async => KokoroWorker.spawn(
+    model: await models.path(voice, 'model.onnx'),
+    voices: await ensureBlendedVoices(await models.path(voice, 'voices.bin')),
+    tokens: await models.path(voice, 'tokens.txt'),
+  );
+
+  Future<Float32List> say(KokoroWorker k, String text) async {
+    final ipa = const ItalianG2p().toIpa(text);
+    final a = await k.generate(ipa.runes.toList(), 1.0);
+    expect(a.sampleRate, 24000);
+    return _to16k(a.samples);
+  }
+
+  testWidgets('Aura speaks with her own voice', (_) async {
+    await _ensure(models, voice);
+    final tts = KokoroTextToSpeech(models);
+    final w = Stopwatch()..start();
+    await tts.warmUp();
+    print('Voce di Aura caricata in ${w.elapsedMilliseconds} ms');
+    w.reset();
+    await tts
+        .speak(
+          'Ciao, sono Aura. Ti sento benissimo.',
+          channel: OutputChannel.earbuds,
+        )
+        .timeout(const Duration(seconds: 90));
+    print('Frase sintetizzata e riprodotta in ${w.elapsedMilliseconds} ms');
+    await tts.dispose();
+  }, timeout: const Timeout(Duration(minutes: 20)));
+
+  testWidgets('the Italian wake word hears "Aura" on Android', (_) async {
+    await _ensure(models, voice);
+    final k = await kokoro();
+    Future<Uint8List> asset(String n) async =>
+        (await rootBundle.load('assets/wake/$n')).buffer.asUint8List();
+    final d = AuraWakeDetector.load(
+      OrtLite.open(),
+      await asset('melspectrogram.onnx'),
+      await asset('embedding_model.onnx'),
+      await asset('aura_it.onnx'),
+    );
+    Future<double> best(String text) async {
+      final pcm = await say(k, text);
+      final audio = Float32List(24000 + pcm.length + 8000)
+        ..setRange(24000, 24000 + pcm.length, pcm);
+      d.reset();
+      var top = 0.0;
+      for (var i = 0; i < audio.length; i += 1600) {
+        final end = (i + 1600).clamp(0, audio.length);
+        for (final s in d.accept(Float32List.sublistView(audio, i, end))) {
+          if (s > top) top = s;
+        }
+      }
+      print('"$text": punteggio massimo ${top.toStringAsFixed(3)}');
+      return top;
+    }
+
+    expect(await best('Aura.'), greaterThan(0.9));
+    expect(await best('Ehi Aura, che ore sono?'), greaterThan(0.9));
+    expect(await best('Oggi piove e fa freddo.'), lessThan(0.5));
+    k.close();
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  testWidgets('offline listening understands what Aura says', (_) async {
+    await _ensure(models, voice);
+    await _ensure(models, SpeechModel.offlineListening);
+    final k = await kokoro();
+    final pcm = [...await say(k, 'Che tempo fa domani a Milano?')];
+    k.close();
+    pcm.addAll(List.filled(16000, 0.0));
+    const m = SpeechModel.offlineListening;
+    final stt = await OfflineSttWorker.spawn([
+      for (final f in [
+        'silero_vad.onnx',
+        'encoder.int8.onnx',
+        'decoder.int8.onnx',
+        'joiner.int8.onnx',
+        'tokens.txt',
+      ])
+        await models.path(m, f),
+    ]);
+    stt.reset();
+    for (var i = 0; i < pcm.length; i += 1600) {
+      stt.feed(
+        Float32List.fromList(pcm.sublist(i, (i + 1600).clamp(0, pcm.length))),
+      );
+    }
+    stt.flush();
+    final text = (await stt.result).toLowerCase();
+    stt.close();
+    print('Trascritto: "$text"');
+    expect(text, contains('tempo'));
+    expect(text, contains('milano'));
+  }, timeout: const Timeout(Duration(minutes: 20)));
+
+  testWidgets('the light brain answers on the phone', (_) async {
+    const m = SpeechModel.offlineBrainLite;
+    await _ensure(models, m);
+    final llm = LocalLlmClient(models, model: m, mobile: true);
+    final w = Stopwatch()..start();
+    await llm.warmUp();
+    print('Cervello leggero caricato in ${w.elapsedMilliseconds} ms');
+    final brain = AuraBrain(llm: llm, tts: RecordingTts());
+    w.reset();
+    await brain.handleUtterance('Ciao Aura, come stai?');
+    print(
+      'Risposta in ${w.elapsedMilliseconds} ms: ${brain.history.last.text}',
+    );
+    expect(llm.lastError, isNull, reason: '${llm.lastError}');
+    expect(brain.history.last.text, isNotEmpty);
+    await llm.dispose();
+  }, timeout: const Timeout(Duration(minutes: 20)));
+}

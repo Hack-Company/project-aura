@@ -44,6 +44,10 @@ class AuraBrain {
   final Clock clock;
   final StateEstimator estimator;
 
+  /// Signal kinds the user turned off in settings: they still update the
+  /// state, but Aura only speaks up about them in an emergency.
+  Set<SignalKind> mutedKinds = const {};
+
   /// Only the last turns go to the cloud: cheaper and more private.
   final int historyLimit;
 
@@ -231,6 +235,10 @@ class AuraBrain {
     _recent.add(signal);
     if (_recent.length > 50) _recent.removeAt(0);
 
+    if (mutedKinds.contains(signal.kind) && signal.urgency < 0.9) {
+      return const InterventionDecision(
+          InterventionAction.drop, 0, 'categoria disattivata');
+    }
     final decision = policy.evaluate(signal, state,
         lastIntervention: _lastIntervention, now: clock.now());
     switch (decision.action) {

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:aura_core/aura_core.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'adapters/device_context.dart';
 import 'aura_orb.dart';
 import 'privacy_page.dart';
 import 'settings_page.dart';
@@ -55,7 +54,17 @@ class _HomePageState extends State<HomePage> {
       ..add(_brain.outputs.listen((o) => setState(() => _addOutput(o))));
     final voice = widget.services.voice;
     if (voice != null) {
-      _subs.add(voice.partials.listen((p) => setState(() => _partial = p)));
+      _subs
+        ..add(voice.partials.listen((p) => setState(() => _partial = p)))
+        // What was heard by voice shows up in the chat like typed text.
+        ..add(
+          voice.heard.listen(
+            (t) => setState(() {
+              _newTurn = true;
+              _log.add(AuraOutput('› $t', OutputChannel.silent));
+            }),
+          ),
+        );
     }
   }
 
@@ -92,20 +101,6 @@ class _HomePageState extends State<HomePage> {
     setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
     await _brain.handleUtterance(text);
   }
-
-  void _toggleEarbuds(bool v) => setState(
-    () => _brain.estimator.set(_brain.state.copyWith(earbudsConnected: v)),
-  );
-
-  Future<void> _demoSignal() => _brain.onSignal(
-    ContextSignal(
-      kind: SignalKind.calendar,
-      at: DateTime.now(),
-      summary: 'Tra 10 minuti hai la call. Ti conviene partire ora.',
-      urgency: 0.85,
-      sensitivity: Sensitivity.low,
-    ),
-  );
 
   @override
   Widget build(BuildContext context) {
@@ -175,8 +170,8 @@ class _HomePageState extends State<HomePage> {
                 Expanded(
                   child: TextField(
                     controller: _input,
-                focusNode: _inputFocus,
-                textInputAction: TextInputAction.send,
+                    focusNode: _inputFocus,
+                    textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
                     decoration: const InputDecoration(
                       hintText: 'Scrivi ad Aura…',
@@ -211,13 +206,6 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('AuraOS'),
         actions: [
-          if (widget.services.voice != null &&
-              Theme.of(context).platform == TargetPlatform.android)
-            IconButton(
-              tooltip: 'Permetti ad Aura di leggere le notifiche',
-              onPressed: AndroidNotificationSource.requestPermission,
-              icon: const Icon(Icons.notifications_active_outlined),
-            ),
           IconButton(
             key: const Key('settings'),
             tooltip: 'Impostazioni',
@@ -244,20 +232,6 @@ class _HomePageState extends State<HomePage> {
                 )
                 .then((_) => _brain.init()),
             icon: const Icon(Icons.shield_outlined),
-          ),
-          IconButton(
-            tooltip: 'Simula un evento',
-            onPressed: _demoSignal,
-            icon: const Icon(Icons.bolt),
-          ),
-          Row(
-            children: [
-              const Icon(Icons.headphones, size: 18),
-              Switch(
-                value: _brain.state.earbudsConnected,
-                onChanged: _toggleEarbuds,
-              ),
-            ],
           ),
         ],
       ),
