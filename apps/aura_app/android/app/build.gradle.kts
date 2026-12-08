@@ -47,3 +47,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Wear OS Data Layer bridge (MainActivity). Pinned after first CI run.
+    implementation("com.google.android.gms:play-services-wearable:latest.release")
+}

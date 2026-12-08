@@ -59,3 +59,26 @@ jobs:
           name: auraos-debug-apk
           path: apps/aura_app/build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 14
+
+  wear-os:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+      - name: Resolved dependency versions
+        run: gradle -p native/wearos :app:dependencies --configuration debugRuntimeClasspath | grep -E "compose-bom|activity-compose|wear.compose:compose-material3|play-services-wearable" | head -8
+      - name: Build Wear OS debug APK
+        run: gradle -p native/wearos :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auraos-wear-debug-apk
+          path: native/wearos/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

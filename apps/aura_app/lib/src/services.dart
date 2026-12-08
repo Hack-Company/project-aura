@@ -13,6 +13,7 @@ import 'adapters/device_context.dart';
 import 'adapters/encrypted_memory.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/sherpa_wake_word.dart';
+import 'adapters/watch_bridge.dart';
 
 /// Gateway URL passed at build time: --dart-define=AURA_GATEWAY=https://...
 const _gateway = String.fromEnvironment('AURA_GATEWAY');
@@ -42,11 +43,12 @@ class AuraServices {
     if (!_mobile) return AuraServices._(brain, null, const []);
     final button = await EarbudButtonSource.init();
     await button?.arm();
+    final watch = WatchBridge()..attach(brain);
     final voice = VoiceController(
       brain: brain,
       stt: NativeSpeechToText(),
       wakeWord: SherpaWakeWord(),
-      buttons: [?button],
+      buttons: [?button, watch],
     );
     return AuraServices._(brain, voice, [
       AudioRouteSource(),

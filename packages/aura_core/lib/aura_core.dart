@@ -11,4 +11,5 @@ export 'src/redactor.dart';
 export 'src/router.dart';
 export 'src/sentence_chunker.dart';
 export 'src/voice_controller.dart';
+export 'src/watch_protocol.dart';
 export 'src/fakes.dart';
