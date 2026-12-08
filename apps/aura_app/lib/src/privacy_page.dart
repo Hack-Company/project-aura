@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -72,6 +73,16 @@ class _PrivacyPageState extends State<PrivacyPage> {
             'Al cloud arrivano solo richieste anonimizzate, mai salute, posizione o messaggi.',
             style: TextStyle(color: Colors.white70),
           ),
+          if (kIsWeb)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'Nella versione web la voce passa dal riconoscimento del browser: '
+                'su Chrome l\'audio viene elaborato da Google. Per la massima '
+                'riservatezza usa l\'app su telefono o PC con l\'ascolto offline.',
+                style: TextStyle(color: Colors.orangeAccent),
+              ),
+            ),
           const SizedBox(height: 16),
           Text('Cose che ricordo (${facts.length})',
               style: Theme.of(context).textTheme.titleMedium),

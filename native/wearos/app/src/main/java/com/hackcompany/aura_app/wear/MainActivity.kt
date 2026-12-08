@@ -3,6 +3,14 @@ package com.hackcompany.aura_app.wear
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,16 +69,54 @@ internal fun AuraWatchScreen(text: String, phase: String, onTap: () -> Unit) {
     ) {
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(96.dp)
                 .clip(CircleShape)
-                .background(phaseColor(phase))
                 .clickable(onClick = onTap),
-        )
+            contentAlignment = Alignment.Center,
+        ) { AuraOrb(phase) }
         Text(
             text = text,
             textAlign = TextAlign.Center,
             maxLines = 3,
             modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
+/** Same breathing light as the phone app: white core, phase colour, glow. */
+@androidx.compose.runtime.Composable
+internal fun AuraOrb(phase: String) {
+    val color by animateColorAsState(phaseColor(phase), tween(400), label = "orb-color")
+    val period = if (phase == "idle") 3000 else 1000
+    val t by rememberInfiniteTransition(label = "orb").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(period / 2, easing = LinearEasing), RepeatMode.Reverse),
+        label = "orb-breath",
+    )
+    Canvas(modifier = Modifier.size(96.dp)) {
+        val scale = 0.85f + 0.15f * t
+        val r = size.minDimension / 2f * 0.72f * scale
+        // Glow
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to color.copy(alpha = 0.5f),
+                1f to Color.Transparent,
+                center = center,
+                radius = r * 1.38f,
+            ),
+            radius = r * 1.38f,
+        )
+        // Orb
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to Color.White.copy(alpha = 0.9f),
+                0.45f to color,
+                1f to color.copy(alpha = 0f),
+                center = center,
+                radius = r,
+            ),
+            radius = r,
         )
     }
 }

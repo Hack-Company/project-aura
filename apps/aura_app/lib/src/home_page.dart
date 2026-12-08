@@ -19,6 +19,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
   final _log = <AuraOutput>[];
   final _subs = <StreamSubscription<Object?>>[];
   AuraPhase _phase = AuraPhase.idle;
@@ -64,6 +65,7 @@ class _HomePageState extends State<HomePage> {
       s.cancel();
     }
     _input.dispose();
+    _inputFocus.dispose();
     super.dispose();
   }
 
@@ -84,6 +86,8 @@ class _HomePageState extends State<HomePage> {
   Future<void> _send() async {
     final text = _input.text;
     _input.clear();
+    _inputFocus.requestFocus(); // keep typing without clicking again
+    if (text.trim().isEmpty) return;
     _newTurn = true;
     setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
     await _brain.handleUtterance(text);
@@ -171,6 +175,8 @@ class _HomePageState extends State<HomePage> {
                 Expanded(
                   child: TextField(
                     controller: _input,
+                focusNode: _inputFocus,
+                textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
                     decoration: const InputDecoration(
                       hintText: 'Scrivi ad Aura…',
