@@ -34,7 +34,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _update(AuraSettings s) async {
-    final voiceChanged = s.voice != _s?.voice || s.listen != _s?.listen;
+    final voiceChanged =
+        s.voice != _s?.voice || s.listen != _s?.listen || s.brain != _s?.brain;
     setState(() => _s = s);
     s.applyTo(widget.brain);
     await s.save(widget.store);
@@ -47,6 +48,20 @@ class _SettingsPageState extends State<SettingsPage> {
     final title = Theme.of(context).textTheme.titleMedium;
     return [
       const SizedBox(height: 24),
+      Text('Cervello', style: title),
+      ModelTile(
+        key: const Key('model-brain'),
+        store: models,
+        model: SpeechModel.offlineBrain,
+        description:
+            'Ragiono direttamente sul dispositivo: gratis, privato e senza '
+            'internet. Un po\' meno brillante del cloud, ma onesta.',
+        enabled: s.brain == BrainEngine.device,
+        onEnabled: (on) => _update(
+          s.copyWith(brain: on ? BrainEngine.device : BrainEngine.cloud),
+        ),
+      ),
+      const SizedBox(height: 16),
       Text('Voce', style: title),
       ModelTile(
         key: const Key('model-voice'),

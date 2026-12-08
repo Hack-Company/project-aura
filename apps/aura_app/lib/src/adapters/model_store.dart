@@ -33,6 +33,9 @@ class SpeechModel {
   final Map<String, String> extraUrls;
   final int approxMb;
 
+  /// A plain file (e.g. a .gguf) is saved as is, as `files.first`.
+  bool get isArchive => url.endsWith('.tar.bz2');
+
   static const _base =
       'https://github.com/k2-fsa/sherpa-onnx/releases/download';
 
@@ -59,6 +62,18 @@ class SpeechModel {
     ],
     extraUrls: {'silero_vad.onnx': '$_base/asr-models/silero_vad.onnx'},
     approxMb: 650,
+  );
+
+  /// Qwen3.5 2B instruct, Q4_K_M (Apache 2.0): the free on-device brain,
+  /// run by llama.cpp. Good Italian, about 1.3 GB, fine on mid-range phones.
+  static const offlineBrain = SpeechModel(
+    id: 'qwen3.5-2b-q4km',
+    title: 'Cervello offline',
+    url:
+        'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/'
+        'Qwen3.5-2B-Q4_K_M.gguf',
+    files: ['model.gguf'],
+    approxMb: 1280,
   );
 }
 
@@ -97,13 +112,19 @@ class ModelStore {
   Stream<ModelProgress> install(SpeechModel m) async* {
     final dir = await dirOf(m);
     await dir.create(recursive: true);
-    final archive = File('${dir.path}/download.tar.bz2');
+    final archive = File(
+      m.isArchive ? '${dir.path}/download.tar.bz2' : '${dir.path}/download.part',
+    );
     yield* _download(m.url, archive, 'Scarico ${m.title}');
     for (final MapEntry(key: name, value: url) in m.extraUrls.entries) {
       yield* _download(url, File('${dir.path}/$name'), 'Scarico $name');
     }
-    yield const ModelProgress('Preparo i file', -1);
-    await Isolate.run(() => _unpack(archive.path, dir.path, m.files));
+    if (m.isArchive) {
+      yield const ModelProgress('Preparo i file', -1);
+      await Isolate.run(() => _unpack(archive.path, dir.path, m.files));
+    } else {
+      await archive.rename('${dir.path}/${m.files.first}');
+    }
     await File(
       '${dir.path}/.ready',
     ).writeAsString(DateTime.now().toIso8601String());

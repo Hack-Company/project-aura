@@ -9,3 +9,8 @@ workspace:
   - gateway
 dev_dependencies:
   lints: ^6.0.0
+hooks:
+  user_defines:
+    llamadart:
+      # Only llama.cpp (GGUF): no LiteRT-LM or image runtimes in the app.
+      llamadart_native_runtimes: llama_cpp

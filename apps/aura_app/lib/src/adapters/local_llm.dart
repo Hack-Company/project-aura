@@ -1,0 +1,78 @@
+/// The on-device brain: a small open model run by llama.cpp (llamadart).
+/// Free, private and offline; on phones it is slower and less clever than
+/// the cloud model, so answers stay short.
+library;
+
+import 'dart:async';
+
+import 'package:aura_core/aura_core.dart';
+import 'package:llamadart/llamadart.dart';
+
+import 'model_store.dart';
+
+class LocalLlmClient implements LlmClient {
+  LocalLlmClient(this._models, {this.model = SpeechModel.offlineBrain});
+
+  final ModelStore _models;
+  final SpeechModel model;
+  Future<LlamaEngine>? _engine;
+
+  /// Loads the model in advance so the first answer is not slow.
+  Future<void> warmUp() async {
+    await _load();
+  }
+
+  Future<LlamaEngine> _load() => _engine ??= () async {
+    final file = await _models.path(model, model.files.first);
+    return LlamaEngine.load(
+      LlamaModel(ModelSource.path(file)),
+      // Aura only keeps the last 8 turns: 4k tokens of context is plenty
+      // and keeps memory use low on phones.
+      params: const ModelParams(contextSize: 4096),
+    );
+  }();
+
+  @override
+  Stream<LlmDelta> stream(LlmRequest request) async* {
+    final LlamaEngine engine;
+    try {
+      engine = await _load();
+    } catch (_) {
+      _engine = null;
+      rethrow;
+    }
+    final messages = [
+      LlamaChatMessage.fromText(role: LlamaChatRole.system, text: request.system),
+      for (final t in request.turns)
+        LlamaChatMessage.fromText(
+          role: t.role == TurnRole.user
+              ? LlamaChatRole.user
+              : LlamaChatRole.assistant,
+          text: t.text,
+        ),
+    ];
+    final chunks = engine.create(
+      messages,
+      // Spoken answers: no hidden reasoning, it would only add delay.
+      enableThinking: false,
+      params: GenerationParams(
+        maxTokens: request.maxTokens,
+        temp: 0.7,
+        topP: 0.8,
+        topK: 20,
+        penalty: 1.05,
+      ),
+    );
+    await for (final c in chunks) {
+      final text = c.text;
+      if (text.isNotEmpty) yield LlmDelta(text);
+    }
+    yield const LlmDelta('', done: true);
+  }
+
+  Future<void> dispose() async {
+    final e = _engine;
+    _engine = null;
+    if (e != null) await (await e).dispose();
+  }
+}

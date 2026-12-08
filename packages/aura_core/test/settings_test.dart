@@ -35,6 +35,27 @@ void main() {
     final s = await AuraSettings.load(store);
     expect(s.voice, VoiceEngine.aura);
     expect(s.listen, ListenEngine.offline);
+    expect(s.brain, BrainEngine.cloud);
+    await s.copyWith(brain: BrainEngine.device).save(store);
+    expect((await AuraSettings.load(store)).brain, BrainEngine.device);
+  });
+
+  test('fallback brain answers when the cloud is unreachable', () async {
+    final local = FakeLlm(reply: (_) => 'Rispondo da qui.', delay: Duration.zero);
+    final llm = SwitchableLlmClient(_FailingLlm());
+    final brain = AuraBrain(llm: llm, tts: RecordingTts());
+    llm.use(FallbackLlmClient(_FailingLlm(), local));
+    await brain.handleUtterance('Spiegami la fotosintesi');
+    expect(brain.history.last.text, 'Rispondo da qui.');
+    expect(local.lastRequest?.system, contains('Aura'));
+  });
+
+  test('fallback does not repeat an answer cut halfway', () async {
+    final local = FakeLlm(reply: (_) => 'Bis.', delay: Duration.zero);
+    final fb = FallbackLlmClient(_FailingLlm(afterText: true), local);
+    const req = LlmRequest(system: '', turns: []);
+    await expectLater(fb.stream(req).drain<void>(), throwsStateError);
+    expect(local.lastRequest, isNull);
   });
 
   test('switchable tts routes to the engine in use', () async {
@@ -47,4 +68,14 @@ void main() {
     expect(a.spoken.map((e) => e.$1), ['uno']);
     expect(b.spoken.map((e) => e.$1), ['due']);
   });
+}
+
+class _FailingLlm implements LlmClient {
+  _FailingLlm({this.afterText = false});
+  final bool afterText;
+  @override
+  Stream<LlmDelta> stream(LlmRequest request) async* {
+    if (afterText) yield const LlmDelta('Mezza ');
+    throw StateError('offline');
+  }
 }

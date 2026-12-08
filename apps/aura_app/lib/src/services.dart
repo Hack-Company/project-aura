@@ -14,6 +14,7 @@ import 'adapters/aura_wake_word.dart';
 import 'adapters/device_context.dart';
 import 'adapters/encrypted_memory.dart';
 import 'adapters/kokoro_tts.dart';
+import 'adapters/local_llm.dart';
 import 'adapters/model_store.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
@@ -47,6 +48,8 @@ class AuraServices {
     this.stt,
     this.systemTts,
     this.systemStt,
+    this.llm,
+    this.cloudLlm,
     EarbudButtonSource? button,
   }) : _button = button;
 
@@ -67,6 +70,13 @@ class AuraServices {
   final SwitchableSpeechToText? stt;
   final TextToSpeech? systemTts;
   final SpeechToText? systemStt;
+  /// The brain in use (cloud, on-device, or cloud with on-device backup),
+  /// switched by [applyVoice]. Null in tests.
+  final SwitchableLlmClient? llm;
+
+  /// The cloud model, or the demo stand-in when no gateway is configured.
+  final LlmClient? cloudLlm;
+  LocalLlmClient? _localLlm;
   KokoroTextToSpeech? _auraTts;
   OfflineSpeechToText? _offlineStt;
   final _subs = <StreamSubscription<Object?>>[];
@@ -75,7 +85,9 @@ class AuraServices {
   static Future<AuraServices> forPlatform() async {
     final systemTts = _systemTts();
     final tts = SwitchableTextToSpeech(systemTts);
-    final brain = _brain(tts: tts);
+    final cloudLlm = _cloudLlm();
+    final llm = SwitchableLlmClient(cloudLlm);
+    final brain = _brain(tts: tts, llm: llm);
     final models = ModelStore();
     if (_desktop) {
       // PC: same wake word and loop; Linux has no system recognizer, so
@@ -98,6 +110,8 @@ class AuraServices {
         stt: stt,
         systemTts: systemTts,
         systemStt: systemStt,
+        llm: llm,
+        cloudLlm: cloudLlm,
       );
     }
     if (kIsWeb) {
@@ -141,6 +155,8 @@ class AuraServices {
       stt: stt,
       systemTts: systemTts,
       systemStt: systemStt,
+      llm: llm,
+      cloudLlm: cloudLlm,
       button: button,
     );
   }
@@ -152,11 +168,32 @@ class AuraServices {
       ? NativeTextToSpeech()
       : RecordingTts();
 
-  /// Routes speech to the engines chosen in settings, falling back to the
-  /// system ones while a model is not downloaded.
+  /// Routes speech and thinking to the engines chosen in settings, falling
+  /// back to the system/cloud ones while a model is not downloaded.
   Future<void> applyVoice(AuraSettings s) async {
     final m = models;
     if (m == null) return;
+    final brainLlm = llm;
+    final cloud = cloudLlm;
+    if (brainLlm != null && cloud != null) {
+      if (s.brain == BrainEngine.device &&
+          await m.isReady(SpeechModel.offlineBrain)) {
+        final local = _localLlm ??= LocalLlmClient(m);
+        // With a real cloud, the on-device model is the backup when the
+        // network or the gateway is down; without one it does all the work.
+        brainLlm.use(
+          _gateway.isEmpty ? local : FallbackLlmClient(cloud, local),
+        );
+        unawaited(
+          local.warmUp().catchError((Object _) => brainLlm.use(cloud)),
+        );
+      } else {
+        brainLlm.use(cloud);
+        final local = _localLlm;
+        _localLlm = null;
+        await local?.dispose();
+      }
+    }
     if (tts != null && systemTts != null) {
       if (s.voice == VoiceEngine.aura &&
           await m.isReady(SpeechModel.auraVoice)) {
@@ -194,20 +231,24 @@ class AuraServices {
     return AuraServices._(brain, voice, const []);
   }
 
+  static LlmClient _cloudLlm() => _gateway.isEmpty
+      ? FakeLlm(
+          reply: (_) =>
+              'Il mio cervello in cloud non è ancora collegato. '
+              'Scarica il cervello offline dalle impostazioni e ti rispondo davvero.',
+        )
+      : GatewayLlmClient(
+          baseUrl: Uri.parse(_gateway),
+          // Milestone 3: real subscription session token.
+          tokenProvider: () async => _token,
+        );
+
   static AuraBrain _brain({
     LlmClient? llm,
     TextToSpeech? tts,
     MemoryStore? memory,
   }) => AuraBrain(
-    llm:
-        llm ??
-        (_gateway.isEmpty
-            ? FakeLlm()
-            : GatewayLlmClient(
-                baseUrl: Uri.parse(_gateway),
-                // Milestone 3: real subscription session token.
-                tokenProvider: () async => _token,
-              )),
+    llm: llm ?? _cloudLlm(),
     tts: tts ?? _systemTts(),
     memory: memory ?? EncryptedMemoryStore(),
   );
@@ -248,7 +289,9 @@ class AuraServices {
       await s.cancel();
     }
     await voice?.dispose();
+    await _localLlm?.dispose();
   }
 
-  bool get demoMode => _gateway.isEmpty;
+  /// No real brain yet: no gateway and the on-device model is not in use.
+  bool get demoMode => _gateway.isEmpty && llm?.current is! LocalLlmClient;
 }
