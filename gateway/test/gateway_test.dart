@@ -64,7 +64,8 @@ void main() {
     final text = await res.readAsString();
     expect(text, 'data: {"text":"Buon"}\n\ndata: {"text":"giorno."}\n\ndata: [DONE]\n\n');
 
-    expect(sent!['model'], 'claude-opus-5-5');
+    expect(sent!['model'], 'claude-haiku-5-5');
+    expect(sent!.containsKey('fallbacks'), isFalse);
     expect(sent!['max_tokens'], 1024, reason: 'clamped to the cap');
     expect(sent!['stream'], isTrue);
     expect((sent!['output_config'] as Map)['effort'], 'low');
@@ -86,6 +87,8 @@ void main() {
       ]
     }, _config())!;
     expect((b['output_config'] as Map)['effort'], 'medium');
+    expect(b['model'], 'claude-sonnet-5-5');
+    expect(b['fallbacks'], 'default');
   });
 
   test('rejects bad tokens, bad bodies and floods', () async {

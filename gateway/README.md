@@ -7,7 +7,7 @@ Servizio sottile in UE tra l'app e il modello AI. Verifica l'abbonamento, limita
 | Variabile | Default | Note |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | (obbligatoria) | Da Secret Manager, mai nel codice |
-| `AURA_MODEL_FAST` / `AURA_MODEL_SMART` | `claude-opus-5-5` | Modello per tier, modificabile senza aggiornare l'app |
+| `AURA_MODEL_FAST` / `AURA_MODEL_SMART` | `claude-haiku-5-5` / `claude-sonnet-5-5` | Modello per tier, modificabile senza aggiornare l'app |
 | `AURA_EFFORT_FAST` / `AURA_EFFORT_SMART` | `low` / `medium` | Meno effort = risposta più rapida e più economica |
 | `AURA_MAX_TOKENS` | `1024` | Tetto per risposta |
 | `AURA_DEV_TOKENS` | vuoto | Token di prova separati da virgola (fino a M6) |

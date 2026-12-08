@@ -72,7 +72,8 @@ class Gateway {
         'content-type': 'application/json',
         'x-api-key': config.anthropicKey,
         'anthropic-version': '2026-10-21',
-        'anthropic-beta': 'server-side-fallback-2026-07-01',
+        if (upstreamBody.containsKey('fallbacks'))
+          'anthropic-beta': 'server-side-fallback-2026-07-01',
       })
       ..body = jsonEncode(upstreamBody);
 
@@ -130,8 +131,9 @@ Map<String, Object?>? buildUpstreamRequest(
   }
   if (clean.last['role'] != 'user') return null;
   final requested = (body['max_tokens'] as num?)?.toInt() ?? 300;
+  final model = tier == 'smart' ? config.modelSmart : config.modelFast;
   return {
-    'model': tier == 'smart' ? config.modelSmart : config.modelFast,
+    'model': model,
     'max_tokens': requested.clamp(32, config.maxTokensCap),
     'stream': true,
     // Stable persona prompt first, cached: near-free after the first call.
@@ -146,7 +148,8 @@ Map<String, Object?>? buildUpstreamRequest(
     'output_config': {
       'effort': tier == 'smart' ? config.effortSmart : config.effortFast,
     },
-    'fallbacks': 'default',
+    // Server-side refusal fallback; Haiku has none, so only for others.
+    if (!model.contains('haiku')) 'fallbacks': 'default',
   };
 }
 

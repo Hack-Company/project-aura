@@ -4,8 +4,8 @@ import 'dart:io';
 class GatewayConfig {
   GatewayConfig({
     required this.anthropicKey,
-    this.modelFast = 'claude-opus-5-5',
-    this.modelSmart = 'claude-opus-5-5',
+    this.modelFast = 'claude-haiku-5-5',
+    this.modelSmart = 'claude-sonnet-5-5',
     this.effortFast = 'low',
     this.effortSmart = 'medium',
     this.maxTokensCap = 1024,
@@ -16,7 +16,8 @@ class GatewayConfig {
 
   final String anthropicKey;
 
-  /// Model per tier. Kept configurable so cost/latency can be tuned without
+  /// Model per tier (owner's choice: Haiku for speed and cost, Sonnet for
+  /// complex asks). Kept configurable so cost/latency can be tuned without
   /// shipping a new app version.
   final String modelFast;
   final String modelSmart;
@@ -38,8 +39,8 @@ class GatewayConfig {
     }
     return GatewayConfig(
       anthropicKey: key,
-      modelFast: v('AURA_MODEL_FAST') ?? 'claude-opus-5-5',
-      modelSmart: v('AURA_MODEL_SMART') ?? 'claude-opus-5-5',
+      modelFast: v('AURA_MODEL_FAST') ?? 'claude-haiku-5-5',
+      modelSmart: v('AURA_MODEL_SMART') ?? 'claude-sonnet-5-5',
       effortFast: v('AURA_EFFORT_FAST') ?? 'low',
       effortSmart: v('AURA_EFFORT_SMART') ?? 'medium',
       maxTokensCap: int.tryParse(v('AURA_MAX_TOKENS') ?? '') ?? 1024,
