@@ -19,9 +19,10 @@ enum VoiceEngine { system, aura }
 /// Who listens: the OS recognizer or Aura's offline model.
 enum ListenEngine { system, offline }
 
-/// Who thinks: the cloud model, or a small model running on the device
-/// (free and private; with the cloud available it is the backup brain).
-enum BrainEngine { cloud, device }
+/// Who thinks: the cloud model, or a model running on the device (free and
+/// private; with the cloud available it is the backup brain). [deviceLite]
+/// is the lighter one for phones: faster and cooler, less clever.
+enum BrainEngine { cloud, device, deviceLite }
 
 class AuraSettings {
   const AuraSettings({

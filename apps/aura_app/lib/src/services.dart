@@ -69,6 +69,7 @@ class AuraServices {
   final SwitchableSpeechToText? stt;
   final TextToSpeech? systemTts;
   final SpeechToText? systemStt;
+
   /// The brain in use (cloud, on-device, or cloud with on-device backup),
   /// switched by [applyVoice]. Null in tests.
   final SwitchableLlmClient? llm;
@@ -175,11 +176,15 @@ class AuraServices {
     final brainLlm = llm;
     final cloud = cloudLlm;
     if (brainLlm != null && cloud != null) {
-      if (s.brain == BrainEngine.device &&
-          await m.isReady(SpeechModel.brainFor(mobile: _mobile))) {
+      final model = await _brainModel(s, m);
+      if (model != null) {
+        if (_localLlm?.model.id != model.id) {
+          await _localLlm?.dispose();
+          _localLlm = null;
+        }
         final local = _localLlm ??= LocalLlmClient(
           m,
-          model: SpeechModel.brainFor(mobile: _mobile),
+          model: model,
           mobile: _mobile,
         );
         // With a real cloud, the on-device model is the backup when the
@@ -256,12 +261,25 @@ class AuraServices {
     memory: memory ?? EncryptedMemoryStore(),
   );
 
+  /// The on-device brain to use, or null for the cloud. The chosen one if
+  /// downloaded, otherwise whichever brain is on the device.
+  static Future<SpeechModel?> _brainModel(AuraSettings s, ModelStore m) async {
+    if (s.brain == BrainEngine.cloud) return null;
+    final wanted = s.brain == BrainEngine.deviceLite
+        ? SpeechModel.offlineBrainLite
+        : SpeechModel.offlineBrain;
+    for (final model in [
+      wanted,
+      SpeechModel.offlineBrain,
+      SpeechModel.offlineBrainLite,
+    ]) {
+      if (await m.isReady(model)) return model;
+    }
+    return null;
+  }
+
   /// Starts context sources and the hands-free loop.
   Future<void> start() async {
-    // Phones used the 2B brain before the lite one: free 1.3 GB.
-    if (_mobile) {
-      unawaited(models?.delete(SpeechModel.offlineBrain));
-    }
     await brain.init();
     await applyVoice(await AuraSettings.load(memory));
     // Sequential on purpose: one permission prompt at a time.

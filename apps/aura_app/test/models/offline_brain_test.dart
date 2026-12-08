@@ -19,7 +19,7 @@ void main() {
     final lite = Platform.environment['AURA_BRAIN_LITE'] == '1';
     final llm = LocalLlmClient(
       ModelStore(root: () async => Directory(dir)),
-      model: SpeechModel.brainFor(mobile: lite),
+      model: lite ? SpeechModel.offlineBrainLite : SpeechModel.offlineBrain,
       mobile: lite,
     );
     final watch = Stopwatch()..start();
