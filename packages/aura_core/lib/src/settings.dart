@@ -9,24 +9,29 @@ import 'proactivity.dart';
 /// How often Aura may speak up on her own.
 enum Chattiness { minimal, balanced, talkative }
 
+// Engine defaults are the on-device models: they are used only once
+// downloaded (until then the system/cloud ones answer), and downloaded
+// models are found again after a reinstall even if settings are lost.
+
 /// Who speaks: the OS voice (no download) or Aura's own on-device voice.
 enum VoiceEngine { system, aura }
 
 /// Who listens: the OS recognizer or Aura's offline model.
 enum ListenEngine { system, offline }
 
-/// Who thinks: the cloud model, or a small model running on the device
-/// (free and private; with the cloud available it is the backup brain).
-enum BrainEngine { cloud, device }
+/// Who thinks: the cloud model, or a model running on the device (free and
+/// private; with the cloud available it is the backup brain). [deviceLite]
+/// is the lighter one for phones: faster and cooler, less clever.
+enum BrainEngine { cloud, device, deviceLite }
 
 class AuraSettings {
   const AuraSettings({
     this.irony = 0.6,
     this.chattiness = Chattiness.balanced,
     this.onboarded = false,
-    this.voice = VoiceEngine.system,
-    this.listen = ListenEngine.system,
-    this.brain = BrainEngine.cloud,
+    this.voice = VoiceEngine.aura,
+    this.listen = ListenEngine.offline,
+    this.brain = BrainEngine.device,
   });
 
   /// 0 = neutral assistant, 1 = maximum sarcasm.
@@ -85,13 +90,13 @@ class AuraSettings {
       onboarded: all['${_prefix}onboarded'] == 'true',
       voice:
           VoiceEngine.values.asNameMap()[all['${_prefix}voice']] ??
-          VoiceEngine.system,
+          VoiceEngine.aura,
       listen:
           ListenEngine.values.asNameMap()[all['${_prefix}listen']] ??
-          ListenEngine.system,
+          ListenEngine.offline,
       brain:
           BrainEngine.values.asNameMap()[all['${_prefix}brain']] ??
-          BrainEngine.cloud,
+          BrainEngine.device,
     );
   }
 

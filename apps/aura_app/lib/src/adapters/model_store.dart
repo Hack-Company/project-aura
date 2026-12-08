@@ -68,12 +68,24 @@ class SpeechModel {
   /// run by llama.cpp. Good Italian, about 1.3 GB, fine on mid-range phones.
   static const offlineBrain = SpeechModel(
     id: 'qwen3.5-2b-q4km',
-    title: 'Cervello offline',
+    title: 'Cervello offline completo',
     url:
         'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/'
         'Qwen3.5-2B-Q4_K_M.gguf',
     files: ['model.gguf'],
     approxMb: 1280,
+  );
+
+  /// Qwen3.5 0.8B instruct, Q4_K_M (Apache 2.0): the phone brain. About 2.5
+  /// times less work per word than the 2B, so phones stay cool and fluid.
+  static const offlineBrainLite = SpeechModel(
+    id: 'qwen3.5-0.8b-q4km',
+    title: 'Cervello offline leggero',
+    url:
+        'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/'
+        'Qwen3.5-0.8B-Q4_K_M.gguf',
+    files: ['model.gguf'],
+    approxMb: 530,
   );
 }
 

@@ -44,8 +44,14 @@ class FileBlobIO implements BlobIO {
 Future<List<int>> secureStorageKey() async {
   const storage = FlutterSecureStorage();
   const name = 'aura_memory_key_v1';
-  final existing = await storage.read(key: name);
-  if (existing != null) return base64Decode(existing);
+  try {
+    final existing = await storage.read(key: name);
+    if (existing != null) return base64Decode(existing);
+  } catch (_) {
+    // App reinstalled keeping its data: the OS key is gone, so the old
+    // entry can't be read. Start over with a new key.
+    await storage.deleteAll();
+  }
   final rnd = Random.secure();
   final key = List<int>.generate(32, (_) => rnd.nextInt(256));
   await storage.write(key: name, value: base64Encode(key));

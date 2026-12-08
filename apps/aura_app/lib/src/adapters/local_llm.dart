@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:llamadart/llamadart.dart';
@@ -11,36 +12,78 @@ import 'package:llamadart/llamadart.dart';
 import 'model_store.dart';
 
 class LocalLlmClient implements LlmClient {
-  LocalLlmClient(this._models, {this.model = SpeechModel.offlineBrain});
+  LocalLlmClient(
+    this._models, {
+    this.model = SpeechModel.offlineBrain,
+    this.mobile = false,
+  });
 
   final ModelStore _models;
   final SpeechModel model;
+
+  /// Phones: smaller context and shorter answers, to limit memory and heat.
+  final bool mobile;
   Future<LlamaEngine>? _engine;
+
+  /// Why the model could not start or answer, for the settings page.
+  Object? lastError;
 
   /// Loads the model in advance so the first answer is not slow.
   Future<void> warmUp() async {
-    await _load();
+    try {
+      await _load();
+    } catch (_) {
+      _engine = null;
+      rethrow;
+    }
   }
 
   Future<LlamaEngine> _load() => _engine ??= () async {
     final file = await _models.path(model, model.files.first);
     return LlamaEngine.load(
       LlamaModel(ModelSource.path(file)),
-      // Aura only keeps the last 8 turns: 4k tokens of context is plenty
-      // and keeps memory use low on phones.
-      params: const ModelParams(contextSize: 4096),
+      // Aura only keeps the last 8 turns of short spoken answers, so a
+      // small context is enough and keeps memory low. CPU everywhere but
+      // Apple (Metal): GPU drivers on phones and PCs are the usual cause
+      // of crashes, and a model this small runs well on the CPU. Four
+      // threads use the fast cores and leave the rest to the app.
+      params: ModelParams(
+        contextSize: mobile ? 2048 : 4096,
+        device: _apple ? ComputeDevice.auto : ComputeDevice.cpu,
+        numberOfThreads: 4,
+        numberOfThreadsBatch: 4,
+      ),
     );
   }();
 
+  /// Never throws: a failure becomes a spoken explanation, so the user
+  /// hears what went wrong instead of a generic line, and the next
+  /// question tries to load the model again.
   @override
   Stream<LlmDelta> stream(LlmRequest request) async* {
-    final LlamaEngine engine;
     try {
-      engine = await _load();
-    } catch (_) {
+      yield* _generate(request);
+      lastError = null;
+    } catch (e, st) {
+      lastError = e;
       _engine = null;
-      rethrow;
+      // ignore: avoid_print
+      print('Offline brain failed: $e\n$st');
+      yield LlmDelta(
+        'Il mio cervello offline non è riuscito a partire. '
+        'Dettaglio tecnico: ${_short(e)}. Riprovo alla prossima domanda. ',
+      );
+      yield const LlmDelta('', done: true);
     }
+  }
+
+  static String _short(Object e) {
+    final t = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length > 160 ? '${t.substring(0, 160)}…' : t;
+  }
+
+  Stream<LlmDelta> _generate(LlmRequest request) async* {
+    final engine = await _load();
     final messages = [
       LlamaChatMessage.fromText(role: LlamaChatRole.system, text: request.system),
       for (final t in request.turns)
@@ -56,7 +99,7 @@ class LocalLlmClient implements LlmClient {
       // Spoken answers: no hidden reasoning, it would only add delay.
       enableThinking: false,
       params: GenerationParams(
-        maxTokens: request.maxTokens,
+        maxTokens: mobile && request.maxTokens > 160 ? 160 : request.maxTokens,
         temp: 0.7,
         topP: 0.8,
         topK: 20,
@@ -64,11 +107,20 @@ class LocalLlmClient implements LlmClient {
       ),
     );
     await for (final c in chunks) {
-      final text = c.text;
+      // Small models slip in emoji and markdown despite the prompt; the
+      // voice would read them out, so drop them.
+      final text = c.text.replaceAll(_unspeakable, '');
       if (text.isNotEmpty) yield LlmDelta(text);
     }
     yield const LlmDelta('', done: true);
   }
+
+  static final _unspeakable = RegExp(
+    r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}*#_`]',
+    unicode: true,
+  );
+
+  static bool get _apple => Platform.isMacOS || Platform.isIOS;
 
   Future<void> dispose() async {
     final e = _engine;

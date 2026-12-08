@@ -71,6 +71,7 @@ class AuraServices {
   final SwitchableSpeechToText? stt;
   final TextToSpeech? systemTts;
   final SpeechToText? systemStt;
+
   /// The brain in use (cloud, on-device, or cloud with on-device backup),
   /// switched by [applyVoice]. Null in tests.
   final SwitchableLlmClient? llm;
@@ -177,17 +178,25 @@ class AuraServices {
     final brainLlm = llm;
     final cloud = cloudLlm;
     if (brainLlm != null && cloud != null) {
-      if (s.brain == BrainEngine.device &&
-          await m.isReady(SpeechModel.offlineBrain)) {
-        final local = _localLlm ??= LocalLlmClient(m);
+      final model = await _brainModel(s, m);
+      if (model != null) {
+        if (_localLlm?.model.id != model.id) {
+          await _localLlm?.dispose();
+          _localLlm = null;
+        }
+        final local = _localLlm ??= LocalLlmClient(
+          m,
+          model: model,
+          mobile: _mobile,
+        );
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
         brainLlm.use(
           _gateway.isEmpty ? local : FallbackLlmClient(cloud, local),
         );
-        unawaited(
-          local.warmUp().catchError((Object _) => brainLlm.use(cloud)),
-        );
+        // A failed warm-up is retried on the first question, which then
+        // explains the error aloud: never fall back to the demo silently.
+        unawaited(local.warmUp().catchError((Object e) => local.lastError = e));
       } else {
         brainLlm.use(cloud);
         final local = _localLlm;
@@ -253,6 +262,23 @@ class AuraServices {
     tts: tts ?? _systemTts(),
     memory: memory ?? EncryptedMemoryStore(),
   );
+
+  /// The on-device brain to use, or null for the cloud. The chosen one if
+  /// downloaded, otherwise whichever brain is on the device.
+  static Future<SpeechModel?> _brainModel(AuraSettings s, ModelStore m) async {
+    if (s.brain == BrainEngine.cloud) return null;
+    final wanted = s.brain == BrainEngine.deviceLite
+        ? SpeechModel.offlineBrainLite
+        : SpeechModel.offlineBrain;
+    for (final model in [
+      wanted,
+      SpeechModel.offlineBrain,
+      SpeechModel.offlineBrainLite,
+    ]) {
+      if (await m.isReady(model)) return model;
+    }
+    return null;
+  }
 
   /// Starts context sources and the hands-free loop.
   Future<void> start() async {

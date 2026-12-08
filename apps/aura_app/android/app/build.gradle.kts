@@ -29,6 +29,18 @@ android {
         versionName = flutter.versionName
     }
 
+    // One fixed test key for every CI build: a new APK installs over the old
+    // one as an update, so downloaded models and settings stay. Test-only
+    // key; the Play Store release will use its own upload key.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("aura-test.keystore")
+            storePassword = "auratest"
+            keyAlias = "aura-test"
+            keyPassword = "auratest"
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

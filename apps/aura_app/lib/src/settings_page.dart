@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'adapters/model_store.dart';
@@ -42,6 +43,10 @@ class _SettingsPageState extends State<SettingsPage> {
     if (voiceChanged) await widget.onVoiceChanged?.call(s);
   }
 
+  static bool get _phone =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
   List<Widget> _voiceSection(BuildContext context, AuraSettings s) {
     final models = widget.models;
     if (models == null) return const [];
@@ -49,13 +54,28 @@ class _SettingsPageState extends State<SettingsPage> {
     return [
       const SizedBox(height: 24),
       Text('Cervello', style: title),
+      if (_phone)
+        ModelTile(
+          key: const Key('model-brain-lite'),
+          store: models,
+          model: SpeechModel.offlineBrainLite,
+          description:
+              'Versione leggera per il telefono: veloce e fresca, ma un po\' '
+              'svampita. Gratis, privata, senza internet.',
+          enabled: s.brain == BrainEngine.deviceLite,
+          onEnabled: (on) => _update(
+            s.copyWith(brain: on ? BrainEngine.deviceLite : BrainEngine.cloud),
+          ),
+        ),
       ModelTile(
         key: const Key('model-brain'),
         store: models,
         model: SpeechModel.offlineBrain,
-        description:
-            'Ragiono direttamente sul dispositivo: gratis, privato e senza '
-            'internet. Un po\' meno brillante del cloud, ma onesta.',
+        description: _phone
+            ? 'Versione completa: più sveglia, ma lenta e calda sul '
+                  'telefono. Consigliata solo sui modelli più recenti.'
+            : 'Ragiono direttamente sul computer: gratis, privato e senza '
+                  'internet. Un po\' meno brillante del cloud, ma onesta.',
         enabled: s.brain == BrainEngine.device,
         onEnabled: (on) => _update(
           s.copyWith(brain: on ? BrainEngine.device : BrainEngine.cloud),
