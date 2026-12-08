@@ -37,9 +37,9 @@ configurations.all {
 
 dependencies {
     // Resolved versions are printed by CI; pin them once stable.
-    implementation(platform("androidx.compose:compose-bom:latest.release"))
-    implementation("androidx.activity:activity-compose:latest.release")
-    implementation("androidx.wear.compose:compose-material3:latest.release")
-    implementation("com.google.android.gms:play-services-wearable:latest.release")
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    implementation("androidx.activity:activity-compose:1.+")
+    implementation("androidx.wear.compose:compose-material3:1.+")
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
 }

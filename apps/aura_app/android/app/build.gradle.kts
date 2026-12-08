@@ -49,6 +49,6 @@ flutter {
 }
 
 dependencies {
-    // Wear OS Data Layer bridge (MainActivity). Pinned after first CI run.
-    implementation("com.google.android.gms:play-services-wearable:latest.release")
+    // Wear OS Data Layer bridge (MainActivity). Version pinned.
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
 }
