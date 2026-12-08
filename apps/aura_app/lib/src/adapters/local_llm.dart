@@ -107,11 +107,18 @@ class LocalLlmClient implements LlmClient {
       ),
     );
     await for (final c in chunks) {
-      final text = c.text;
+      // Small models slip in emoji and markdown despite the prompt; the
+      // voice would read them out, so drop them.
+      final text = c.text.replaceAll(_unspeakable, '');
       if (text.isNotEmpty) yield LlmDelta(text);
     }
     yield const LlmDelta('', done: true);
   }
+
+  static final _unspeakable = RegExp(
+    r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}*#_`]',
+    unicode: true,
+  );
 
   static bool get _apple => Platform.isMacOS || Platform.isIOS;
 
