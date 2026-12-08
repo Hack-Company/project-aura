@@ -17,9 +17,17 @@ class LocalLlmClient implements LlmClient {
   final SpeechModel model;
   Future<LlamaEngine>? _engine;
 
+  /// Why the model could not start or answer, for the settings page.
+  Object? lastError;
+
   /// Loads the model in advance so the first answer is not slow.
   Future<void> warmUp() async {
-    await _load();
+    try {
+      await _load();
+    } catch (_) {
+      _engine = null;
+      rethrow;
+    }
   }
 
   Future<LlamaEngine> _load() => _engine ??= () async {
@@ -32,15 +40,34 @@ class LocalLlmClient implements LlmClient {
     );
   }();
 
+  /// Never throws: a failure becomes a spoken explanation, so the user
+  /// hears what went wrong instead of a generic line, and the next
+  /// question tries to load the model again.
   @override
   Stream<LlmDelta> stream(LlmRequest request) async* {
-    final LlamaEngine engine;
     try {
-      engine = await _load();
-    } catch (_) {
+      yield* _generate(request);
+      lastError = null;
+    } catch (e, st) {
+      lastError = e;
       _engine = null;
-      rethrow;
+      // ignore: avoid_print
+      print('Offline brain failed: $e\n$st');
+      yield LlmDelta(
+        'Il mio cervello offline non è riuscito a partire. '
+        'Dettaglio tecnico: ${_short(e)}. Riprovo alla prossima domanda. ',
+      );
+      yield const LlmDelta('', done: true);
     }
+  }
+
+  static String _short(Object e) {
+    final t = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length > 160 ? '${t.substring(0, 160)}…' : t;
+  }
+
+  Stream<LlmDelta> _generate(LlmRequest request) async* {
+    final engine = await _load();
     final messages = [
       LlamaChatMessage.fromText(role: LlamaChatRole.system, text: request.system),
       for (final t in request.turns)

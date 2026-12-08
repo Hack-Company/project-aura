@@ -183,9 +183,9 @@ class AuraServices {
         brainLlm.use(
           _gateway.isEmpty ? local : FallbackLlmClient(cloud, local),
         );
-        unawaited(
-          local.warmUp().catchError((Object _) => brainLlm.use(cloud)),
-        );
+        // A failed warm-up is retried on the first question, which then
+        // explains the error aloud: never fall back to the demo silently.
+        unawaited(local.warmUp().catchError((Object e) => local.lastError = e));
       } else {
         brainLlm.use(cloud);
         final local = _localLlm;

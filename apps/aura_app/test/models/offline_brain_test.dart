@@ -43,6 +43,7 @@ void main() {
       );
       expect(brain.history.last.role, TurnRole.aura);
       expect(answer, isNot(contains('<think>')));
+      expect(llm.lastError, isNull, reason: '${llm.lastError}');
       expect(answer.length, greaterThan(2));
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
