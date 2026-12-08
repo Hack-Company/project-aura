@@ -37,9 +37,9 @@ class AuraBrain {
   final LlmClient llm;
   final TextToSpeech tts;
   final MemoryStore? memory;
-  final Persona persona;
+  Persona persona;
   final IntentRouter router;
-  final InterventionPolicy policy;
+  InterventionPolicy policy;
   final Redactor redactor;
   final Clock clock;
   final StateEstimator estimator;
