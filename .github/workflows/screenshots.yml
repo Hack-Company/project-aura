@@ -1,0 +1,43 @@
+name: Screenshots
+# Renders app and watch screens and publishes them on the screenshots-out
+# branch, so they can be fetched with git (artifacts need a browser login).
+on:
+  workflow_dispatch:
+  push:
+    branches: [screenshots]
+permissions:
+  contents: write
+env:
+  FLUTTER_VERSION: 3.50.2
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: App screens
+        working-directory: apps/aura_app
+        run: flutter pub get && flutter test test/screenshots --update-goldens --run-skipped
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+      - name: Watch screens
+        run: gradle -p native/wearos :app:testDebugUnitTest
+      - name: Publish on screenshots-out
+        run: |
+          mkdir -p /tmp/out
+          cp apps/aura_app/test/screenshots/out/*.png native/wearos/app/build/screenshots/*.png /tmp/out/
+          cd /tmp/out
+          git init -q -b screenshots-out
+          git add .
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -q -m "Screenshots ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" screenshots-out

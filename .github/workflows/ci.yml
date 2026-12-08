@@ -33,6 +33,14 @@ jobs:
       - name: App
         working-directory: apps/aura_app
         run: flutter analyze && flutter test
+      - name: App screenshots
+        working-directory: apps/aura_app
+        run: flutter test test/screenshots --update-goldens --run-skipped
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auraos-app-screenshots
+          path: apps/aura_app/test/screenshots/out/
+          retention-days: 14
 
   android-apk:
     needs: test
@@ -77,6 +85,13 @@ jobs:
         run: gradle -p native/wearos :app:dependencies --configuration debugRuntimeClasspath | grep -E "compose-bom|activity-compose|wear.compose:compose-material3|play-services-wearable" | head -8
       - name: Build Wear OS debug APK
         run: gradle -p native/wearos :app:assembleDebug
+      - name: Watch screenshots
+        run: gradle -p native/wearos :app:testDebugUnitTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auraos-wear-screenshots
+          path: native/wearos/app/build/screenshots/
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: auraos-wear-debug-apk

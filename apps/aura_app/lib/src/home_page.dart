@@ -24,14 +24,28 @@ class _HomePageState extends State<HomePage> {
   AuraPhase _phase = AuraPhase.idle;
   String _partial = '';
 
+  /// True until Aura's first sentence of a reply: later sentences of the
+  /// same reply join that bubble instead of opening new ones.
+  bool _newTurn = true;
+
+  static const _phaseLabels = {
+    AuraPhase.idle: 'in attesa',
+    AuraPhase.listening: 'ti ascolto',
+    AuraPhase.thinking: 'ci penso',
+    AuraPhase.speaking: 'parlo',
+  };
+
   AuraBrain get _brain => widget.services.brain;
 
   @override
   void initState() {
     super.initState();
     _subs
-      ..add(_brain.phases.listen((p) => setState(() => _phase = p)))
-      ..add(_brain.outputs.listen((o) => setState(() => _log.add(o))));
+      ..add(_brain.phases.listen((p) => setState(() {
+            _phase = p;
+            if (p == AuraPhase.idle || p == AuraPhase.listening) _newTurn = true;
+          })))
+      ..add(_brain.outputs.listen((o) => setState(() => _addOutput(o))));
     final voice = widget.services.voice;
     if (voice != null) {
       _subs.add(voice.partials.listen((p) => setState(() => _partial = p)));
@@ -47,9 +61,25 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
+  void _addOutput(AuraOutput o) {
+    final last = _log.isEmpty ? null : _log.last;
+    if (!o.proactive &&
+        !_newTurn &&
+        last != null &&
+        !last.proactive &&
+        !last.text.startsWith('› ')) {
+      _log[_log.length - 1] =
+          AuraOutput('${last.text} ${o.text}', o.channel);
+    } else {
+      _log.add(o);
+    }
+    if (!o.proactive) _newTurn = false;
+  }
+
   Future<void> _send() async {
     final text = _input.text;
     _input.clear();
+    _newTurn = true;
     setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
     await _brain.handleUtterance(text);
   }
@@ -71,7 +101,7 @@ class _HomePageState extends State<HomePage> {
     final orb = Column(mainAxisSize: MainAxisSize.min, children: [
       AuraOrb(phase: _phase, size: wide ? 240 : 160),
       const SizedBox(height: 12),
-      Text(_phase.name, style: Theme.of(context).textTheme.labelLarge),
+      Text(_phaseLabels[_phase]!, style: Theme.of(context).textTheme.labelLarge),
       if (_phase == AuraPhase.listening && _partial.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 8),
