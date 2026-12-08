@@ -39,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Free runner disk space (native ML libraries are large)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk/2[0-6]* /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
@@ -51,7 +53,7 @@ jobs:
           cache: true
       - name: Build debug APK (installabile a mano, nessun account Play richiesto)
         working-directory: apps/aura_app
-        run: flutter build apk --debug
+        run: flutter build apk --debug --target-platform android-arm64
       - uses: actions/upload-artifact@v4
         with:
           name: auraos-debug-apk
