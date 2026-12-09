@@ -162,8 +162,8 @@ List<String> splitForSpeech(String text) {
   ];
   if (parts.isEmpty) return const [];
   final first = parts.first;
-  final comma = first.indexOf(',', 20);
-  if (first.length > 70 && comma > 0 && comma < first.length - 15) {
+  final comma = first.length > 70 ? first.indexOf(',', 20) : -1;
+  if (comma > 0 && comma < first.length - 15) {
     parts
       ..removeAt(0)
       ..insertAll(0, [
