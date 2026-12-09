@@ -302,16 +302,24 @@ void main() {
     // Main-thread probe: the longest gap between 16 ms ticks.
     var last = DateTime.now();
     var worst = Duration.zero;
+    var worstWhen = '';
     final probe = Timer.periodic(const Duration(milliseconds: 16), (_) {
       final now = DateTime.now();
       final gap = now.difference(last);
-      if (gap > worst) worst = gap;
+      if (gap > worst) {
+        worst = gap;
+        final m = voiceTrace.marks;
+        worstWhen = m.isEmpty
+            ? ''
+            : '${m.first.$1} -> ${m.last.$1} (${m.last.$2.inMilliseconds} ms)';
+      }
       last = now;
     });
 
     Future<String> ask(String q) async {
       final w = Stopwatch()..start();
       final from = said.length;
+      voiceTrace.start(q);
       final turn = brain.handleUtterance(q);
       while (!(await turn
           .then((_) => true)
@@ -360,7 +368,10 @@ void main() {
     final who = await ask('A chi devo scrivere oggi?');
     expect(who.toLowerCase(), contains('medic'));
     probe.cancel();
-    print('Pausa più lunga del thread grafico: ${worst.inMilliseconds} ms');
+    print(
+      'Pausa più lunga del thread grafico: ${worst.inMilliseconds} ms, '
+      'durante: $worstWhen',
+    );
     expect(worst, lessThan(const Duration(milliseconds: 250)));
 
     // At rest, waiting for "Aura": the app must stay light.

@@ -234,8 +234,10 @@ class KokoroWorker {
               voices: voices,
               tokens: tokens,
             ),
+            // Phones with 8 cores have room next to the brain (3 threads);
+            // on smaller ones more threads just fight with it.
             numThreads: Platform.isAndroid || Platform.isIOS
-                ? 3
+                ? (Platform.numberOfProcessors >= 8 ? 3 : 2)
                 : (Platform.numberOfProcessors >= 6 ? 4 : 2),
           ),
         ),
