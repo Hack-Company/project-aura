@@ -4,7 +4,10 @@ import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'adapters/aura_wake_word.dart'
+    if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
 import 'adapters/model_store.dart';
+import 'voice_training_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -13,6 +16,7 @@ class SettingsPage extends StatefulWidget {
     required this.store,
     this.models,
     this.onVoiceChanged,
+    this.wake,
   });
   final AuraBrain brain;
   final MemoryStore store;
@@ -20,6 +24,9 @@ class SettingsPage extends StatefulWidget {
   /// On-device models; null hides the voice section (tests, web).
   final ModelStore? models;
   final Future<void> Function(AuraSettings)? onVoiceChanged;
+
+  /// Aura's wake word detector; null hides "Allena la tua voce".
+  final AuraWakeWord? wake;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -70,10 +77,12 @@ class _SettingsPageState extends State<SettingsPage> {
       ModelTile(
         key: const Key('model-brain'),
         store: models,
-        model: SpeechModel.offlineBrain,
+        model: _phone
+            ? SpeechModel.offlineBrainPhone
+            : SpeechModel.offlineBrain,
         description: _phone
-            ? 'Versione completa: più sveglia, ma lenta e calda sul '
-                  'telefono. Consigliata solo sui modelli più recenti.'
+            ? 'Versione completa: più sveglia. Ottimizzata per i processori '
+                  'dei telefoni e rallenta da sola se il telefono si scalda.'
             : 'Ragiono direttamente sul computer: gratis, privato e senza '
                   'internet. Un po\' meno brillante del cloud, ma onesta.',
         enabled: s.brain == BrainEngine.device,
@@ -95,6 +104,22 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
       const SizedBox(height: 16),
       Text('Ascolto', style: title),
+      if (widget.wake case final wake?)
+        ListTile(
+          key: const Key('voice-training'),
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.record_voice_over_outlined),
+          title: const Text('Allena la tua voce'),
+          subtitle: const Text(
+            'Dimmi «Aura» 5 volte e imparo come lo dici tu.',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => VoiceTrainingPage(wake: wake),
+            ),
+          ),
+        ),
       ModelTile(
         key: const Key('model-listen'),
         store: models,

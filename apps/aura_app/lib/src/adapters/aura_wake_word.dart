@@ -5,12 +5,14 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import 'ort_lite.dart';
@@ -32,8 +34,12 @@ class AuraWakeDetector {
   final _embeddings = <Float32List>[];
 
   /// Loads the three models from bytes.
-  static AuraWakeDetector load(OrtLite ort, Uint8List mel, Uint8List emb, Uint8List cls) =>
-      AuraWakeDetector(ort.load(mel), ort.load(emb), ort.load(cls));
+  static AuraWakeDetector load(
+    OrtLite ort,
+    Uint8List mel,
+    Uint8List emb,
+    Uint8List cls,
+  ) => AuraWakeDetector(ort.load(mel), ort.load(emb), ort.load(cls));
 
   void reset() {
     _audio.fillRange(0, _audio.length, 0);
@@ -93,19 +99,73 @@ class AuraWakeDetector {
 class AuraWakeWord implements WakeWordEngine {
   AuraWakeWord({this.threshold = 0.95, this.consecutive = 2});
 
-  /// Score above which a step counts, and how many steps in a row trigger.
+  /// Default score above which a step counts (until the user trains their
+  /// voice), and how many steps in a row trigger.
   final double threshold;
   final int consecutive;
 
   final _activations = StreamController<ActivationSource>.broadcast();
+  final _detections = StreamController<void>.broadcast();
+  final _levels = StreamController<double>.broadcast();
   final _recorder = AudioRecorder();
   StreamSubscription<Uint8List>? _mic;
   Isolate? _isolate;
   SendPort? _toWorker;
   ReceivePort? _fromWorker;
+  Completer<double?>? _capture;
 
   @override
   Stream<ActivationSource> get activations => _activations.stream;
+
+  /// 0..1 every 80 ms while listening: how much this sounds like "Aura".
+  Stream<double> get levels => _levels.stream;
+
+  /// Every detection, also while [training] (for the voice training page).
+  Stream<void> get detections => _detections.stream;
+
+  /// While true detections do not wake Aura up (voice training page).
+  bool training = false;
+
+  /// Whether the microphone is open.
+  bool get running => _mic != null;
+
+  Future<File> _voiceFile() async => File(
+    '${(await getApplicationSupportDirectory()).path}/wake/threshold.txt',
+  );
+
+  /// The threshold learned from the user's own voice, null if not trained.
+  Future<double?> loadVoice() async {
+    final f = await _voiceFile();
+    if (!f.existsSync()) return null;
+    return double.tryParse((await f.readAsString()).trim());
+  }
+
+  /// Learns the user's threshold from the scores of their takes (empty =
+  /// forget it) and starts using it. Returns the threshold in use.
+  Future<double> saveVoice(List<double> takes) async {
+    final f = await _voiceFile();
+    final t = takes.isEmpty ? threshold : personalThreshold(takes);
+    if (takes.isEmpty) {
+      if (f.existsSync()) await f.delete();
+    } else {
+      await f.parent.create(recursive: true);
+      await f.writeAsString('$t', flush: true);
+    }
+    _toWorker?.send(('threshold', t));
+    return t;
+  }
+
+  /// Listens for [time] and returns the moment that sounded most like
+  /// "Aura": its score (null if the mic is off or nobody spoke).
+  Future<double?> capture([
+    Duration time = const Duration(milliseconds: 2500),
+  ]) async {
+    if (_toWorker == null || _mic == null) return null;
+    final c = _capture = Completer<double?>();
+    _toWorker!.send('capture');
+    Future<void>.delayed(time, () => _toWorker?.send('captured'));
+    return c.future;
+  }
 
   Future<void> _ensureWorker() async {
     if (_toWorker != null) return;
@@ -116,16 +176,28 @@ class AuraWakeWord implements WakeWordEngine {
       await asset('embedding_model.onnx'),
       await asset('aura_it.onnx'),
     );
+    final personal = await loadVoice();
     final port = ReceivePort();
     _fromWorker = port;
-    _isolate = await Isolate.spawn(_main, (port.sendPort, models, threshold, consecutive),
-        debugName: 'aura-wake');
+    _isolate = await Isolate.spawn(_main, (
+      port.sendPort,
+      models,
+      personal ?? threshold,
+      consecutive,
+    ), debugName: 'aura-wake');
     final ready = Completer<SendPort>();
     port.listen((m) {
       if (m is SendPort) {
         ready.complete(m);
       } else if (m == 'wake') {
-        _activations.add(ActivationSource.wakeWord);
+        _detections.add(null);
+        if (!training) _activations.add(ActivationSource.wakeWord);
+      } else if (m is double) {
+        _levels.add(m);
+      } else if (m is (double, double)) {
+        // Too quiet: nobody spoke during the capture.
+        _capture?.complete(m.$2 < _minSpeechRms ? null : m.$1);
+        _capture = null;
       } else if (m is String && !ready.isCompleted) {
         ready.completeError(StateError(m));
       }
@@ -139,14 +211,18 @@ class AuraWakeWord implements WakeWordEngine {
     if (!await _recorder.hasPermission()) return;
     await _ensureWorker();
     _toWorker!.send('reset');
-    final audio = await _recorder.startStream(const RecordConfig(
-      encoder: AudioEncoder.pcm16bits,
-      sampleRate: 16000,
-      numChannels: 1,
-      echoCancel: true,
-      noiseSuppress: true,
-    ));
-    _mic = audio.listen((b) => _toWorker?.send(SherpaWakeWord.pcm16ToFloat32(b)));
+    // Raw microphone: noise suppression and echo cancelling reshape the
+    // voice the model was trained on, and can hide a quiet "Aura".
+    final audio = await _recorder.startStream(
+      const RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: 16000,
+        numChannels: 1,
+      ),
+    );
+    _mic = audio.listen(
+      (b) => _toWorker?.send(SherpaWakeWord.pcm16ToFloat32(b)),
+    );
   }
 
   @override
@@ -162,12 +238,18 @@ class AuraWakeWord implements WakeWordEngine {
     _fromWorker?.close();
   }
 
-  static void _main((SendPort, (Uint8List, Uint8List, Uint8List), double, int) args) {
-    final (out, (mel, emb, cls), threshold, consecutive) = args;
+  static void _main(
+    (SendPort, (Uint8List, Uint8List, Uint8List), double, int) args,
+  ) {
+    final (out, (mel, emb, cls), threshold0, consecutive) = args;
     try {
       final d = AuraWakeDetector.load(OrtLite.open(), mel, emb, cls);
+      var threshold = threshold0;
       var run = 0;
       var cooldown = 0;
+      var capturing = false;
+      var bestScore = 0.0;
+      var peak = 0.0;
       final inbox = ReceivePort();
       out.send(inbox.sendPort);
       inbox.listen((m) {
@@ -176,13 +258,39 @@ class AuraWakeWord implements WakeWordEngine {
           run = 0;
           return;
         }
-        for (final s in d.accept(m as Float32List)) {
+        if (m == 'capture') {
+          capturing = true;
+          bestScore = 0;
+          peak = 0;
+          return;
+        }
+        if (m == 'captured') {
+          capturing = false;
+          out.send((bestScore, peak));
+          return;
+        }
+        if (m is (String, double)) {
+          threshold = m.$2;
+          return;
+        }
+        final chunk = m as Float32List;
+        if (capturing) {
+          var e = 0.0;
+          for (final v in chunk) {
+            e += v * v;
+          }
+          final rms = sqrt(e / max(1, chunk.length));
+          if (rms > peak) peak = rms;
+        }
+        for (final s in d.accept(chunk)) {
+          if (capturing && s > bestScore) bestScore = s;
+          out.send(s);
           if (cooldown > 0) {
             cooldown--;
             continue;
           }
           run = s >= threshold ? run + 1 : 0;
-          if (run >= consecutive) {
+          if (run >= consecutive && !capturing) {
             run = 0;
             cooldown = 12; // ~1 s before the next trigger
             out.send('wake');
@@ -193,6 +301,18 @@ class AuraWakeWord implements WakeWordEngine {
       out.send('$e');
     }
   }
+}
+
+const _minSpeechRms = 0.01;
+
+/// Threshold for a user whose "Aura" scores [takes]: a bit under their
+/// second weakest take, never below 0.3 nor above the default 0.95. On the
+/// tools/wake_word test set, going from 0.95 to 0.4 only moves false
+/// alarms on near words ("Paura", "Aula"...) from 1.8% to 3.4%.
+double personalThreshold(List<double> takes) {
+  final s = [...takes]..sort();
+  final ref = s.length > 1 ? s[1] : s.first;
+  return (ref * 0.8).clamp(0.3, 0.95);
 }
 
 /// Tries [primary]; if it cannot start (e.g. no onnxruntime symbols on this

@@ -6,11 +6,13 @@
 // 2. The Italian wake word, through the onnxruntime bundled in the APK,
 //    must fire when Aura's voice says "Aura" and stay quiet otherwise.
 // 3. Offline listening understands Aura's voice.
-// 4. The light on-device brain answers in Italian.
+// 4. The light on-device brain answers in Italian, the full phone one too.
+// 5. Voice training: the takes set a threshold that hears "Aura" only.
 // ignore_for_file: avoid_print
 import 'dart:typed_data';
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:aura_app/main.dart';
 import 'package:aura_app/src/adapters/aura_wake_word.dart';
@@ -106,6 +108,59 @@ void main() {
     k.close();
   }, timeout: const Timeout(Duration(minutes: 10)));
 
+  testWidgets('voice training: takes set a personal threshold', (_) async {
+    await _ensure(models, voice);
+    final k = await kokoro();
+    Future<Uint8List> asset(String n) async =>
+        (await rootBundle.load('assets/wake/$n')).buffer.asUint8List();
+    final d = AuraWakeDetector.load(
+      OrtLite.open(),
+      await asset('melspectrogram.onnx'),
+      await asset('embedding_model.onnx'),
+      await asset('aura_it.onnx'),
+    );
+    // Scores of [text], step by step, as the app's worker sees them.
+    Future<List<double>> scores(String text, double speed) async {
+      final ipa = const ItalianG2p().toIpa(text);
+      final pcm = _to16k((await k.generate(ipa.runes.toList(), speed)).samples);
+      final audio = Float32List(24000 + pcm.length + 8000)
+        ..setRange(24000, 24000 + pcm.length, pcm);
+      d.reset();
+      return [
+        for (var i = 0; i < audio.length; i += 1600)
+          ...d.accept(
+            Float32List.sublistView(
+              audio,
+              i,
+              (i + 1600).clamp(0, audio.length),
+            ),
+          ),
+      ];
+    }
+
+    bool fires(List<double> s, double t) {
+      for (var i = 1; i < s.length; i++) {
+        if (s[i] >= t && s[i - 1] >= t) return true;
+      }
+      return false;
+    }
+
+    // Five takes, keeping the best moment of each, like capture().
+    final takes = [
+      for (final speed in [0.9, 0.95, 1.0, 1.05, 1.1])
+        (await scores('Aura.', speed)).reduce(max),
+    ];
+    final wake = AuraWakeWord();
+    final t = await wake.saveVoice(takes);
+    print('Prese: ${takes.map((e) => e.toStringAsFixed(2))}, tacca $t');
+    expect(await wake.loadVoice(), t);
+    expect(fires(await scores('Ehi Aura, che ore sono?', 1.0), t), isTrue);
+    expect(fires(await scores('Oggi piove e fa freddo.', 1.0), t), isFalse);
+    expect(await wake.saveVoice(const []), wake.threshold);
+    expect(await wake.loadVoice(), isNull);
+    k.close();
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
   testWidgets('offline listening understands what Aura says', (_) async {
     await _ensure(models, voice);
     await _ensure(models, SpeechModel.offlineListening);
@@ -155,6 +210,34 @@ void main() {
     expect(brain.history.last.text, isNotEmpty);
     await llm.dispose();
   }, timeout: const Timeout(Duration(minutes: 20)));
+
+  testWidgets('the full phone brain (2B Q4_0) answers without stalling', (
+    _,
+  ) async {
+    const m = SpeechModel.offlineBrainPhone;
+    await _ensure(models, m);
+    final heat = await thermalStatus();
+    print('Stato termico: $heat');
+    final llm = LocalLlmClient(
+      models,
+      model: m,
+      mobile: true,
+      thermal: thermalStatus,
+    );
+    final w = Stopwatch()..start();
+    await llm.warmUp();
+    print('Cervello completo caricato in ${w.elapsedMilliseconds} ms');
+    final brain = AuraBrain(llm: llm, tts: RecordingTts());
+    w.reset();
+    await brain.handleUtterance('Quanto fa 17 per 23?');
+    print(
+      'Risposta in ${w.elapsedMilliseconds} ms: ${brain.history.last.text}',
+    );
+    expect(llm.lastError, isNull, reason: '${llm.lastError}');
+    expect(brain.history.last.text, isNotEmpty);
+    await llm.dispose();
+    await models.delete(m);
+  }, timeout: const Timeout(Duration(minutes: 30)));
 
   // The whole app as the user runs it: real services, light brain, Aura's
   // voice, encrypted memory. Answers must be real (no error lines), the

@@ -9,6 +9,14 @@ class AuraWakeWord implements WakeWordEngine {
   AuraWakeWord({this.threshold = 0.95, this.consecutive = 2});
   final double threshold;
   final int consecutive;
+  bool training = false;
+  bool get running => false;
+
+  Stream<double> get levels => const Stream.empty();
+  Stream<void> get detections => const Stream.empty();
+  Future<double?> loadVoice() async => null;
+  Future<double> saveVoice(List<double> takes) async => threshold;
+  Future<double?> capture([Duration? time]) async => null;
 
   @override
   Stream<ActivationSource> get activations => const Stream.empty();
