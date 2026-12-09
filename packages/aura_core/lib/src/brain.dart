@@ -210,6 +210,7 @@ class AuraBrain {
       turns: turns,
       tier: tier,
       maxTokens: state.cognitiveLoad > 0.7 ? 120 : 300,
+      notes: _notes(),
     );
     final full = StringBuffer();
     try {
@@ -264,6 +265,15 @@ class AuraBrain {
         : 'Cose che l\'utente ti ha chiesto di ricordare (usale quando servono): '
             '${facts.join('; ')}';
     return [today, ...signals, ?remembered].join('. ');
+  }
+
+  /// Today's date and the remembered facts (made absolute), on the device.
+  String _notes() {
+    final now = clock.now();
+    final today = 'oggi è ${dayLabel(now)} ${now.year}, ore '
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    if (_facts.isEmpty) return today;
+    return '$today. Cose che mi hai chiesto di ricordare: ${_facts.take(8).join('; ')}';
   }
 
   /// A short on-screen note (never spoken), e.g. why listening failed.

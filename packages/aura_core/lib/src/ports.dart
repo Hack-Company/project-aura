@@ -75,8 +75,14 @@ class LlmRequest {
     required this.turns,
     this.tier = ModelTier.fast,
     this.maxTokens = 300,
+    this.notes = '',
   });
   final String system;
+
+  /// Facts for this answer (today's date, remembered things), also inside
+  /// [system]. Small on-device models follow them better next to the
+  /// question, so local clients may repeat them there.
+  final String notes;
   final List<Turn> turns;
   final ModelTier tier;
   final int maxTokens;
