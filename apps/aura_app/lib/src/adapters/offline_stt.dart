@@ -10,7 +10,8 @@ import 'package:aura_core/aura_core.dart';
 import 'package:record/record.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as so;
 
-import 'aura_wake_word.dart';
+import 'aura_wake_word.dart'
+    if (dart.library.js_interop) 'aura_wake_word_web.dart';
 import 'model_store.dart';
 import 'sherpa_wake_word.dart';
 
