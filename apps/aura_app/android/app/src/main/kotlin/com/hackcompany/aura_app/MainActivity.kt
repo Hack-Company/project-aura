@@ -3,6 +3,9 @@ package com.hackcompany.aura_app
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
+import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -23,6 +26,16 @@ class MainActivity : AudioServiceFragmentActivity(), MessageClient.OnMessageRece
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) { events = sink }
             override fun onCancel(arguments: Any?) { events = null }
         })
+
+        // Phone temperature (PowerManager thermal status, 0 = fine .. 6):
+        // the on-device brain does less when the phone runs hot.
+        MethodChannel(messenger, "aura/thermal").setMethodCallHandler { call, result ->
+            if (call.method != "status") return@setMethodCallHandler result.notImplemented()
+            val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                (getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus
+            else 0
+            result.success(status)
+        }
 
         MethodChannel(messenger, "aura/watch").setMethodCallHandler { call, result ->
             if (call.method != "send") return@setMethodCallHandler result.notImplemented()

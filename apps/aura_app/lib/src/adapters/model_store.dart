@@ -76,6 +76,19 @@ class SpeechModel {
     approxMb: 1280,
   );
 
+  /// The same 2B for phones in Q4_0: llama.cpp repacks Q4_0 for the int8
+  /// matrix instructions of recent ARM cores, so it reads the question and
+  /// answers much faster, and cooler, than Q4_K_M on a phone.
+  static const offlineBrainPhone = SpeechModel(
+    id: 'qwen3.5-2b-q40',
+    title: 'Cervello offline completo',
+    url:
+        'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/'
+        'Qwen3.5-2B-Q4_0.gguf',
+    files: ['model.gguf'],
+    approxMb: 1150,
+  );
+
   /// Qwen3.5 0.8B instruct, Q4_K_M (Apache 2.0): the phone brain. About 2.5
   /// times less work per word than the 2B, so phones stay cool and fluid.
   static const offlineBrainLite = SpeechModel(
@@ -125,7 +138,9 @@ class ModelStore {
     final dir = await dirOf(m);
     await dir.create(recursive: true);
     final archive = File(
-      m.isArchive ? '${dir.path}/download.tar.bz2' : '${dir.path}/download.part',
+      m.isArchive
+          ? '${dir.path}/download.tar.bz2'
+          : '${dir.path}/download.part',
     );
     yield* _download(m.url, archive, 'Scarico ${m.title}');
     for (final MapEntry(key: name, value: url) in m.extraUrls.entries) {

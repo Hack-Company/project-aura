@@ -16,7 +16,11 @@ class LocalLlmClient implements LlmClient {
     this._models, {
     this.model = SpeechModel.offlineBrain,
     this.mobile = false,
+    this.thermal,
   });
+
+  /// Phone temperature (Android thermal status), checked before each answer.
+  final Future<int> Function()? thermal;
 
   final ModelStore _models;
   final SpeechModel model;
@@ -52,6 +56,10 @@ class LocalLlmClient implements LlmClient {
         device: _apple ? ComputeDevice.auto : ComputeDevice.cpu,
         numberOfThreads: mobile ? 3 : 4,
         numberOfThreadsBatch: mobile ? 3 : 4,
+        // Smaller batches: reading the question comes in shorter bursts, so
+        // the UI and audio threads still get CPU time.
+        batchSize: mobile ? 256 : 512,
+        microBatchSize: mobile ? 128 : 512,
       ),
     );
   }();
@@ -83,9 +91,22 @@ class LocalLlmClient implements LlmClient {
   }
 
   Stream<LlmDelta> _generate(LlmRequest request) async* {
+    // Hot phone: shorter answers; very hot: rest instead of cooking it.
+    final heat = await (thermal?.call() ?? Future.value(0));
+    if (heat >= 3) {
+      yield const LlmDelta(
+        'Il telefono è troppo caldo e il mio cervello si prende una pausa. '
+        'Riprova tra qualche minuto.',
+      );
+      yield const LlmDelta('', done: true);
+      return;
+    }
     final engine = await _load();
     final messages = [
-      LlamaChatMessage.fromText(role: LlamaChatRole.system, text: request.system),
+      LlamaChatMessage.fromText(
+        role: LlamaChatRole.system,
+        text: request.system,
+      ),
       for (final (i, t) in request.turns.indexed)
         LlamaChatMessage.fromText(
           role: t.role == TurnRole.user
@@ -93,7 +114,8 @@ class LocalLlmClient implements LlmClient {
               : LlamaChatRole.assistant,
           // Small models ignore facts far up in the system prompt: repeat
           // them right under the question being answered.
-          text: i == request.turns.length - 1 &&
+          text:
+              i == request.turns.length - 1 &&
                   t.role == TurnRole.user &&
                   request.notes.isNotEmpty
               ? '${t.text}\n\n(Note per rispondere: ${request.notes}.)'
@@ -105,7 +127,11 @@ class LocalLlmClient implements LlmClient {
       // Spoken answers: no hidden reasoning, it would only add delay.
       enableThinking: false,
       params: GenerationParams(
-        maxTokens: mobile && request.maxTokens > 160 ? 160 : request.maxTokens,
+        maxTokens: !mobile
+            ? request.maxTokens
+            : heat >= 2
+            ? 60
+            : (request.maxTokens > 120 ? 120 : request.maxTokens),
         temp: 0.7,
         topP: 0.8,
         topK: 20,

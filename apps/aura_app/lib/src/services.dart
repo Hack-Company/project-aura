@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:aura_cloud/aura_cloud.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
@@ -22,6 +23,20 @@ import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
 import 'adapters/sherpa_wake_word.dart';
 import 'adapters/watch_bridge.dart';
+
+/// Android thermal status: 0 fine, 1 light, 2 moderate, 3 severe, 4+
+/// critical. 0 where unknown.
+Future<int> thermalStatus() async {
+  if (defaultTargetPlatform != TargetPlatform.android) return 0;
+  try {
+    return await const MethodChannel(
+          'aura/thermal',
+        ).invokeMethod<int>('status') ??
+        0;
+  } catch (_) {
+    return 0;
+  }
+}
 
 /// Gateway URL passed at build time: --dart-define=AURA_GATEWAY=https://...
 const _gateway = String.fromEnvironment('AURA_GATEWAY');
@@ -52,8 +67,12 @@ class AuraServices {
     this.systemStt,
     this.llm,
     this.cloudLlm,
+    this.wake,
     EarbudButtonSource? button,
   }) : _button = button;
+
+  /// Aura's own wake word detector (voice training); null in tests and web.
+  final AuraWakeWord? wake;
 
   final EarbudButtonSource? _button;
 
@@ -99,10 +118,11 @@ class AuraServices {
           ? const NoSpeechToText()
           : NativeSpeechToText();
       final stt = SwitchableSpeechToText(systemStt);
+      final wake = AuraWakeWord();
       final voice = VoiceController(
         brain: brain,
         stt: stt,
-        wakeWord: FallbackWakeWord(AuraWakeWord(), SherpaWakeWord()),
+        wakeWord: FallbackWakeWord(wake, SherpaWakeWord()),
       );
       return AuraServices._(
         brain,
@@ -115,6 +135,7 @@ class AuraServices {
         systemStt: systemStt,
         llm: llm,
         cloudLlm: cloudLlm,
+        wake: wake,
       );
     }
     if (kIsWeb) {
@@ -136,10 +157,11 @@ class AuraServices {
     final watch = WatchBridge()..attach(brain);
     final systemStt = NativeSpeechToText();
     final stt = SwitchableSpeechToText(systemStt);
+    final wake = AuraWakeWord();
     final voice = VoiceController(
       brain: brain,
       stt: stt,
-      wakeWord: FallbackWakeWord(AuraWakeWord(), SherpaWakeWord()),
+      wakeWord: FallbackWakeWord(wake, SherpaWakeWord()),
       buttons: [?button, watch],
     );
     return AuraServices._(
@@ -160,6 +182,7 @@ class AuraServices {
       systemStt: systemStt,
       llm: llm,
       cloudLlm: cloudLlm,
+      wake: wake,
       button: button,
     );
   }
@@ -189,6 +212,7 @@ class AuraServices {
           m,
           model: model,
           mobile: _mobile,
+          thermal: _mobile ? thermalStatus : null,
         );
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
@@ -285,11 +309,15 @@ class AuraServices {
   /// downloaded, otherwise whichever brain is on the device.
   static Future<SpeechModel?> _brainModel(AuraSettings s, ModelStore m) async {
     if (s.brain == BrainEngine.cloud) return null;
+    final full = _mobile
+        ? SpeechModel.offlineBrainPhone
+        : SpeechModel.offlineBrain;
     final wanted = s.brain == BrainEngine.deviceLite
         ? SpeechModel.offlineBrainLite
-        : SpeechModel.offlineBrain;
+        : full;
     for (final model in [
       wanted,
+      full,
       SpeechModel.offlineBrain,
       SpeechModel.offlineBrainLite,
     ]) {

@@ -216,6 +216,7 @@ class _HomePageState extends State<HomePage> {
                   store: widget.services.memory,
                   models: widget.services.models,
                   onVoiceChanged: widget.services.applyVoice,
+                  wake: widget.services.wake,
                 ),
               ),
             ),
