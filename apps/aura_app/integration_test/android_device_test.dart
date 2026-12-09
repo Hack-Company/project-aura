@@ -12,6 +12,7 @@
 import 'dart:typed_data';
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:aura_app/main.dart';
@@ -21,6 +22,7 @@ import 'package:aura_app/src/adapters/local_llm.dart';
 import 'package:aura_app/src/adapters/model_store.dart';
 import 'package:aura_app/src/adapters/offline_stt.dart';
 import 'package:aura_app/src/adapters/ort_lite.dart';
+import 'package:aura_app/src/diagnostics_page.dart';
 import 'package:aura_app/src/services.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/services.dart';
@@ -72,6 +74,37 @@ void main() {
         )
         .timeout(const Duration(seconds: 90));
     print('Frase sintetizzata e riprodotta in ${w.elapsedMilliseconds} ms');
+    await tts.dispose();
+  }, timeout: const Timeout(Duration(minutes: 20)));
+
+  testWidgets('several sentences play without pauses between them', (_) async {
+    await _ensure(models, voice);
+    final tts = KokoroTextToSpeech(models);
+    await tts.warmUp();
+    voiceTrace.start('prova');
+    await tts.speak(
+      'Il mio cervello in cloud non è ancora collegato. Scarica il mio '
+      'cervello offline dalle impostazioni e ti rispondo davvero. A dopo.',
+      channel: OutputChannel.earbuds,
+    );
+    final marks = voiceTrace.marks;
+    for (final (label, at) in marks) {
+      print('${at.inMilliseconds} ms  $label');
+    }
+    final starts = [
+      for (final m in marks)
+        if (m.$1 == 'audio parte') m.$2,
+    ];
+    final ends = [
+      for (final m in marks)
+        if (m.$1 == 'audio finito') m.$2,
+    ];
+    expect(starts, hasLength(3));
+    for (var i = 1; i < starts.length; i++) {
+      final gap = starts[i] - ends[i - 1];
+      print('Pausa tra la frase $i e la ${i + 1}: ${gap.inMilliseconds} ms');
+      expect(gap, lessThan(const Duration(milliseconds: 700)));
+    }
     await tts.dispose();
   }, timeout: const Timeout(Duration(minutes: 20)));
 
@@ -253,7 +286,8 @@ void main() {
       permissionsAsked: true,
       brain: BrainEngine.deviceLite,
       voice: VoiceEngine.aura,
-      listen: ListenEngine.system,
+      listen: ListenEngine.offline,
+      batteryAsked: true,
     );
     await settings.save(memory);
     settings.applyTo(services.brain);
@@ -265,19 +299,10 @@ void main() {
     final sub = brain.outputs.listen((o) => said.add(o.text));
     await t.pumpWidget(AuraApp(services: services));
 
-    // Main-thread probe: the longest gap between 16 ms ticks.
-    var last = DateTime.now();
-    var worst = Duration.zero;
-    final probe = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      final now = DateTime.now();
-      final gap = now.difference(last);
-      if (gap > worst) worst = gap;
-      last = now;
-    });
-
     Future<String> ask(String q) async {
       final w = Stopwatch()..start();
       final from = said.length;
+      voiceTrace.start(q);
       final turn = brain.handleUtterance(q);
       while (!(await turn
           .then((_) => true)
@@ -292,14 +317,84 @@ void main() {
       return answer;
     }
 
+    // Hands-free loop as on the phone: wake word on a shared microphone,
+    // kept alive by the screen-off service.
+    await (services.stt!.current as OfflineSpeechToText).warmUp();
+    await services.voice!.start();
+    expect(services.wake!.running, isTrue, reason: 'microfono non aperto');
+    expect(
+      await const MethodChannel('aura/listen').invokeMethod<bool>('start'),
+      isTrue,
+    );
+    final turn = services.voice!.activate(ActivationSource.wakeWord);
+    while (!(await turn
+        .then((_) => true)
+        .timeout(const Duration(milliseconds: 50), onTimeout: () => false))) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    final marks = {for (final (l, at) in voiceTrace.marks) l: at};
+    for (final (l, at) in voiceTrace.marks) {
+      print('${at.inMilliseconds} ms  $l');
+    }
+    expect(
+      marks["primo segnale dall'ascolto"],
+      lessThan(const Duration(milliseconds: 400)),
+    );
+    expect(
+      marks['parola chiave di nuovo attiva']! - marks['risposta finita']!,
+      lessThan(const Duration(milliseconds: 300)),
+    );
+
+    // Main-thread probe during the conversation (start-up, with models
+    // loading, is a one-off): the longest gap between 16 ms ticks.
+    var last = DateTime.now();
+    var worst = Duration.zero;
+    var worstWhen = '';
+    final probe = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final now = DateTime.now();
+      final gap = now.difference(last);
+      if (gap > worst) {
+        worst = gap;
+        final m = voiceTrace.marks;
+        worstWhen = m.isEmpty
+            ? ''
+            : '${m.first.$1} -> ${m.last.$1} (${m.last.$2.inMilliseconds} ms)';
+      }
+      last = now;
+    });
+
     await ask('ricordami che oggi devo scrivere al medico');
     expect(await ask('cosa devo fare oggi?'), contains('scrivere al medico'));
     await ask('Ciao Aura, come stai?');
     final who = await ask('A chi devo scrivere oggi?');
     expect(who.toLowerCase(), contains('medic'));
     probe.cancel();
-    print('Pausa più lunga del thread grafico: ${worst.inMilliseconds} ms');
+    print(
+      'Pausa più lunga del thread grafico: ${worst.inMilliseconds} ms, '
+      'durante: $worstWhen',
+    );
     expect(worst, lessThan(const Duration(milliseconds: 250)));
+
+    // After Aura has spoken, the wake word microphone still delivers audio.
+    var chunks = 0;
+    final mic = services.wake!.audio.listen((_) => chunks++);
+    await Future<void>.delayed(const Duration(seconds: 1));
+    await mic.cancel();
+    print('Microfono dopo le risposte: $chunks blocchi in 1 s');
+    expect(chunks, greaterThan(3));
+
+    // At rest, waiting for "Aura": the app must stay light.
+    final cpu = CpuSampler()..sample();
+    await Future<void>.delayed(const Duration(seconds: 10));
+    final idle = cpu.sample()!;
+    print(
+      'A riposo: ${idle.total.toStringAsFixed(0)}% di un core, '
+      '${(ProcessInfo.currentRss / 1048576).round()} MB; '
+      '${idle.top.map((e) => '${e.$1} ${e.$2.toStringAsFixed(0)}%').join(', ')}',
+    );
+    expect(idle.total, lessThan(35));
+    await services.voice!.stop();
+    await const MethodChannel('aura/listen').invokeMethod<bool>('stop');
     await sub.cancel();
     await memory.eraseAll();
   }, timeout: const Timeout(Duration(minutes: 20)));

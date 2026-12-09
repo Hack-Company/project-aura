@@ -3,6 +3,8 @@
 /// compiles on every platform.
 library;
 
+import 'dart:typed_data';
+
 import 'package:aura_core/aura_core.dart';
 
 class AuraWakeWord implements WakeWordEngine {
@@ -10,6 +12,8 @@ class AuraWakeWord implements WakeWordEngine {
   final double threshold;
   final int consecutive;
   bool training = false;
+  bool shareMic = false;
+  Stream<Float32List> get audio => const Stream.empty();
   bool get running => false;
 
   Stream<double> get levels => const Stream.empty();

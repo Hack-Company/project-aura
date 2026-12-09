@@ -43,6 +43,12 @@ abstract interface class TextToSpeech {
   Future<void> stop();
 }
 
+/// Optional for a [TextToSpeech]: starts synthesizing [sentence] now, so it
+/// plays without a gap when [TextToSpeech.speak] asks for it.
+abstract interface class PreparingTextToSpeech implements TextToSpeech {
+  void prepare(String sentence);
+}
+
 /// A provider of context signals (calendar, notifications, health...).
 abstract interface class ContextSource {
   SignalKind get kind;

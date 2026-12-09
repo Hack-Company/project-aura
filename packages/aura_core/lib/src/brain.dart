@@ -12,6 +12,7 @@ import 'proactivity.dart';
 import 'redactor.dart';
 import 'router.dart';
 import 'sentence_chunker.dart';
+import 'trace.dart';
 
 /// Something Aura says or shows, for the UI and the watch.
 class AuraOutput {
@@ -69,8 +70,16 @@ class AuraBrain {
   List<ContextSignal> get held => List.unmodifiable(_held);
 
   void _setPhase(AuraPhase p) {
+    if (p != _current) voiceTrace.mark('fase: ${p.name}');
     _current = p;
     _phase.add(p);
+  }
+
+  void _prepare(String sentence) {
+    final t = tts;
+    if (state.channel != OutputChannel.silent && t is PreparingTextToSpeech) {
+      t.prepare(sentence);
+    }
   }
 
   /// Called by the voice loop while the microphone is open.
@@ -226,10 +235,51 @@ class AuraBrain {
           .takeWhile((_) => gen == _generation)
           .map((d) => d.text)
           .transform(const SentenceChunker());
-      await for (final sentence in sentences) {
-        if (gen != _generation) break;
-        full.write(full.isEmpty ? sentence : ' $sentence');
-        await _speakSentence(sentence, gen);
+      // The model keeps writing while Aura speaks (an await-for would pause
+      // it), and each sentence starts its synthesis as soon as it exists.
+      final queue = <String>[];
+      var ended = false;
+      Object? failure;
+      var signal = Completer<void>();
+      void poke() {
+        if (!signal.isCompleted) signal.complete();
+      }
+
+      final sub = sentences.listen(
+        (s) {
+          if (queue.isEmpty && full.isEmpty) {
+            voiceTrace.mark('prima frase pensata');
+          }
+          queue.add(s);
+          _prepare(s);
+          poke();
+        },
+        onError: (Object e) {
+          failure = e;
+          ended = true;
+          poke();
+        },
+        onDone: () {
+          ended = true;
+          poke();
+        },
+        cancelOnError: true,
+      );
+      try {
+        while (gen == _generation) {
+          if (queue.isNotEmpty) {
+            final sentence = queue.removeAt(0);
+            full.write(full.isEmpty ? sentence : ' $sentence');
+            await _speakSentence(sentence, gen);
+            continue;
+          }
+          if (failure != null) throw failure!;
+          if (ended) break;
+          signal = Completer<void>();
+          await signal.future;
+        }
+      } finally {
+        await sub.cancel();
       }
     } catch (e) {
       if (gen == _generation) {
@@ -341,6 +391,7 @@ class AuraBrain {
 
   Future<void> _say(String text, int gen) async {
     _history.add(Turn(TurnRole.aura, text, at: clock.now()));
+    _prepare(text);
     await _speakSentence(text, gen);
   }
 

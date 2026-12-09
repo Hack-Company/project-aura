@@ -5,7 +5,7 @@ library;
 import 'models.dart';
 import 'ports.dart';
 
-class SwitchableTextToSpeech implements TextToSpeech {
+class SwitchableTextToSpeech implements PreparingTextToSpeech {
   SwitchableTextToSpeech(this._current);
   TextToSpeech _current;
 
@@ -22,6 +22,12 @@ class SwitchableTextToSpeech implements TextToSpeech {
   @override
   Future<void> speak(String sentence, {required OutputChannel channel}) =>
       _current.speak(sentence, channel: channel);
+
+  @override
+  void prepare(String sentence) {
+    final c = _current;
+    if (c is PreparingTextToSpeech) c.prepare(sentence);
+  }
 
   @override
   Future<void> stop() => _current.stop();

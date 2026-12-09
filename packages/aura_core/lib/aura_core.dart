@@ -17,3 +17,4 @@ export 'src/watch_protocol.dart';
 export 'src/fakes.dart';
 export 'src/italian_g2p.dart';
 export 'src/switchable.dart';
+export 'src/trace.dart';

@@ -259,10 +259,13 @@ class AuraServices {
     if (stt != null && systemStt != null) {
       if (s.listen == ListenEngine.offline &&
           await m.isReady(SpeechModel.offlineListening)) {
-        final o = _offlineStt ??= OfflineSpeechToText(m);
+        final o = _offlineStt ??= OfflineSpeechToText(m, shared: wake);
+        wake?.shareMic = true;
         await stt!.use(o);
         unawaited(o.warmUp().catchError((Object _) => stt!.use(systemStt!)));
       } else {
+        // The system recognizer opens the microphone itself.
+        wake?.shareMic = false;
         await stt!.use(systemStt!);
       }
     }
@@ -396,6 +399,27 @@ class AuraServices {
     if (button != null && await AudioRecorder().hasPermission(request: false)) {
       await button.arm();
     }
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        !kIsWeb &&
+        await AudioRecorder().hasPermission(request: false)) {
+      await _listenWithScreenOff();
+    }
+  }
+
+  /// Android: keeps "Aura" listening with the screen off (a microphone
+  /// foreground service and a CPU wake lock), and asks once to be left out
+  /// of battery optimization, which on Samsung stops background apps.
+  Future<void> _listenWithScreenOff() async {
+    try {
+      await const MethodChannel('aura/listen').invokeMethod<bool>('start');
+    } catch (_) {}
+    try {
+      final settings = await AuraSettings.load(memory);
+      if (!settings.batteryAsked) {
+        await Permission.ignoreBatteryOptimizations.request();
+        await settings.copyWith(batteryAsked: true).save(memory);
+      }
+    } catch (_) {}
   }
 
   Future<void> dispose() async {

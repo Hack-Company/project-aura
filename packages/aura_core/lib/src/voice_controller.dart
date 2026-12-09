@@ -8,6 +8,7 @@ import 'dart:async';
 import 'brain.dart';
 import 'models.dart';
 import 'ports.dart';
+import 'trace.dart';
 
 class VoiceController {
   VoiceController({
@@ -65,17 +66,23 @@ class VoiceController {
       await brain.interrupt();
     }
     _listening = true;
+    voiceTrace.start('attivazione (${source.name})');
     // The microphone is exclusive on most platforms: pause the spotter.
     await wakeWord?.stop();
+    voiceTrace.mark('parola chiave in pausa');
     String finalText = '';
     String lastPartial = '';
     Object? error;
     try {
       brain.setListening(true);
+      var first = true;
       await for (final t in stt.listen(locale: locale)) {
+        if (first) voiceTrace.mark('primo segnale dall\'ascolto');
+        first = false;
         _partials.add(t.text);
         if (t.text.trim().isNotEmpty) lastPartial = t.text;
         if (t.isFinal) {
+          voiceTrace.mark('trascritto');
           finalText = t.text;
           break;
         }
@@ -104,7 +111,9 @@ class VoiceController {
             : 'Non ho capito: il riconoscimento vocale ha risposto "$error".',
       );
     }
+    voiceTrace.mark('risposta finita');
     if (_running) await wakeWord?.start();
+    voiceTrace.mark('parola chiave di nuovo attiva');
   }
 
   Future<void> stop() async {

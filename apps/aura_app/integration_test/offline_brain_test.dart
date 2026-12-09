@@ -17,7 +17,9 @@ void main() {
       await models.install(SpeechModel.offlineBrain).drain<void>();
     }
     // ignore: avoid_print
-    print('Modello: ${await models.path(SpeechModel.offlineBrain, 'model.gguf')}');
+    print(
+      'Modello: ${await models.path(SpeechModel.offlineBrain, 'model.gguf')}',
+    );
     final llm = LocalLlmClient(models);
     final watch = Stopwatch()..start();
     await llm.warmUp();
@@ -28,8 +30,10 @@ void main() {
       watch.reset();
       await brain.handleUtterance(q);
       // ignore: avoid_print
-      print('D: $q\nR: ${brain.history.last.text}\n'
-          '(${watch.elapsedMilliseconds} ms)');
+      print(
+        'D: $q\nR: ${brain.history.last.text}\n'
+        '(${watch.elapsedMilliseconds} ms)',
+      );
       expect(llm.lastError, isNull, reason: '${llm.lastError}');
     }
     await llm.dispose();
