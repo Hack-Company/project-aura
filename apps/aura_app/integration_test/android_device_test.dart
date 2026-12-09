@@ -375,6 +375,14 @@ void main() {
     );
     expect(worst, lessThan(const Duration(milliseconds: 250)));
 
+    // After Aura has spoken, the wake word microphone still delivers audio.
+    var chunks = 0;
+    final mic = services.wake!.audio.listen((_) => chunks++);
+    await Future<void>.delayed(const Duration(seconds: 1));
+    await mic.cancel();
+    print('Microfono dopo le risposte: $chunks blocchi in 1 s');
+    expect(chunks, greaterThan(3));
+
     // At rest, waiting for "Aura": the app must stay light.
     final cpu = CpuSampler()..sample();
     await Future<void>.delayed(const Duration(seconds: 10));
