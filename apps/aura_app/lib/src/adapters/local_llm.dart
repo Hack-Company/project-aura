@@ -50,8 +50,8 @@ class LocalLlmClient implements LlmClient {
       params: ModelParams(
         contextSize: mobile ? 2048 : 4096,
         device: _apple ? ComputeDevice.auto : ComputeDevice.cpu,
-        numberOfThreads: 4,
-        numberOfThreadsBatch: 4,
+        numberOfThreads: mobile ? 3 : 4,
+        numberOfThreadsBatch: mobile ? 3 : 4,
       ),
     );
   }();
@@ -86,12 +86,18 @@ class LocalLlmClient implements LlmClient {
     final engine = await _load();
     final messages = [
       LlamaChatMessage.fromText(role: LlamaChatRole.system, text: request.system),
-      for (final t in request.turns)
+      for (final (i, t) in request.turns.indexed)
         LlamaChatMessage.fromText(
           role: t.role == TurnRole.user
               ? LlamaChatRole.user
               : LlamaChatRole.assistant,
-          text: t.text,
+          // Small models ignore facts far up in the system prompt: repeat
+          // them right under the question being answered.
+          text: i == request.turns.length - 1 &&
+                  t.role == TurnRole.user &&
+                  request.notes.isNotEmpty
+              ? '${t.text}\n\n(Note per rispondere: ${request.notes}.)'
+              : t.text,
         ),
     ];
     final chunks = engine.create(

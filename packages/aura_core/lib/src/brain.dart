@@ -4,6 +4,7 @@ library;
 
 import 'dart:async';
 
+import 'dates.dart';
 import 'models.dart';
 import 'persona.dart';
 import 'ports.dart';
@@ -105,7 +106,14 @@ class AuraBrain {
         final reply = answer ?? memoryAnswer;
         if (reply != null) await _say(reply, gen);
       case CloudRoute(:final tier):
-        await _askCloud(tier, gen);
+        // A question about something the user asked to remember is
+        // answered from memory directly: reliable even with a tiny model.
+        final recalled = _factAnswer(input);
+        if (recalled != null) {
+          await _say(recalled, gen);
+        } else {
+          await _askCloud(tier, gen);
+        }
     }
     if (gen == _generation) _setPhase(AuraPhase.idle);
   }
@@ -123,6 +131,24 @@ class AuraBrain {
         await mem.remember('$factPrefix$stamp-${_factSeq++}', fact);
         await _refreshFacts();
         return 'Fatto, me lo ricordo.';
+      case LocalIntent.agenda:
+        final day = DateTime(clock.now().year, clock.now().month,
+                clock.now().day)
+            .add(Duration(days: int.parse(route.args['days'] ?? '0')));
+        final when = switch (route.args['days']) {
+          '1' => 'domani',
+          '2' => 'dopodomani',
+          _ => 'oggi',
+        };
+        final due = [
+          for (final (said, text) in await _loadFactEntries())
+            if (mentionedDays(text, said).contains(day)) withoutDayWords(text),
+        ];
+        if (due.isEmpty) {
+          return 'Per $when non mi hai chiesto di ricordarti niente. '
+              'Giornata libera, almeno sulla carta.';
+        }
+        return 'Per $when mi hai chiesto di ricordarti: ${due.join('; ')}.';
       case LocalIntent.recall:
         final facts = await _loadFacts();
         if (facts.isEmpty) return 'Di te so solo che mi parli. Dimmi tu cosa ricordare.';
@@ -138,12 +164,29 @@ class AuraBrain {
   List<String> _facts = const [];
   int _factSeq = 0;
 
-  Future<List<String>> _loadFacts() async {
+  /// Newest first, with the moment each fact was said (from its key), so
+  /// "domani" keeps meaning the day after it was said.
+  Future<List<(DateTime, String)>> _loadFactEntries() async {
     final all = await memory?.all() ?? const <String, String>{};
     final keys = all.keys.where((k) => k.startsWith(factPrefix)).toList()
       ..sort((a, b) => b.compareTo(a));
-    return [for (final k in keys) all[k]!];
+    return [
+      for (final k in keys)
+        (
+          DateTime.fromMicrosecondsSinceEpoch(
+            int.tryParse(k.substring(factPrefix.length).split('-').first) ??
+                0,
+          ),
+          all[k]!,
+        ),
+    ];
   }
+
+  /// Facts as Aura should understand them today: day words made absolute.
+  Future<List<String>> _loadFacts() async => [
+        for (final (said, text) in await _loadFactEntries())
+          absolutize(text, said),
+      ];
 
   Future<void> _refreshFacts() async => _facts = await _loadFacts();
 
@@ -174,6 +217,7 @@ class AuraBrain {
       turns: turns,
       tier: tier,
       maxTokens: state.cognitiveLoad > 0.7 ? 120 : 300,
+      notes: _notes(),
     );
     final full = StringBuffer();
     try {
@@ -187,9 +231,22 @@ class AuraBrain {
         full.write(full.isEmpty ? sentence : ' $sentence');
         await _speakSentence(sentence, gen);
       }
-    } catch (_) {
+    } catch (e) {
       if (gen == _generation) {
-        await _say(LocalLines().pick(LocalLines.offline), gen);
+        // Only a real network problem is "no network"; anything else is
+        // said as it is, so it can be fixed instead of guessed.
+        final why = e.toString();
+        final network = RegExp(r'Socket|ClientException|Timeout|Connection|HandshakeException|Failed host lookup')
+            .hasMatch(why);
+        final line = network
+            ? LocalLines().pick(LocalLines.offline)
+            : 'Mi si è inceppato qualcosa: '
+                '${why.length > 140 ? '${why.substring(0, 140)}…' : why}. Riprova.';
+        try {
+          await _say(line, gen);
+        } catch (_) {
+          // The voice itself failed: the line is already on screen.
+        }
         return;
       }
     }
@@ -206,8 +263,76 @@ class AuraBrain {
         .where((s) => s.sensitivity != Sensitivity.high && s.at.isAfter(cutoff))
         .take(6)
         .map((s) => redactor.redact(s.summary));
-    final facts = _facts.take(5).map((f) => 'L\'utente ha detto: ${redactor.redact(f)}');
-    return [...signals, ...facts].join('; ');
+    final facts = _facts.take(8).map((f) => redactor.redact(f));
+    final now = clock.now();
+    final today = 'Oggi è ${dayLabel(now)} ${now.year}, ore '
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final remembered = facts.isEmpty
+        ? null
+        : 'Cose che l\'utente ti ha chiesto di ricordare (usale quando servono): '
+            '${facts.join('; ')}';
+    return [today, ...signals, ?remembered].join('. ');
+  }
+
+  static const _stop = {
+    'devo', 'deve', 'dovr', 'sono', 'cosa', 'come', 'oggi', 'doma', 'ieri',
+    'ques', 'quel', 'qual', 'quan', 'dove', 'fare', 'hai', 'aura', 'ciao',
+    'rico', 'dimm', 'sai', 'mio', 'mia', 'tuo', 'tua', 'anch', 'anco',
+    'semp', 'tutt', 'molt', 'poco', 'perc', 'allo', 'dopo', 'prim', 'avev',
+    'abbi', 'stat', 'esse', 'aver', 'devi', 'pote', 'vogl', 'mart',
+    'lune', 'merc', 'giov', 'vene', 'saba', 'dome', 'genn', 'febb', 'marz',
+    'apri', 'magg', 'giug', 'lugl', 'agos', 'sett', 'otto', 'nove', 'dice',
+  };
+
+  static Set<String> _stems(String text) => {
+    for (final w in text.toLowerCase().split(RegExp(r'[^\p{L}]+', unicode: true)))
+      if (w.length >= 4 && !_stop.contains(w.substring(0, 4))) w.substring(0, 4),
+  };
+
+  String? _factAnswer(String input) {
+    final q = input.toLowerCase();
+    final question = q.contains('?') ||
+        RegExp(r'^(a chi|chi|cosa|che cosa|quando|dove|come|quale|quanto|ti ricordi|ricordi)\b')
+            .hasMatch(q);
+    if (!question || _facts.isEmpty) return null;
+    final ask = _stems(q);
+    if (ask.isEmpty) return null;
+    final hits = [
+      for (final f in _facts)
+        if (_stems(f).intersection(ask).isNotEmpty) f,
+    ];
+    if (hits.isEmpty) return null;
+    return 'Mi avevi chiesto di ricordarti: ${hits.take(3).join('; ')}.';
+  }
+
+  /// Only what the question is about: today's date when it talks about
+  /// time, and the remembered facts that share a word with it. Small
+  /// models answer "ciao" with a random fact if given all of them.
+  String _notes() {
+    final q = _history.isEmpty ? '' : _history.last.text.toLowerCase();
+    final now = clock.now();
+    final parts = <String>[];
+    if (RegExp(r'oggi|domani|ieri|ora|orari|giorno|data|quando|settimana|stasera|stamattina|programma|impegn|devo')
+        .hasMatch(q)) {
+      parts.add('oggi è ${dayLabel(now)} ${now.year}, ore '
+          '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}');
+    }
+    final words = {
+      for (final w in q.split(RegExp(r'[^\p{L}]+', unicode: true)))
+        if (w.length >= 4) w.substring(0, 4),
+    };
+    final relevant = [
+      for (final f in _facts)
+        if (f
+            .toLowerCase()
+            .split(RegExp(r'[^\p{L}]+', unicode: true))
+            .any((w) => w.length >= 4 && words.contains(w.substring(0, 4))))
+          f,
+    ];
+    if (relevant.isNotEmpty) {
+      parts.add('cose che mi hai chiesto di ricordare: ${relevant.take(5).join('; ')}');
+    }
+    return parts.join('. ');
   }
 
   /// A short on-screen note (never spoken), e.g. why listening failed.

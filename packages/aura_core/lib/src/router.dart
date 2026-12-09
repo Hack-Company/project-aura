@@ -33,6 +33,7 @@ enum LocalIntent {
   forgetEverything,
   remember,
   recall,
+  agenda,
 }
 
 class IntentRouter {
@@ -59,8 +60,11 @@ class IntentRouter {
   static final _complex = RegExp(
       r'\b(pianifica|organizza|confronta|analizza|strategia|spiegami|riassumi|scrivi)\b');
 
-  static final _remember =
-      RegExp(r'^(?:aura,?\s*)?(?:ricorda(?:ti)?|tieni a mente)\s+(?:che\s+)?(.+)$', caseSensitive: false);
+  static final _remember = RegExp(
+      r'^(?:(?:ehi|ok)?\s*aura,?\s*)?(?:ricorda(?:ti|mi)?|tieni a mente|segnati|memorizza)\s+(?:che\s+)?(.+)$',
+      caseSensitive: false);
+  static final _agenda = RegExp(
+      r'(cosa|che cosa|che) (devo|ho da) fare|che impegni ho|cosa ho in programma|i miei impegni|cosa mi devi ricordare');
   static final _recall =
       RegExp(r'\b(cosa (ricordi|sai) di me|cosa ti ricordi)');
 
@@ -71,6 +75,14 @@ class IntentRouter {
       return LocalRoute(LocalIntent.remember, {'fact': rem.group(1)!.trim()});
     }
     if (_recall.hasMatch(text)) return const LocalRoute(LocalIntent.recall);
+    if (_agenda.hasMatch(text)) {
+      final ahead = text.contains('dopodomani')
+          ? 2
+          : text.contains('domani')
+              ? 1
+              : 0;
+      return LocalRoute(LocalIntent.agenda, {'days': '$ahead'});
+    }
     for (final (pattern, intent) in _rules) {
       if (pattern.hasMatch(text)) return LocalRoute(intent);
     }
@@ -106,6 +118,7 @@ class IntentRouter {
       case LocalIntent.stop:
       case LocalIntent.remember:
       case LocalIntent.recall:
+      case LocalIntent.agenda:
         return null; // handled by the brain (needs memory)
     }
   }

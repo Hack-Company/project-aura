@@ -10,12 +10,16 @@
 // ignore_for_file: avoid_print
 import 'dart:typed_data';
 
+import 'dart:async';
+
+import 'package:aura_app/main.dart';
 import 'package:aura_app/src/adapters/aura_wake_word.dart';
 import 'package:aura_app/src/adapters/kokoro_tts.dart';
 import 'package:aura_app/src/adapters/local_llm.dart';
 import 'package:aura_app/src/adapters/model_store.dart';
 import 'package:aura_app/src/adapters/offline_stt.dart';
 import 'package:aura_app/src/adapters/ort_lite.dart';
+import 'package:aura_app/src/services.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -150,5 +154,70 @@ void main() {
     expect(llm.lastError, isNull, reason: '${llm.lastError}');
     expect(brain.history.last.text, isNotEmpty);
     await llm.dispose();
+  }, timeout: const Timeout(Duration(minutes: 20)));
+
+  // The whole app as the user runs it: real services, light brain, Aura's
+  // voice, encrypted memory. Answers must be real (no error lines), the
+  // memory must be used, and the UI thread must stay responsive.
+  testWidgets('the real app: memory, offline answers, smooth UI', (t) async {
+    await _ensure(models, voice);
+    await _ensure(models, SpeechModel.offlineBrainLite);
+    final services = await AuraServices.forPlatform();
+    final memory = services.memory;
+    await memory.eraseAll();
+    final settings = (await AuraSettings.load(memory)).copyWith(
+      onboarded: true,
+      permissionsAsked: true,
+      brain: BrainEngine.deviceLite,
+      voice: VoiceEngine.aura,
+      listen: ListenEngine.system,
+    );
+    await settings.save(memory);
+    settings.applyTo(services.brain);
+    await services.brain.init();
+    await services.applyVoice(settings);
+    final brain = services.brain
+      ..estimator.set(const UserState(earbudsConnected: true));
+    final said = <String>[];
+    final sub = brain.outputs.listen((o) => said.add(o.text));
+    await t.pumpWidget(AuraApp(services: services));
+
+    // Main-thread probe: the longest gap between 16 ms ticks.
+    var last = DateTime.now();
+    var worst = Duration.zero;
+    final probe = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final now = DateTime.now();
+      final gap = now.difference(last);
+      if (gap > worst) worst = gap;
+      last = now;
+    });
+
+    Future<String> ask(String q) async {
+      final w = Stopwatch()..start();
+      final from = said.length;
+      final turn = brain.handleUtterance(q);
+      while (!(await turn
+          .then((_) => true)
+          .timeout(const Duration(milliseconds: 50), onTimeout: () => false))) {
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      final answer = said.skip(from).join(' ');
+      print('D: $q\nR: $answer (${w.elapsedMilliseconds} ms)');
+      expect(answer, isNot(contains('inceppato')));
+      expect(answer, isNot(contains('Niente rete')));
+      expect(answer, isNot(contains('non è riuscito')));
+      return answer;
+    }
+
+    await ask('ricordami che oggi devo scrivere al medico');
+    expect(await ask('cosa devo fare oggi?'), contains('scrivere al medico'));
+    await ask('Ciao Aura, come stai?');
+    final who = await ask('A chi devo scrivere oggi?');
+    expect(who.toLowerCase(), contains('medic'));
+    probe.cancel();
+    print('Pausa più lunga del thread grafico: ${worst.inMilliseconds} ms');
+    expect(worst, lessThan(const Duration(milliseconds: 250)));
+    await sub.cancel();
+    await memory.eraseAll();
   }, timeout: const Timeout(Duration(minutes: 20)));
 }

@@ -180,7 +180,9 @@ class KokoroWorker {
               voices: voices,
               tokens: tokens,
             ),
-            numThreads: Platform.numberOfProcessors >= 6 ? 4 : 2,
+            numThreads: Platform.isAndroid || Platform.isIOS
+                ? 2
+                : (Platform.numberOfProcessors >= 6 ? 4 : 2),
           ),
         ),
       );

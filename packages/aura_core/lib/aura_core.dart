@@ -3,6 +3,7 @@ library;
 
 export 'src/advisors.dart';
 export 'src/brain.dart';
+export 'src/dates.dart';
 export 'src/models.dart';
 export 'src/persona.dart';
 export 'src/ports.dart';
