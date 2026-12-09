@@ -57,7 +57,7 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
   int _played = 0;
 
   /// Synthesis started ahead of time by [prepare], by text.
-  final _ready = <String, Future<KokoroAudio>>{};
+  final _ready = <String, Future<String?>>{};
 
   Future<bool> get isReady => _store.isReady(SpeechModel.auraVoice);
 
@@ -81,13 +81,17 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
   /// Loads the model ahead of the first sentence.
   Future<void> warmUp() async => _ensureWorker();
 
-  Future<KokoroAudio> _synth(String text) async {
+  /// Synthesizes [text] into a WAV file, written by the worker so the UI
+  /// thread never handles the samples. Null when there is nothing to say.
+  Future<String?> _synth(String text) async {
     final ipa = _g2p.toIpa(text);
-    if (ipa.isEmpty) return KokoroAudio(Float32List(0), 24000);
+    if (ipa.isEmpty) return null;
     final worker = await _ensureWorker();
-    final a = await worker.generate(ipa.runes.toList(), speed);
+    final dir = await getTemporaryDirectory();
+    final file = '${dir.path}/aura-${_played++}.wav';
+    final ok = await worker.generateFile(ipa.runes.toList(), speed, file);
     voiceTrace.mark('voce pronta: "${_short(text)}"');
-    return a;
+    return ok ? file : null;
   }
 
   static String _short(String t) =>
@@ -108,20 +112,14 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
     final gen = _generation;
     prepare(sentence);
     for (final part in splitForSpeech(sentence)) {
-      final audio = await (_ready.remove(part) ?? _synth(part));
+      final file = await (_ready.remove(part) ?? _synth(part));
       // stop() was called while generating: drop the rest.
       if (gen != _generation) return;
-      await _play(audio, gen);
+      if (file != null) await _play(file);
     }
   }
 
-  Future<void> _play(KokoroAudio audio, int gen) async {
-    if (audio.samples.isEmpty) return;
-    final dir = await getTemporaryDirectory();
-    final file = '${dir.path}/aura-${_played++}.wav';
-    // Pure Dart: sherpa's own writer needs its bindings initialized in this
-    // isolate, which only the worker does (silent voice on Android).
-    await File(file).writeAsBytes(wavBytes(audio.samples, audio.sampleRate));
+  Future<void> _play(String file) async {
     final done = _playing = Completer<void>();
     final sub = _player.onPlayerComplete.listen((_) {
       if (!done.isCompleted) done.complete();
@@ -220,6 +218,20 @@ class KokoroWorker {
     return result;
   }
 
+  /// Like [generate], but the worker writes a WAV file at [path] (pure
+  /// Dart writer: sherpa's own needs bindings in the calling isolate).
+  /// False when there was no audio.
+  Future<bool> generateFile(List<int> codepoints, double speed, String path) {
+    final result = _queue.then((_) async {
+      _requests.send((codepoints, speed, path));
+      final r = await _responses.first;
+      if (r is bool) return r;
+      throw StateError('Sintesi fallita: $r');
+    });
+    _queue = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
   void close() => _isolate.kill(priority: Isolate.immediate);
 
   static void _main((SendPort, String, String, String, String?) args) {
@@ -245,7 +257,11 @@ class KokoroWorker {
       final inbox = ReceivePort();
       out.send(inbox.sendPort);
       inbox.listen((msg) {
-        final (cps, speed) = msg as (List<int>, double);
+        final (List<int> cps, double speed, String? path) = switch (msg) {
+          (List<int> c, double s, String p) => (c, s, p),
+          (List<int> c, double s) => (c, s, null),
+          _ => throw ArgumentError('$msg'),
+        };
         try {
           final a = tts.generateWithConfig(
             text: '',
@@ -255,7 +271,16 @@ class KokoroWorker {
               phonemeCodepoints: [cps],
             ),
           );
-          out.send((a.samples, a.sampleRate));
+          if (path == null) {
+            out.send((a.samples, a.sampleRate));
+          } else if (a.samples.isEmpty) {
+            out.send(false);
+          } else {
+            File(
+              path,
+            ).writeAsBytesSync(wavBytes(a.samples, a.sampleRate), flush: true);
+            out.send(true);
+          }
         } catch (e) {
           out.send('$e');
         }

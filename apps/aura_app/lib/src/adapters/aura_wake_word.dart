@@ -232,6 +232,10 @@ class AuraWakeWord implements WakeWordEngine {
     // voice the model was trained on, and can hide a quiet "Aura".
     final audio = await _recorder.startStream(
       const RecordConfig(
+        // Keep listening while Aura speaks or the earbuds change: the
+        // default pauses on audio focus loss and never resumes by itself.
+        audioInterruption: AudioInterruptionMode.none,
+        audioRouteChange: AudioRouteChangeMode.follow,
         encoder: AudioEncoder.pcm16bits,
         sampleRate: 16000,
         numChannels: 1,
