@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
 import 'adapters/model_store.dart';
+import 'diagnostics_page.dart';
 import 'voice_training_page.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -212,6 +213,23 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
                 ..._voiceSection(context, s),
+                const SizedBox(height: 16),
+                if (!kIsWeb)
+                  ListTile(
+                    key: const Key('diagnostics'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.speed_outlined),
+                    title: const Text('Tempi e consumi'),
+                    subtitle: const Text(
+                      'Quanto ci metto a ogni passo e quanto consumo',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const DiagnosticsPage(),
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 32),
                 Center(
                   child: Text(

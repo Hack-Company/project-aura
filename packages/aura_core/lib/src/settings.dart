@@ -66,6 +66,7 @@ class AuraSettings {
     this.brain = BrainEngine.device,
     this.muted = const {},
     this.permissionsAsked = false,
+    this.batteryAsked = false,
   });
 
   /// 0 = neutral assistant, 1 = maximum sarcasm.
@@ -82,6 +83,9 @@ class AuraSettings {
   /// All OS permissions were asked once (first run).
   final bool permissionsAsked;
 
+  /// Android: asked once to skip battery optimization (screen-off wake word).
+  final bool batteryAsked;
+
   static const _prefix = 'settings:';
 
   AuraSettings copyWith({
@@ -93,6 +97,7 @@ class AuraSettings {
     BrainEngine? brain,
     Set<NotifyCategory>? muted,
     bool? permissionsAsked,
+    bool? batteryAsked,
   }) => AuraSettings(
     irony: irony ?? this.irony,
     chattiness: chattiness ?? this.chattiness,
@@ -102,6 +107,7 @@ class AuraSettings {
     brain: brain ?? this.brain,
     muted: muted ?? this.muted,
     permissionsAsked: permissionsAsked ?? this.permissionsAsked,
+    batteryAsked: batteryAsked ?? this.batteryAsked,
   );
 
   InterventionPolicy get policy => switch (chattiness) {
@@ -147,6 +153,7 @@ class AuraSettings {
           ?NotifyCategory.values.asNameMap()[n],
       },
       permissionsAsked: all['${_prefix}permissionsAsked'] == 'true',
+      batteryAsked: all['${_prefix}batteryAsked'] == 'true',
     );
   }
 
@@ -159,5 +166,6 @@ class AuraSettings {
     await store.remember('${_prefix}brain', brain.name);
     await store.remember('${_prefix}muted', muted.map((c) => c.name).join(','));
     await store.remember('${_prefix}permissionsAsked', '$permissionsAsked');
+    await store.remember('${_prefix}batteryAsked', '$batteryAsked');
   }
 }

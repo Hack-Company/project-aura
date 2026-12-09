@@ -97,6 +97,26 @@ void main() {
       expect(tts.spoken.every((e) => e.$2 == OutputChannel.earbuds), isTrue);
     });
 
+    test('the model keeps writing and the voice prepares while Aura speaks',
+        () async {
+      final slow = _SlowPreparingTts();
+      final b = AuraBrain(
+          llm: FakeLlm(
+              reply: (_) =>
+                  'La prima frase è questa. La seconda frase arriva. E poi la terza.',
+              delay: const Duration(milliseconds: 5)),
+          tts: slow);
+      b.estimator.set(const UserState(earbudsConnected: true));
+      await b.handleUtterance('raccontami qualcosa');
+      expect(slow.spoken, [
+        'La prima frase è questa.',
+        'La seconda frase arriva.',
+        'E poi la terza.'
+      ]);
+      // Every sentence was prepared before the first one finished playing.
+      expect(slow.preparedDuringFirst, 3);
+    });
+
     test('redacts personal data before cloud', () async {
       await brain.handleUtterance('scrivi a anna@example.com che arrivo');
       expect(llm.lastRequest!.turns.last.text, contains('[email]'));
@@ -121,4 +141,23 @@ void main() {
       expect(llm.lastRequest!.system, isNot(contains('Battito')));
     });
   });
+}
+
+class _SlowPreparingTts implements PreparingTextToSpeech {
+  final prepared = <String>[];
+  final spoken = <String>[];
+  int? preparedDuringFirst;
+
+  @override
+  void prepare(String sentence) => prepared.add(sentence);
+
+  @override
+  Future<void> speak(String sentence, {required OutputChannel channel}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    preparedDuringFirst ??= prepared.length;
+    spoken.add(sentence);
+  }
+
+  @override
+  Future<void> stop() async {}
 }

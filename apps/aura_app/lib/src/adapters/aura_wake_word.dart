@@ -106,6 +106,16 @@ class AuraWakeWord implements WakeWordEngine {
 
   final _activations = StreamController<ActivationSource>.broadcast();
   final _detections = StreamController<void>.broadcast();
+  final _audio = StreamController<Float32List>.broadcast();
+  var _detecting = false;
+
+  /// When true, [stop] only pauses detection and keeps the microphone open,
+  /// so the offline recognizer can listen from [audio] at once: reopening
+  /// the microphone costs time after every "Aura".
+  bool shareMic = false;
+
+  /// Raw 16 kHz microphone samples while the microphone is open.
+  Stream<Float32List> get audio => _audio.stream;
   final _levels = StreamController<double>.broadcast();
   final _recorder = AudioRecorder();
   StreamSubscription<Uint8List>? _mic;
@@ -207,10 +217,17 @@ class AuraWakeWord implements WakeWordEngine {
 
   @override
   Future<void> start() async {
-    if (_mic != null) return;
+    if (_mic != null) {
+      if (!_detecting) {
+        _toWorker?.send('reset');
+        _detecting = true;
+      }
+      return;
+    }
     if (!await _recorder.hasPermission()) return;
     await _ensureWorker();
     _toWorker!.send('reset');
+    _detecting = true;
     // Raw microphone: noise suppression and echo cancelling reshape the
     // voice the model was trained on, and can hide a quiet "Aura".
     final audio = await _recorder.startStream(
@@ -220,20 +237,30 @@ class AuraWakeWord implements WakeWordEngine {
         numChannels: 1,
       ),
     );
-    _mic = audio.listen(
-      (b) => _toWorker?.send(SherpaWakeWord.pcm16ToFloat32(b)),
-    );
+    _mic = audio.listen((b) {
+      final x = SherpaWakeWord.pcm16ToFloat32(b);
+      if (_audio.hasListener) _audio.add(x);
+      if (_detecting) _toWorker?.send(x);
+    });
   }
 
   @override
   Future<void> stop() async {
+    _detecting = false;
+    if (shareMic) return;
+    await close();
+  }
+
+  /// Closes the microphone, also when it is shared.
+  Future<void> close() async {
+    _detecting = false;
     await _mic?.cancel();
     _mic = null;
     if (await _recorder.isRecording()) await _recorder.stop();
   }
 
   Future<void> dispose() async {
-    await stop();
+    await close();
     _isolate?.kill(priority: Isolate.immediate);
     _fromWorker?.close();
   }

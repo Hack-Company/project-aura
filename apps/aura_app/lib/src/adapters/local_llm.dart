@@ -91,9 +91,12 @@ class LocalLlmClient implements LlmClient {
   }
 
   Stream<LlmDelta> _generate(LlmRequest request) async* {
-    // Hot phone: shorter answers; very hot: rest instead of cooking it.
+    // Hot phone: shorter answers; only when Android says it is about to
+    // shut things down (critical) rest instead of cooking it. Samsung
+    // reports "severe" early, while the phone is just warm.
     final heat = await (thermal?.call() ?? Future.value(0));
-    if (heat >= 3) {
+    voiceTrace.mark('stato termico $heat');
+    if (heat >= 4) {
       yield const LlmDelta(
         'Il telefono è troppo caldo e il mio cervello si prende una pausa. '
         'Riprova tra qualche minuto.',
@@ -129,7 +132,7 @@ class LocalLlmClient implements LlmClient {
       params: GenerationParams(
         maxTokens: !mobile
             ? request.maxTokens
-            : heat >= 2
+            : heat >= 3
             ? 60
             : (request.maxTokens > 120 ? 120 : request.maxTokens),
         temp: 0.7,

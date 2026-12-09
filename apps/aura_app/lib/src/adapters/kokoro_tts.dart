@@ -43,7 +43,7 @@ Future<String> ensureBlendedVoices(String voicesPath) async {
   return out.path;
 }
 
-class KokoroTextToSpeech implements TextToSpeech {
+class KokoroTextToSpeech implements PreparingTextToSpeech {
   KokoroTextToSpeech(this._store, {this.speed = 1.0});
 
   final ModelStore _store;
@@ -54,6 +54,10 @@ class KokoroTextToSpeech implements TextToSpeech {
   Future<KokoroWorker>? _starting;
   int _generation = 0;
   Completer<void>? _playing;
+  int _played = 0;
+
+  /// Synthesis started ahead of time by [prepare], by text.
+  final _ready = <String, Future<KokoroAudio>>{};
 
   Future<bool> get isReady => _store.isReady(SpeechModel.auraVoice);
 
@@ -77,18 +81,44 @@ class KokoroTextToSpeech implements TextToSpeech {
   /// Loads the model ahead of the first sentence.
   Future<void> warmUp() async => _ensureWorker();
 
+  Future<KokoroAudio> _synth(String text) async {
+    final ipa = _g2p.toIpa(text);
+    if (ipa.isEmpty) return KokoroAudio(Float32List(0), 24000);
+    final worker = await _ensureWorker();
+    final a = await worker.generate(ipa.runes.toList(), speed);
+    voiceTrace.mark('voce pronta: "${_short(text)}"');
+    return a;
+  }
+
+  static String _short(String t) =>
+      t.length > 24 ? '${t.substring(0, 24)}…' : t;
+
+  /// Starts synthesizing every part of [sentence] now (in order, one at a
+  /// time in the worker), so each plays right after the previous one.
+  @override
+  void prepare(String sentence) {
+    for (final part in splitForSpeech(sentence)) {
+      _ready.putIfAbsent(part, () => _synth(part)..ignore());
+    }
+  }
+
   @override
   Future<void> speak(String sentence, {required OutputChannel channel}) async {
     if (channel == OutputChannel.silent) return;
-    final ipa = _g2p.toIpa(sentence);
-    if (ipa.isEmpty) return;
-    final gen = ++_generation;
-    final worker = await _ensureWorker();
-    final audio = await worker.generate(ipa.runes.toList(), speed);
-    // stop() was called while generating: drop this sentence.
-    if (gen != _generation || audio.samples.isEmpty) return;
+    final gen = _generation;
+    prepare(sentence);
+    for (final part in splitForSpeech(sentence)) {
+      final audio = await (_ready.remove(part) ?? _synth(part));
+      // stop() was called while generating: drop the rest.
+      if (gen != _generation) return;
+      await _play(audio, gen);
+    }
+  }
+
+  Future<void> _play(KokoroAudio audio, int gen) async {
+    if (audio.samples.isEmpty) return;
     final dir = await getTemporaryDirectory();
-    final file = '${dir.path}/aura-$gen.wav';
+    final file = '${dir.path}/aura-${_played++}.wav';
     // Pure Dart: sherpa's own writer needs its bindings initialized in this
     // isolate, which only the worker does (silent voice on Android).
     await File(file).writeAsBytes(wavBytes(audio.samples, audio.sampleRate));
@@ -98,7 +128,9 @@ class KokoroTextToSpeech implements TextToSpeech {
     });
     try {
       await _player.play(DeviceFileSource(file));
+      voiceTrace.mark('audio parte');
       await done.future;
+      voiceTrace.mark('audio finito');
     } finally {
       await sub.cancel();
       unawaited(File(file).delete().catchError((_) => File(file)));
@@ -108,6 +140,7 @@ class KokoroTextToSpeech implements TextToSpeech {
   @override
   Future<void> stop() async {
     _generation++;
+    _ready.clear();
     await _player.stop();
     final p = _playing;
     if (p != null && !p.isCompleted) p.complete();
@@ -118,6 +151,27 @@ class KokoroTextToSpeech implements TextToSpeech {
     await _player.dispose();
     _worker?.close();
   }
+}
+
+/// Splits text into the pieces synthesized one by one: sentences, with a
+/// long first sentence cut at a comma so the voice starts sooner.
+List<String> splitForSpeech(String text) {
+  final parts = [
+    for (final m in RegExp(r'[^.!?…]+[.!?…]*').allMatches(text))
+      if (m[0]!.trim().isNotEmpty) m[0]!.trim(),
+  ];
+  if (parts.isEmpty) return const [];
+  final first = parts.first;
+  final comma = first.indexOf(',', 20);
+  if (first.length > 70 && comma > 0 && comma < first.length - 15) {
+    parts
+      ..removeAt(0)
+      ..insertAll(0, [
+        first.substring(0, comma + 1).trim(),
+        first.substring(comma + 1).trim(),
+      ]);
+  }
+  return parts;
 }
 
 class KokoroAudio {
@@ -181,7 +235,7 @@ class KokoroWorker {
               tokens: tokens,
             ),
             numThreads: Platform.isAndroid || Platform.isIOS
-                ? 2
+                ? 3
                 : (Platform.numberOfProcessors >= 6 ? 4 : 2),
           ),
         ),
@@ -212,12 +266,12 @@ class KokoroWorker {
 
 /// Speaks with [primary]; on an error or a stall, says the sentence with
 /// [fallback] and reports why once.
-class FallbackTextToSpeech implements TextToSpeech {
+class FallbackTextToSpeech implements PreparingTextToSpeech {
   FallbackTextToSpeech(
     this.primary,
     this.fallback, {
     this.onError,
-    this.timeout = const Duration(seconds: 25),
+    this.timeout = const Duration(seconds: 90),
   });
   final TextToSpeech primary;
   final TextToSpeech fallback;
@@ -237,6 +291,12 @@ class FallbackTextToSpeech implements TextToSpeech {
       }
       await fallback.speak(sentence, channel: channel);
     }
+  }
+
+  @override
+  void prepare(String sentence) {
+    final p = primary;
+    if (p is PreparingTextToSpeech) p.prepare(sentence);
   }
 
   @override

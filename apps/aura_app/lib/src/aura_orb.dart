@@ -15,10 +15,32 @@ class AuraOrb extends StatefulWidget {
 class _AuraOrbState extends State<AuraOrb> with SingleTickerProviderStateMixin {
   // Breathing is a pure scale of a cached picture: the glow is painted once
   // per color, not every frame (the blur is the expensive part on phones).
+  // At rest the orb stands still: a screen redrawn 120 times a second
+  // all day long warms the phone for nothing.
   late final AnimationController _c = AnimationController(
     vsync: this,
     duration: _period,
-  )..repeat(reverse: true);
+    value: 1,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _animate();
+  }
+
+  void _animate() {
+    if (widget.phase == AuraPhase.idle) {
+      _c
+        ..stop()
+        ..value = 1;
+    } else {
+      _c
+        ..duration = _period
+        ..repeat(reverse: true);
+    }
+  }
+
   late final Animation<double> _scale = Tween(
     begin: 0.85,
     end: 1.0,
@@ -31,11 +53,7 @@ class _AuraOrbState extends State<AuraOrb> with SingleTickerProviderStateMixin {
   @override
   void didUpdateWidget(AuraOrb old) {
     super.didUpdateWidget(old);
-    if (old.phase != widget.phase) {
-      _c
-        ..duration = _period
-        ..repeat(reverse: true);
-    }
+    if (old.phase != widget.phase) _animate();
   }
 
   @override

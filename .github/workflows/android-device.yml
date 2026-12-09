@@ -8,6 +8,7 @@ on:
       - apps/aura_app/lib/src/adapters/**
       - apps/aura_app/integration_test/android_device_test.dart
       - apps/aura_app/android/**
+      - apps/aura_app/lib/src/services.dart
       - apps/aura_app/pubspec.yaml
       - .github/workflows/android-device.yml
   workflow_dispatch:
@@ -47,4 +48,6 @@ jobs:
           cores: 4
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
           working-directory: apps/aura_app
-          script: flutter drive --profile --driver=test_driver/integration_test.dart --target=integration_test/android_device_test.dart
+          # The microphone permission is granted as soon as flutter drive has
+          # installed the app (no one to tap the dialog on the emulator).
+          script: (for i in $(seq 1 900); do adb shell pm grant com.hackcompany.aura_app android.permission.RECORD_AUDIO 2>/dev/null && adb shell pm grant com.hackcompany.aura_app android.permission.POST_NOTIFICATIONS 2>/dev/null; sleep 2; done) >/dev/null 2>&1 & flutter drive --profile --driver=test_driver/integration_test.dart --target=integration_test/android_device_test.dart

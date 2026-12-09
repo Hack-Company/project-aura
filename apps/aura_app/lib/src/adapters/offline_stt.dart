@@ -10,6 +10,7 @@ import 'package:aura_core/aura_core.dart';
 import 'package:record/record.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as so;
 
+import 'aura_wake_word.dart';
 import 'model_store.dart';
 import 'sherpa_wake_word.dart';
 
@@ -17,9 +18,14 @@ class OfflineSpeechToText implements SpeechToText {
   OfflineSpeechToText(
     this._store, {
     this.maxListen = const Duration(seconds: 30),
+    this.shared,
   });
 
   final ModelStore _store;
+
+  /// The wake word's open microphone, used instead of opening a new one.
+  final AuraWakeWord? shared;
+  var _ownMic = false;
   final Duration maxListen;
   static const _sampleRate = 16000;
 
@@ -27,7 +33,7 @@ class OfflineSpeechToText implements SpeechToText {
   OfflineSttWorker? _worker;
   Future<OfflineSttWorker>? _starting;
   StreamController<Transcript>? _out;
-  StreamSubscription<Uint8List>? _mic;
+  StreamSubscription<Object?>? _mic;
 
   Future<bool> get isReady => _store.isReady(SpeechModel.offlineListening);
 
@@ -56,20 +62,27 @@ class OfflineSpeechToText implements SpeechToText {
       if (!await _recorder.hasPermission()) return out.close();
       final worker = await _ensureWorker();
       worker.reset();
-      final audio = await _recorder.startStream(
-        const RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: _sampleRate,
-          numChannels: 1,
-          echoCancel: true,
-          noiseSuppress: true,
-        ),
-      );
       final timeout = Timer(maxListen, () => worker.flush());
       out.onCancel = () => timeout.cancel();
-      _mic = audio.listen(
-        (bytes) => worker.feed(SherpaWakeWord.pcm16ToFloat32(bytes)),
-      );
+      final mic = shared;
+      if (mic != null && mic.running) {
+        _ownMic = false;
+        _mic = mic.audio.listen(worker.feed);
+      } else {
+        _ownMic = true;
+        final audio = await _recorder.startStream(
+          const RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: _sampleRate,
+            numChannels: 1,
+            echoCancel: true,
+            noiseSuppress: true,
+          ),
+        );
+        _mic = audio.listen(
+          (bytes) => worker.feed(SherpaWakeWord.pcm16ToFloat32(bytes)),
+        );
+      }
       // Show something while the user speaks; the text arrives at the end.
       out.add(const Transcript('…', isFinal: false));
       final text = await worker.result;
@@ -93,7 +106,7 @@ class OfflineSpeechToText implements SpeechToText {
   Future<void> _stopMic() async {
     await _mic?.cancel();
     _mic = null;
-    if (await _recorder.isRecording()) await _recorder.stop();
+    if (_ownMic && await _recorder.isRecording()) await _recorder.stop();
   }
 
   @override
@@ -154,7 +167,10 @@ class OfflineSttWorker {
       final vadConfig = so.VadModelConfig(
         sileroVad: so.SileroVadModelConfig(
           model: p[0],
-          minSilenceDuration: 0.8,
+          // Breaths and rustle through the earbuds are not speech.
+          threshold: 0.6,
+          minSpeechDuration: 0.3,
+          minSilenceDuration: 0.6,
           maxSpeechDuration: 30,
         ),
         numThreads: 1,
@@ -174,7 +190,8 @@ class OfflineSttWorker {
             ),
             tokens: p[4],
             modelType: 'nemo_transducer',
-            numThreads: 2,
+            // Decoding runs while nothing else does: use the big cores.
+            numThreads: 4,
             debug: false,
           ),
         ),
