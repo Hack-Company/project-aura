@@ -267,13 +267,34 @@ class AuraBrain {
     return [today, ...signals, ?remembered].join('. ');
   }
 
-  /// Today's date and the remembered facts (made absolute), on the device.
+  /// Only what the question is about: today's date when it talks about
+  /// time, and the remembered facts that share a word with it. Small
+  /// models answer "ciao" with a random fact if given all of them.
   String _notes() {
+    final q = _history.isEmpty ? '' : _history.last.text.toLowerCase();
     final now = clock.now();
-    final today = 'oggi è ${dayLabel(now)} ${now.year}, ore '
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-    if (_facts.isEmpty) return today;
-    return '$today. Cose che mi hai chiesto di ricordare: ${_facts.take(8).join('; ')}';
+    final parts = <String>[];
+    if (RegExp(r'oggi|domani|ieri|ora|orari|giorno|data|quando|settimana|stasera|stamattina|programma|impegn|devo')
+        .hasMatch(q)) {
+      parts.add('oggi è ${dayLabel(now)} ${now.year}, ore '
+          '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}');
+    }
+    final words = {
+      for (final w in q.split(RegExp(r'[^\p{L}]+', unicode: true)))
+        if (w.length >= 4) w.substring(0, 4),
+    };
+    final relevant = [
+      for (final f in _facts)
+        if (f
+            .toLowerCase()
+            .split(RegExp(r'[^\p{L}]+', unicode: true))
+            .any((w) => w.length >= 4 && words.contains(w.substring(0, 4))))
+          f,
+    ];
+    if (relevant.isNotEmpty) {
+      parts.add('cose che mi hai chiesto di ricordare: ${relevant.take(5).join('; ')}');
+    }
+    return parts.join('. ');
   }
 
   /// A short on-screen note (never spoken), e.g. why listening failed.

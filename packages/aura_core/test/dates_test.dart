@@ -25,9 +25,11 @@ void main() {
       'and every answer sees the memory', () async {
     final clock = _Clock(monday);
     String? system;
+    String? notes;
     final brain = AuraBrain(
       llm: FakeLlm(delay: Duration.zero, reply: (r) {
         system = r.system;
+        notes = r.notes;
         return 'Ok.';
       }),
       tts: RecordingTts(),
@@ -47,5 +49,8 @@ void main() {
     await brain.handleUtterance('a chi devo scrivere?');
     expect(system, contains('martedì 8 dicembre devo scrivere al medico'));
     expect(system, contains('Oggi è martedì 8 dicembre 2026, ore 07:05'));
+    expect(notes, contains('devo scrivere al medico'));
+    await brain.handleUtterance('ciao, come stai?');
+    expect(notes, isEmpty);
   });
 }
