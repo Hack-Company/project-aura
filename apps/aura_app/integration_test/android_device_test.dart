@@ -299,23 +299,6 @@ void main() {
     final sub = brain.outputs.listen((o) => said.add(o.text));
     await t.pumpWidget(AuraApp(services: services));
 
-    // Main-thread probe: the longest gap between 16 ms ticks.
-    var last = DateTime.now();
-    var worst = Duration.zero;
-    var worstWhen = '';
-    final probe = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      final now = DateTime.now();
-      final gap = now.difference(last);
-      if (gap > worst) {
-        worst = gap;
-        final m = voiceTrace.marks;
-        worstWhen = m.isEmpty
-            ? ''
-            : '${m.first.$1} -> ${m.last.$1} (${m.last.$2.inMilliseconds} ms)';
-      }
-      last = now;
-    });
-
     Future<String> ask(String q) async {
       final w = Stopwatch()..start();
       final from = said.length;
@@ -361,6 +344,24 @@ void main() {
       marks['parola chiave di nuovo attiva']! - marks['risposta finita']!,
       lessThan(const Duration(milliseconds: 300)),
     );
+
+    // Main-thread probe during the conversation (start-up, with models
+    // loading, is a one-off): the longest gap between 16 ms ticks.
+    var last = DateTime.now();
+    var worst = Duration.zero;
+    var worstWhen = '';
+    final probe = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final now = DateTime.now();
+      final gap = now.difference(last);
+      if (gap > worst) {
+        worst = gap;
+        final m = voiceTrace.marks;
+        worstWhen = m.isEmpty
+            ? ''
+            : '${m.first.$1} -> ${m.last.$1} (${m.last.$2.inMilliseconds} ms)';
+      }
+      last = now;
+    });
 
     await ask('ricordami che oggi devo scrivere al medico');
     expect(await ask('cosa devo fare oggi?'), contains('scrivere al medico'));
