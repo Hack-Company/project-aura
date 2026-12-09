@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:aura_core/aura_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,9 +13,30 @@ class AuraOrb extends StatefulWidget {
 }
 
 class _AuraOrbState extends State<AuraOrb> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(seconds: 3))
-        ..repeat();
+  // Breathing is a pure scale of a cached picture: the glow is painted once
+  // per color, not every frame (the blur is the expensive part on phones).
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: _period,
+  )..repeat(reverse: true);
+  late final Animation<double> _scale = Tween(
+    begin: 0.85,
+    end: 1.0,
+  ).chain(CurveTween(curve: Curves.easeInOut)).animate(_c);
+
+  Duration get _period => widget.phase == AuraPhase.idle
+      ? const Duration(milliseconds: 1600)
+      : const Duration(milliseconds: 500);
+
+  @override
+  void didUpdateWidget(AuraOrb old) {
+    super.didUpdateWidget(old);
+    if (old.phase != widget.phase) {
+      _c
+        ..duration = _period
+        ..repeat(reverse: true);
+    }
+  }
 
   @override
   void dispose() {
@@ -26,45 +45,50 @@ class _AuraOrbState extends State<AuraOrb> with SingleTickerProviderStateMixin {
   }
 
   Color get _color => switch (widget.phase) {
-        AuraPhase.idle => const Color(0xFF6C7BFF),
-        AuraPhase.listening => const Color(0xFF29E0C0),
-        AuraPhase.thinking => const Color(0xFFB57BFF),
-        AuraPhase.speaking => const Color(0xFFFFB46C),
-      };
+    AuraPhase.idle => const Color(0xFF6C7BFF),
+    AuraPhase.listening => const Color(0xFF29E0C0),
+    AuraPhase.thinking => const Color(0xFFB57BFF),
+    AuraPhase.speaking => const Color(0xFFFFB46C),
+  };
 
   @override
   Widget build(BuildContext context) {
-    final speed = widget.phase == AuraPhase.idle ? 1.0 : 3.0;
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (context, _) {
-        final t = sin(_c.value * 2 * pi * speed) * 0.5 + 0.5;
-        final scale = 0.85 + 0.15 * t;
-        return SizedBox.square(
-          dimension: widget.size,
-          child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 400),
-              width: widget.size * scale,
-              height: widget.size * scale,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(colors: [
-                  Colors.white.withValues(alpha: 0.9),
-                  _color,
-                  _color.withValues(alpha: 0.0),
-                ], stops: const [0.0, 0.45, 1.0]),
-                boxShadow: [
-                  BoxShadow(
-                      color: _color.withValues(alpha: 0.5),
-                      blurRadius: 40 * scale,
-                      spreadRadius: 4)
-                ],
-              ),
-            ),
+    final size = widget.size;
+    return SizedBox.square(
+      dimension: size,
+      child: ScaleTransition(
+        scale: _scale,
+        child: RepaintBoundary(
+          child: TweenAnimationBuilder<Color?>(
+            tween: ColorTween(end: _color),
+            duration: const Duration(milliseconds: 400),
+            builder: (context, color, _) {
+              final c = color ?? _color;
+              return Container(
+                margin: EdgeInsets.all(size * 0.06),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      Colors.white.withValues(alpha: 0.9),
+                      c,
+                      c.withValues(alpha: 0.0),
+                    ],
+                    stops: const [0.0, 0.45, 1.0],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: c.withValues(alpha: 0.5),
+                      blurRadius: 36,
+                      spreadRadius: 4,
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

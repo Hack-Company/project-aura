@@ -50,8 +50,8 @@ class LocalLlmClient implements LlmClient {
       params: ModelParams(
         contextSize: mobile ? 2048 : 4096,
         device: _apple ? ComputeDevice.auto : ComputeDevice.cpu,
-        numberOfThreads: 4,
-        numberOfThreadsBatch: 4,
+        numberOfThreads: mobile ? 3 : 4,
+        numberOfThreadsBatch: mobile ? 3 : 4,
       ),
     );
   }();

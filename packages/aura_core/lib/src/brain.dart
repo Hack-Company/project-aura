@@ -4,6 +4,7 @@ library;
 
 import 'dart:async';
 
+import 'dates.dart';
 import 'models.dart';
 import 'persona.dart';
 import 'ports.dart';
@@ -123,6 +124,24 @@ class AuraBrain {
         await mem.remember('$factPrefix$stamp-${_factSeq++}', fact);
         await _refreshFacts();
         return 'Fatto, me lo ricordo.';
+      case LocalIntent.agenda:
+        final day = DateTime(clock.now().year, clock.now().month,
+                clock.now().day)
+            .add(Duration(days: int.parse(route.args['days'] ?? '0')));
+        final when = switch (route.args['days']) {
+          '1' => 'domani',
+          '2' => 'dopodomani',
+          _ => 'oggi',
+        };
+        final due = [
+          for (final (said, text) in await _loadFactEntries())
+            if (mentionedDays(text, said).contains(day)) withoutDayWords(text),
+        ];
+        if (due.isEmpty) {
+          return 'Per $when non mi hai chiesto di ricordarti niente. '
+              'Giornata libera, almeno sulla carta.';
+        }
+        return 'Per $when mi hai chiesto di ricordarti: ${due.join('; ')}.';
       case LocalIntent.recall:
         final facts = await _loadFacts();
         if (facts.isEmpty) return 'Di te so solo che mi parli. Dimmi tu cosa ricordare.';
@@ -138,12 +157,29 @@ class AuraBrain {
   List<String> _facts = const [];
   int _factSeq = 0;
 
-  Future<List<String>> _loadFacts() async {
+  /// Newest first, with the moment each fact was said (from its key), so
+  /// "domani" keeps meaning the day after it was said.
+  Future<List<(DateTime, String)>> _loadFactEntries() async {
     final all = await memory?.all() ?? const <String, String>{};
     final keys = all.keys.where((k) => k.startsWith(factPrefix)).toList()
       ..sort((a, b) => b.compareTo(a));
-    return [for (final k in keys) all[k]!];
+    return [
+      for (final k in keys)
+        (
+          DateTime.fromMicrosecondsSinceEpoch(
+            int.tryParse(k.substring(factPrefix.length).split('-').first) ??
+                0,
+          ),
+          all[k]!,
+        ),
+    ];
   }
+
+  /// Facts as Aura should understand them today: day words made absolute.
+  Future<List<String>> _loadFacts() async => [
+        for (final (said, text) in await _loadFactEntries())
+          absolutize(text, said),
+      ];
 
   Future<void> _refreshFacts() async => _facts = await _loadFacts();
 
@@ -187,9 +223,22 @@ class AuraBrain {
         full.write(full.isEmpty ? sentence : ' $sentence');
         await _speakSentence(sentence, gen);
       }
-    } catch (_) {
+    } catch (e) {
       if (gen == _generation) {
-        await _say(LocalLines().pick(LocalLines.offline), gen);
+        // Only a real network problem is "no network"; anything else is
+        // said as it is, so it can be fixed instead of guessed.
+        final why = e.toString();
+        final network = RegExp(r'Socket|ClientException|Timeout|Connection|HandshakeException|Failed host lookup')
+            .hasMatch(why);
+        final line = network
+            ? LocalLines().pick(LocalLines.offline)
+            : 'Mi si è inceppato qualcosa: '
+                '${why.length > 140 ? '${why.substring(0, 140)}…' : why}. Riprova.';
+        try {
+          await _say(line, gen);
+        } catch (_) {
+          // The voice itself failed: the line is already on screen.
+        }
         return;
       }
     }
@@ -206,8 +255,15 @@ class AuraBrain {
         .where((s) => s.sensitivity != Sensitivity.high && s.at.isAfter(cutoff))
         .take(6)
         .map((s) => redactor.redact(s.summary));
-    final facts = _facts.take(5).map((f) => 'L\'utente ha detto: ${redactor.redact(f)}');
-    return [...signals, ...facts].join('; ');
+    final facts = _facts.take(8).map((f) => redactor.redact(f));
+    final now = clock.now();
+    final today = 'Oggi è ${dayLabel(now)} ${now.year}, ore '
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final remembered = facts.isEmpty
+        ? null
+        : 'Cose che l\'utente ti ha chiesto di ricordare (usale quando servono): '
+            '${facts.join('; ')}';
+    return [today, ...signals, ?remembered].join('. ');
   }
 
   /// A short on-screen note (never spoken), e.g. why listening failed.

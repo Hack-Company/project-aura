@@ -89,6 +89,10 @@ class VoiceController {
     // Some recognizers end without a final result: the last partial is
     // what the user said.
     if (finalText.trim().isEmpty) finalText = lastPartial;
+    // Some recognizers return just "…" for noise: that is not speech.
+    if (!RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(finalText)) {
+      finalText = '';
+    }
     if (finalText.trim().isNotEmpty) {
       _heard.add(finalText);
       await brain.handleUtterance(finalText);
