@@ -47,6 +47,9 @@ void main() {
     expect(brain.history.last.text, contains('non mi hai chiesto'));
 
     await brain.handleUtterance('a chi devo scrivere?');
+    expect(brain.history.last.text,
+        'Mi avevi chiesto di ricordarti: martedì 8 dicembre devo scrivere al medico.');
+    await brain.handleUtterance('quali sono i miei programmi per scrivere oggi');
     expect(system, contains('martedì 8 dicembre devo scrivere al medico'));
     expect(system, contains('Oggi è martedì 8 dicembre 2026, ore 07:05'));
     expect(notes, contains('devo scrivere al medico'));

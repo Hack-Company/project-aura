@@ -106,7 +106,14 @@ class AuraBrain {
         final reply = answer ?? memoryAnswer;
         if (reply != null) await _say(reply, gen);
       case CloudRoute(:final tier):
-        await _askCloud(tier, gen);
+        // A question about something the user asked to remember is
+        // answered from memory directly: reliable even with a tiny model.
+        final recalled = _factAnswer(input);
+        if (recalled != null) {
+          await _say(recalled, gen);
+        } else {
+          await _askCloud(tier, gen);
+        }
     }
     if (gen == _generation) _setPhase(AuraPhase.idle);
   }
@@ -265,6 +272,37 @@ class AuraBrain {
         : 'Cose che l\'utente ti ha chiesto di ricordare (usale quando servono): '
             '${facts.join('; ')}';
     return [today, ...signals, ?remembered].join('. ');
+  }
+
+  static const _stop = {
+    'devo', 'deve', 'dovr', 'sono', 'cosa', 'come', 'oggi', 'doma', 'ieri',
+    'ques', 'quel', 'qual', 'quan', 'dove', 'fare', 'hai', 'aura', 'ciao',
+    'rico', 'dimm', 'sai', 'mio', 'mia', 'tuo', 'tua', 'anch', 'anco',
+    'semp', 'tutt', 'molt', 'poco', 'perc', 'allo', 'dopo', 'prim', 'avev',
+    'abbi', 'stat', 'esse', 'aver', 'devi', 'pote', 'vogl', 'mart',
+    'lune', 'merc', 'giov', 'vene', 'saba', 'dome', 'genn', 'febb', 'marz',
+    'apri', 'magg', 'giug', 'lugl', 'agos', 'sett', 'otto', 'nove', 'dice',
+  };
+
+  static Set<String> _stems(String text) => {
+    for (final w in text.toLowerCase().split(RegExp(r'[^\p{L}]+', unicode: true)))
+      if (w.length >= 4 && !_stop.contains(w.substring(0, 4))) w.substring(0, 4),
+  };
+
+  String? _factAnswer(String input) {
+    final q = input.toLowerCase();
+    final question = q.contains('?') ||
+        RegExp(r'^(a chi|chi|cosa|che cosa|quando|dove|come|quale|quanto|ti ricordi|ricordi)\b')
+            .hasMatch(q);
+    if (!question || _facts.isEmpty) return null;
+    final ask = _stems(q);
+    if (ask.isEmpty) return null;
+    final hits = [
+      for (final f in _facts)
+        if (_stems(f).intersection(ask).isNotEmpty) f,
+    ];
+    if (hits.isEmpty) return null;
+    return 'Mi avevi chiesto di ricordarti: ${hits.take(3).join('; ')}.';
   }
 
   /// Only what the question is about: today's date when it talks about
