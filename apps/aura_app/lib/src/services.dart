@@ -20,6 +20,7 @@ import 'adapters/kokoro_tts.dart';
 import 'adapters/local_llm.dart';
 import 'adapters/claude_key.dart';
 import 'adapters/model_store.dart';
+import 'adapters/desktop_actions.dart';
 import 'adapters/phone_actions.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
@@ -123,6 +124,7 @@ class AuraServices {
           : NativeSpeechToText();
       final stt = SwitchableSpeechToText(systemStt);
       final wake = AuraWakeWord();
+      brain.tools.addAll(DesktopActions().tools);
       final voice = VoiceController(
         brain: brain,
         stt: stt,
