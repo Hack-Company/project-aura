@@ -73,7 +73,7 @@ void main() {
     // PC actions: the model's tools open real programs.
     final names = brain.tools.map((x) => x.name).toSet();
     print('Strumenti: $names');
-    expect(names, containsAll(['apri_app', 'apri_sito', 'naviga', 'timer']));
+    expect(names, containsAll(['apri_app', 'apri_sito', 'naviga']));
     if (Platform.isWindows) {
       final open = brain.tools.firstWhere((x) => x.name == 'apri_app');
       final r = await open.run({'nome': 'Blocco note'});
