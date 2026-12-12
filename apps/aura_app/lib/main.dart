@@ -1,13 +1,30 @@
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'package:aura_core/aura_core.dart';
 
+import 'src/adapters/crash_guard.dart';
 import 'src/home_page.dart';
 import 'src/onboarding_page.dart';
 import 'src/services.dart';
+import 'src/version.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // First of all: the log, and what a crash at the last start left open.
+  CrashGuard.version = auraVersion;
+  await AuraLog.init();
+  AuraLog.write('--- AuraOS $auraVersion avvio ---');
+  await CrashGuard.checkLastRun();
+  FlutterError.onError = (d) {
+    AuraLog.write('errore: ${d.exceptionAsString()}');
+    FlutterError.presentError(d);
+  };
+  PlatformDispatcher.instance.onError = (e, st) {
+    AuraLog.write('errore: $e');
+    return false;
+  };
   final services = await AuraServices.forPlatform();
   final settings = await AuraSettings.load(services.memory);
   settings.applyTo(services.brain);
@@ -34,15 +51,20 @@ class AuraApp extends StatelessWidget {
       home: onboarded
           ? HomePage(services: services)
           : Builder(
-              builder: (context) => OnboardingPage(onDone: () async {
-                final s = await AuraSettings.load(services.memory);
-                await s.copyWith(onboarded: true).save(services.memory);
-                if (context.mounted) {
-                  await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-                      builder: (_) => HomePage(services: services)));
-                }
-                await services.start();
-              }),
+              builder: (context) => OnboardingPage(
+                onDone: () async {
+                  final s = await AuraSettings.load(services.memory);
+                  await s.copyWith(onboarded: true).save(services.memory);
+                  if (context.mounted) {
+                    await Navigator.of(context).pushReplacement(
+                      MaterialPageRoute<void>(
+                        builder: (_) => HomePage(services: services),
+                      ),
+                    );
+                  }
+                  await services.start();
+                },
+              ),
             ),
     );
   }

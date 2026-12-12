@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:llamadart/llamadart.dart';
 
+import 'crash_guard.dart';
 import 'model_store.dart';
 
 class PcHardware {
@@ -49,6 +50,8 @@ class PcHardware {
 
   static PcHardware? _cached;
 
+  static const probeStep = 'ricerca della scheda video';
+
   /// Never throws: anything that fails just means "CPU only".
   static Future<PcHardware> detect() async {
     final cached = _cached;
@@ -72,9 +75,14 @@ class PcHardware {
     GpuDeviceInfo? best;
     LlamaEngine? probe;
     try {
+      // Asking the driver can crash the app on some PCs: guarded, and then
+      // skipped (CPU only) from the next start.
+      if (await CrashGuard.isOff(probeStep)) throw StateError('spento');
       probe = LlamaEngine(LlamaBackend());
-      final devices = await probe.listGpuDevices(
-        probeBackends: const [GpuBackend.vulkan],
+      final engine = probe;
+      final devices = await CrashGuard.guard(
+        probeStep,
+        () => engine.listGpuDevices(probeBackends: const [GpuBackend.vulkan]),
       );
       for (final d in devices) {
         final better =

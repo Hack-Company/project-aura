@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:aura_core/aura_core.dart';
 import 'package:llamadart/llamadart.dart';
 
+import 'crash_guard.dart';
 import 'model_store.dart';
 
 class LocalLlmClient implements LlmClient {
@@ -55,11 +56,19 @@ class LocalLlmClient implements LlmClient {
     final engine = await _loadModel();
     // PC: the eyes, if downloaded, so the model can read screenshots.
     final eyes = SpeechModel.visionFor(model);
-    if (!mobile && eyes != null && await _models.isReady(eyes)) {
+    // On the card the eyes take video memory too: guarded, so a driver
+    // crash there switches only them off, not the whole brain.
+    const eyesStep = 'vista sulla scheda video';
+    final onCard = device.startsWith('scheda');
+    if (!mobile &&
+        eyes != null &&
+        await _models.isReady(eyes) &&
+        !(onCard && await CrashGuard.isOff(eyesStep))) {
       try {
-        await engine.loadMultimodalProjectorSource(
-          ModelSource.path(await _models.path(eyes, eyes.files.first)),
-        );
+        final path = await _models.path(eyes, eyes.files.first);
+        Future<void> load() =>
+            engine.loadMultimodalProjectorSource(ModelSource.path(path));
+        await (onCard ? CrashGuard.guard(eyesStep, load) : load());
         vision = true;
       } catch (e) {
         // ignore: avoid_print
@@ -89,76 +98,95 @@ class LocalLlmClient implements LlmClient {
   /// when the model fits with room for the screen's eyes and the working
   /// memory, else the share that fits, then smaller shares.
   static List<int> gpuLayerPlan(
-    int modelBytes,
+    int neededBytes,
     int vramBytes, {
     int layers = 40,
+    int? weightBytes,
   }) {
     if (vramBytes <= 0) return const [-1, 24, 12];
-    // Kept free: Windows' own use of the card, the context, the eyes.
+    // Kept free: Windows' own use of the card and the context.
     const reserve = 1100 * 1024 * 1024;
     final room = vramBytes - reserve;
-    if (room >= modelBytes) return [-1, layers * 3 ~/ 4, layers ~/ 2];
-    final fit = (layers * room / modelBytes).floor();
+    if (room >= neededBytes) return [-1, layers * 3 ~/ 4, layers ~/ 2];
+    // What is left for the layers once the rest (the eyes) is placed.
+    final weights = weightBytes ?? neededBytes;
+    final forLayers = room - (neededBytes - weights);
+    final fit = (layers * forLayers / weights).floor();
     if (fit < 4) return const [];
     return [fit, fit * 2 ~/ 3, fit ~/ 3];
   }
 
   Future<LlamaEngine> _loadModel() async {
     final file = await _models.path(model, model.files.first);
-    if (gpu && !await _gpuCrashedBefore()) {
-      // A GPU driver can take the whole app down instead of throwing: leave
-      // a mark while trying, so a crash makes the next start use the CPU.
-      final mark = await _gpuMark();
+    if (gpu && !await CrashGuard.isOff(gpuStep)) {
+      // A GPU driver can take the whole app down instead of throwing: the
+      // step is guarded, so a crash makes the next start use the CPU.
       final size = await File(file).length();
       final count = await ggufBlockCount(file) ?? 40;
-      for (final layers in gpuLayerPlan(size, vramBytes, layers: count)) {
-        await mark.writeAsString('trying');
+      // The eyes go on the card too, with room to read a screenshot.
+      final eyes = SpeechModel.visionFor(model);
+      var eyesBytes = 0;
+      if (eyes != null && await _models.isReady(eyes)) {
+        eyesBytes =
+            await File(await _models.path(eyes, eyes.files.first)).length() +
+            512 * 1024 * 1024;
+      }
+      for (final layers in gpuLayerPlan(
+        size + eyesBytes,
+        vramBytes,
+        layers: count,
+        weightBytes: size,
+      )) {
         try {
-          final engine = await LlamaEngine.load(
-            LlamaModel(ModelSource.path(file)),
-            params: ModelParams(
-              contextSize: 8192,
-              device: ComputeDevice.gpu,
-              gpuLayers: layers,
-              numberOfThreads: _pcThreads,
-              numberOfThreadsBatch: _pcThreads,
-            ),
-          );
-          // One word written proves the driver holds: no crash mark left
-          // behind if the app is closed later in the middle of an answer.
-          await engine
-              .create(
-                [
-                  LlamaChatMessage.fromText(
-                    role: LlamaChatRole.user,
-                    text: 'ok',
-                  ),
-                ],
-                enableThinking: false,
-                params: const GenerationParams(maxTokens: 1),
-              )
-              .drain<void>();
-          await mark.delete().catchError((Object _) => mark);
+          final engine = await CrashGuard.guard(gpuStep, () async {
+            final e = await LlamaEngine.load(
+              LlamaModel(ModelSource.path(file)),
+              params: ModelParams(
+                contextSize: 8192,
+                device: ComputeDevice.gpu,
+                gpuLayers: layers,
+                numberOfThreads: _pcThreads,
+                numberOfThreadsBatch: _pcThreads,
+              ),
+            );
+            // One word written: the driver really works.
+            await e
+                .create(
+                  [
+                    LlamaChatMessage.fromText(
+                      role: LlamaChatRole.user,
+                      text: 'ok',
+                    ),
+                  ],
+                  enableThinking: false,
+                  params: const GenerationParams(maxTokens: 1),
+                )
+                .drain<void>();
+            return e;
+          });
           // Partly on the processor: only the hinted actions, as there.
           _gpuLoaded = layers < 0;
           device = layers < 0
               ? 'scheda video'
               : 'scheda video ($layers livelli) e processore';
           status = '${model.title} su $device';
+          AuraLog.write('cervello: $status');
           return engine;
         } catch (e) {
           // ignore: avoid_print
           print('GPU con $layers livelli non riuscita: $e');
           status = 'scheda video non riuscita ($e)';
-          await mark.delete().catchError((Object _) => mark);
         }
       }
+    } else if (gpu) {
+      status = 'scheda video spenta: aveva chiuso l\'app';
     }
     device = 'processore';
     status =
         '${model.title} sul processore'
         '${gpu ? '' : ' (nessuna scheda video dedicata adatta)'}'
-        '${status.startsWith('scheda video non') ? ': $status' : ''}';
+        '${status.startsWith('scheda video') ? ': $status' : ''}';
+    AuraLog.write('cervello: $status');
     return LlamaEngine.load(
       LlamaModel(ModelSource.path(file)),
       // Phones: Aura only keeps the last turns of short spoken answers, so
@@ -179,39 +207,20 @@ class LocalLlmClient implements LlmClient {
 
   bool _gpuLoaded = false;
 
-  Future<File> _gpuMark() async =>
-      File('${(await _models.dirOf(model)).parent.path}/gpu_attempt');
-
-  /// True when a GPU load never finished (the app died in the driver): this
-  /// version then uses the CPU. A new version of the app tries again.
-  Future<bool> _gpuCrashedBefore() async {
-    final mark = await _gpuMark();
-    final off = File('${mark.parent.path}/gpu_off');
-    if (await off.exists()) {
-      if ((await off.readAsString()).contains(appVersion)) {
-        status = 'scheda video spenta: si era bloccata al caricamento';
-        return true;
-      }
-      await off.delete();
-    }
-    if (await mark.exists()) {
-      await off.writeAsString('crash during a GPU load, version $appVersion');
-      await mark.delete();
-      status = 'scheda video spenta: si era bloccata al caricamento';
-      return true;
-    }
-    return false;
-  }
-
-  /// The app's version, so that an update tries the graphics card again.
-  static String appVersion = '';
+  /// The guarded step for the graphics card (loading and answering).
+  static const gpuStep = 'cervello sulla scheda video';
 
   /// Never throws: a failure becomes a spoken explanation, so the user
   /// hears what went wrong instead of a generic line, and the next
   /// question tries to load the model again.
   @override
   Stream<LlmDelta> stream(LlmRequest request) async* {
+    // Answers on the card are guarded too: a driver crash there means the
+    // processor from the next start. Closed however the answer ends.
+    Future<void> Function()? close;
     try {
+      await _load();
+      if (device.startsWith('scheda')) close = await CrashGuard.open(gpuStep);
       // await-for, not yield*: errors of the inner stream must land in
       // the catch below instead of reaching the user raw.
       await for (final d in _generate(request)) {
@@ -220,6 +229,7 @@ class LocalLlmClient implements LlmClient {
       lastError = null;
     } catch (e, st) {
       lastError = e;
+      AuraLog.write('errore del cervello: $e');
       _engine = null;
       // ignore: avoid_print
       print('Offline brain failed: $e\n$st');
@@ -228,6 +238,8 @@ class LocalLlmClient implements LlmClient {
         'Dettaglio tecnico: ${_short(e)}. Riprovo alla prossima domanda. ',
       );
       yield const LlmDelta('', done: true);
+    } finally {
+      await close?.call();
     }
   }
 
