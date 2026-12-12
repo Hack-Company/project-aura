@@ -1,7 +1,18 @@
 name: Desktop builds (Windows, macOS)
-# Manual trigger only: Windows (2x) and macOS (10x) runner minutes are
-# expensive on private repos and used up the free monthly quota.
+# Windows is verified on every app PR (the repo is public, so runner minutes
+# are free) and its build is kept as an artifact; macOS only on demand.
 on:
+  pull_request:
+    paths:
+      - apps/aura_app/**
+      - packages/**
+      - .github/workflows/desktop.yml
+  push:
+    branches: [main]
+    paths:
+      - apps/aura_app/**
+      - packages/**
+      - .github/workflows/desktop.yml
   workflow_dispatch:
 concurrency:
   group: desktop-${{ github.ref }}
@@ -19,6 +30,10 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      - name: Aura live inside the real Windows app
+        working-directory: apps/aura_app
+        shell: bash
+        run: flutter test integration_test/desktop_live_test.dart -d windows --reporter expanded
       - name: Build Windows desktop app
         working-directory: apps/aura_app
         shell: bash
@@ -30,6 +45,7 @@ jobs:
           retention-days: 14
 
   macos:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 40
     steps:

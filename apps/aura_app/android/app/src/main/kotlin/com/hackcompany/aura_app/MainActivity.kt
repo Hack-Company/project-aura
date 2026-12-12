@@ -37,6 +37,8 @@ class MainActivity : AudioServiceFragmentActivity(), MessageClient.OnMessageRece
             result.success(status)
         }
 
+        MethodChannel(messenger, "aura/actions").setMethodCallHandler(AuraActions(this))
+
         // Screen-off listening for the wake word (AuraListenService).
         MethodChannel(messenger, "aura/listen").setMethodCallHandler { call, result ->
             val intent = android.content.Intent(this, AuraListenService::class.java)

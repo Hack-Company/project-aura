@@ -58,7 +58,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
     }
-    expect(find.text('AuraOS'), findsOneWidget);
+    expect(find.text('AURA'), findsOneWidget);
     expect((await AuraSettings.load(services.memory)).onboarded, isTrue);
   });
 }

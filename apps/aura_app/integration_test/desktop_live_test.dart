@@ -1,0 +1,113 @@
+// The real desktop app (Windows on CI) as the user runs it:
+//   flutter test integration_test/desktop_live_test.dart -d windows
+// 1. Production services start on the PC and the home screen shows up.
+// 2. Aura's own voice synthesizes on the PC (CI runners have no speakers,
+//    so only synthesis is checked).
+// 3. Timers fire and Aura says them; PC actions open real programs.
+// 4. The animated core keeps the UI thread smooth.
+// ignore_for_file: avoid_print
+import 'dart:async';
+import 'dart:io';
+
+import 'package:aura_app/main.dart';
+import 'package:aura_app/src/adapters/kokoro_tts.dart';
+import 'package:aura_app/src/adapters/model_store.dart';
+import 'package:aura_app/src/services.dart';
+import 'package:aura_core/aura_core.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('Aura live on the PC', (t) async {
+    final models = ModelStore();
+    const voice = SpeechModel.auraVoice;
+    if (!await models.isReady(voice)) {
+      final w = Stopwatch()..start();
+      await models.install(voice).drain<void>();
+      print('Voce scaricata in ${w.elapsed.inSeconds} s');
+    }
+    final k = await KokoroWorker.spawn(
+      model: await models.path(voice, 'model.onnx'),
+      voices: await ensureBlendedVoices(await models.path(voice, 'voices.bin')),
+      tokens: await models.path(voice, 'tokens.txt'),
+    );
+    final w = Stopwatch()..start();
+    final ipa = const ItalianG2p().toIpa('Ciao, sono Aura. Sono sul tuo PC.');
+    final audio = await k.generate(ipa.runes.toList(), 1.0);
+    print(
+      'Voce di Aura sul PC: ${audio.samples.length / audio.sampleRate} s '
+      'di audio in ${w.elapsedMilliseconds} ms',
+    );
+    expect(audio.samples.length, greaterThan(audio.sampleRate));
+    k.close();
+
+    final services = await AuraServices.forPlatform();
+    final memory = services.memory;
+    await memory.eraseAll();
+    final settings = (await AuraSettings.load(
+      memory,
+    )).copyWith(onboarded: true, permissionsAsked: true);
+    await settings.save(memory);
+    settings.applyTo(services.brain);
+    await services.brain.init();
+    final brain = services.brain;
+    final said = <String>[];
+    final sub = brain.outputs.listen((o) => said.add(o.text));
+    await t.pumpWidget(AuraApp(services: services));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('AURA'), findsOneWidget);
+
+    // Timer set as the model would: Aura says it when due.
+    final timer = brain.reminders!.tools.firstWhere((x) => x.name == 'timer');
+    expect(
+      await timer.run({'secondi': 1, 'etichetta': 'di prova'}),
+      'timer avviato',
+    );
+    await Future<void>.delayed(const Duration(seconds: 2));
+    final before = said.length;
+    await brain.tick();
+    expect(said.skip(before).join(' '), contains('timer di prova'));
+
+    // PC actions: the model's tools open real programs.
+    final names = brain.tools.map((x) => x.name).toSet();
+    print('Strumenti: $names');
+    expect(names, containsAll(['apri_app', 'apri_sito', 'naviga']));
+    if (Platform.isWindows) {
+      final open = brain.tools.firstWhere((x) => x.name == 'apri_app');
+      final r = await open.run({'nome': 'Blocco note'});
+      print('apri_app: $r');
+      expect(r, startsWith('apro'));
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final tasks = await Process.run('tasklist', [
+        '/FI',
+        'IMAGENAME eq notepad.exe',
+      ]);
+      print(tasks.stdout);
+      expect('${tasks.stdout}'.toLowerCase(), contains('notepad.exe'));
+      await Process.run('taskkill', ['/F', '/IM', 'notepad.exe']);
+    }
+
+    // The animated core while listening: the longest gap between frames.
+    brain.setListening(true);
+    var last = DateTime.now();
+    var worst = Duration.zero;
+    final probe = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final now = DateTime.now();
+      if (now.difference(last) > worst) worst = now.difference(last);
+      last = now;
+    });
+    for (var i = 0; i < 180; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    probe.cancel();
+    brain.setListening(false);
+    print('Pausa più lunga con il nucleo animato: ${worst.inMilliseconds} ms');
+    expect(worst, lessThan(const Duration(milliseconds: 150)));
+
+    await sub.cancel();
+    await services.dispose();
+    await memory.eraseAll();
+  }, timeout: const Timeout(Duration(minutes: 20)));
+}

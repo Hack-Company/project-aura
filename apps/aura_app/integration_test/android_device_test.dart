@@ -341,7 +341,7 @@ void main() {
       lessThan(const Duration(milliseconds: 400)),
     );
     expect(
-      marks['parola chiave di nuovo attiva']! - marks['risposta finita']!,
+      marks['parola chiave di nuovo attiva']! - marks['conversazione finita']!,
       lessThan(const Duration(milliseconds: 300)),
     );
 
@@ -393,6 +393,20 @@ void main() {
       '${idle.top.map((e) => '${e.$1} ${e.$2.toStringAsFixed(0)}%').join(', ')}',
     );
     expect(idle.total, lessThan(35));
+    // A timer set as the model would: Aura says it when due.
+    final timer = brain.reminders!.tools.firstWhere((x) => x.name == 'timer');
+    expect(await timer.run({'secondi': 1, 'etichetta': 'di prova'}), 'timer avviato');
+    await Future<void>.delayed(const Duration(seconds: 2));
+    final before = said.length;
+    await brain.tick();
+    expect(said.skip(before).join(' '), contains('timer di prova'));
+
+    // Phone actions answer through the Android side.
+    final open = brain.tools.firstWhere((x) => x.name == 'apri_app');
+    final opened = await open.run({'nome': 'Settings'});
+    print('apri_app: $opened');
+    expect(opened, startsWith('apro'));
+
     await services.voice!.stop();
     await const MethodChannel('aura/listen').invokeMethod<bool>('stop');
     await sub.cancel();

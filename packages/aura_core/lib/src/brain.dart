@@ -10,6 +10,7 @@ import 'persona.dart';
 import 'ports.dart';
 import 'proactivity.dart';
 import 'redactor.dart';
+import 'reminders.dart';
 import 'router.dart';
 import 'sentence_chunker.dart';
 import 'trace.dart';
@@ -32,9 +33,15 @@ class AuraBrain {
     this.policy = const InterventionPolicy(),
     this.redactor = const Redactor(),
     this.clock = const SystemClock(),
-    this.historyLimit = 8,
+    this.historyLimit = 12,
+    List<AuraTool> tools = const [],
     StateEstimator? estimator,
-  }) : estimator = estimator ?? StateEstimator();
+  })  : tools = [...tools],
+        estimator = estimator ?? StateEstimator();
+
+  /// What Aura can do on the phone (timers, calls, apps...), offered to
+  /// models that use tools. The memory tool is added by the brain itself.
+  final List<AuraTool> tools;
 
   final LlmClient llm;
   final TextToSpeech tts;
@@ -127,18 +134,118 @@ class AuraBrain {
     if (gen == _generation) _setPhase(AuraPhase.idle);
   }
 
+  /// Timers and reminders Aura says herself when due (see [tick]).
+  late final Reminders? reminders =
+      memory == null ? null : Reminders(memory!, clock: clock);
+
+  /// Morning and evening summaries, on her own initiative. Off until a real
+  /// model is connected (the services turn it on).
+  bool briefings = false;
+
+  /// Hours of the morning and evening summaries.
+  int morningHour = 8, eveningHour = 21;
+
+  /// Speaks a summary prepared by the model for [task], on her own
+  /// initiative (only when idle, and only if the user can hear).
+  Future<void> initiative(String task) async {
+    if (_current != AuraPhase.idle) return;
+    if (state.channel == OutputChannel.silent || state.sleeping) return;
+    final gen = _generation;
+    await _askCloud(ModelTier.fast, gen, task: task);
+    if (gen == _generation) _setPhase(AuraPhase.idle);
+  }
+
+  Future<void> _maybeBriefing() async {
+    final mem = memory;
+    if (!briefings || mem == null) return;
+    final now = clock.now();
+    final day = now.toIso8601String().substring(0, 10);
+    for (final (kind, hour, task) in [
+      (
+        'mattina',
+        morningHour,
+        'È mattina e l\'utente è appena raggiungibile. Fagli un buongiorno '
+            'da assistente: cosa lo aspetta oggi (impegni, promemoria, cose '
+            'che sai di lui), eventuale tempo meteo dove si trova se lo sai '
+            'cercare. Massimo 3 frasi, parlato.',
+      ),
+      (
+        'sera',
+        eveningHour,
+        'È sera. Fai all\'utente un breve riepilogo: cosa resta in sospeso, '
+            'cosa lo aspetta domani. Massimo 2 frasi.',
+      ),
+    ]) {
+      if (now.hour != hour) continue;
+      final key = 'briefing:$kind';
+      if (await mem.recall(key) == day) continue;
+      if (_current != AuraPhase.idle ||
+          state.channel == OutputChannel.silent) {
+        continue; // retried at the next tick within the hour
+      }
+      await mem.remember(key, day);
+      await initiative(task);
+    }
+  }
+
+  /// Call about every 30 s: says the timers and reminders that are due,
+  /// and the morning and evening summaries.
+  Future<void> tick() async {
+    await _maybeBriefing();
+    final r = reminders;
+    if (r == null) return;
+    for (final due in await r.takeDue()) {
+      await onSignal(ContextSignal(
+        kind: SignalKind.custom,
+        at: clock.now(),
+        summary: due.timer ? due.text : 'Promemoria: ${due.text}',
+        urgency: 1.0,
+        sensitivity: Sensitivity.low,
+      ));
+    }
+  }
+
   /// Facts the user asked Aura to remember. Stored only on the device.
   static const factPrefix = 'fact:';
+
+  /// Saves a durable fact about the user (from "ricordami" or noticed by
+  /// the model during a conversation).
+  Future<void> rememberFact(String fact) async {
+    final mem = memory;
+    if (mem == null || fact.trim().isEmpty) return;
+    if (_facts.any((f) => f.toLowerCase() == fact.trim().toLowerCase())) return;
+    final stamp =
+        clock.now().microsecondsSinceEpoch.toString().padLeft(20, '0');
+    await mem.remember('$factPrefix$stamp-${_factSeq++}', fact.trim());
+    await _refreshFacts();
+  }
+
+  late final AuraTool _rememberTool = FunctionTool(
+    name: 'ricorda',
+    description: 'Salva nella memoria permanente un fatto duraturo '
+        "sull'utente: persone della sua vita, gusti, abitudini, impegni, "
+        'luoghi, salute, lavoro. Usalo da solo ogni volta che lo scopri, '
+        'senza annunciarlo. Una frase breve in terza persona, con la data se '
+        'conta (es. "il 14 dicembre ha la cena da Marco").',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'fatto': {'type': 'string', 'description': 'Il fatto da ricordare.'},
+      },
+      'required': ['fatto'],
+    },
+    run: (input) async {
+      await rememberFact('${input['fatto'] ?? ''}');
+      return 'salvato';
+    },
+  );
 
   Future<String?> _memoryIntent(LocalRoute route) async {
     final mem = memory;
     switch (route.intent) {
       case LocalIntent.remember:
         if (mem == null) return 'Non ho dove scriverlo. Imbarazzante.';
-        final fact = route.args['fact']!;
-        final stamp = clock.now().microsecondsSinceEpoch.toString().padLeft(20, '0');
-        await mem.remember('$factPrefix$stamp-${_factSeq++}', fact);
-        await _refreshFacts();
+        await rememberFact(route.args['fact']!);
         return 'Fatto, me lo ricordo.';
       case LocalIntent.agenda:
         final day = DateTime(clock.now().year, clock.now().month,
@@ -215,18 +322,27 @@ class AuraBrain {
     }
   }
 
-  Future<void> _askCloud(ModelTier tier, int gen) async {
+  Future<void> _askCloud(ModelTier tier, int gen, {String? task}) async {
     _setPhase(AuraPhase.thinking);
-    final turns = _history
-        .skip(_history.length > historyLimit ? _history.length - historyLimit : 0)
-        .map((t) => Turn(t.role, redactor.redact(t.text), at: t.at))
-        .toList();
+    final turns = task != null
+        ? [Turn(TurnRole.user, task, at: clock.now())]
+        : _history
+            .skip(_history.length > historyLimit
+                ? _history.length - historyLimit
+                : 0)
+            .map((t) => Turn(t.role, redactor.redact(t.text), at: t.at))
+            .toList();
     final request = LlmRequest(
       system: persona.systemPrompt(state, context: _cloudContext()),
       turns: turns,
       tier: tier,
       maxTokens: state.cognitiveLoad > 0.7 ? 120 : 300,
       notes: _notes(),
+      tools: [
+        ...tools,
+        if (memory != null) _rememberTool,
+        ...?reminders?.tools,
+      ],
     );
     final full = StringBuffer();
     try {
@@ -313,13 +429,14 @@ class AuraBrain {
         .where((s) => s.sensitivity != Sensitivity.high && s.at.isAfter(cutoff))
         .take(6)
         .map((s) => redactor.redact(s.summary));
-    final facts = _facts.take(8).map((f) => redactor.redact(f));
+    final facts = _facts.take(40).map((f) => redactor.redact(f));
     final now = clock.now();
     final today = 'Oggi è ${dayLabel(now)} ${now.year}, ore '
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} '
+        '(${now.toIso8601String().substring(0, 16)})';
     final remembered = facts.isEmpty
         ? null
-        : 'Cose che l\'utente ti ha chiesto di ricordare (usale quando servono): '
+        : 'Cose che sai dell\'utente (usale quando servono): '
             '${facts.join('; ')}';
     return [today, ...signals, ?remembered].join('. ');
   }

@@ -28,8 +28,8 @@ class AuraApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
-        colorSchemeSeed: const Color(0xFF6C7BFF),
-        scaffoldBackgroundColor: const Color(0xFF0B0D17),
+        colorSchemeSeed: const Color(0xFF4FD8FF),
+        scaffoldBackgroundColor: const Color(0xFF070A14),
       ),
       home: onboarded
           ? HomePage(services: services)
