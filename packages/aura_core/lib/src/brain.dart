@@ -100,11 +100,20 @@ class AuraBrain {
     _setPhase(AuraPhase.idle);
   }
 
-  /// Main entry point for a final transcript (voice or typed).
-  Future<void> handleUtterance(String text) async {
+  /// True when the last utterance was judged background audio (TV, other
+  /// people) and left unanswered: the conversation should stop listening.
+  bool lastIgnored = false;
+  bool _overheard = false;
+
+  /// Main entry point for a final transcript (voice or typed). [overheard]:
+  /// picked up while the microphone stayed open after an answer, so it may
+  /// be a TV or other people rather than the user.
+  Future<void> handleUtterance(String text, {bool overheard = false}) async {
     final input = text.trim();
     if (input.isEmpty) return;
     await interrupt();
+    lastIgnored = false;
+    _overheard = overheard;
     final gen = _generation;
     _history.add(Turn(TurnRole.user, input, at: clock.now()));
 
@@ -361,8 +370,17 @@ class AuraBrain {
         if (!signal.isCompleted) signal.complete();
       }
 
+      var first = true;
       final sub = sentences.listen(
         (s) {
+          if (first && _silence.hasMatch(s)) {
+            // Background audio, not for Aura: say nothing, forget it.
+            lastIgnored = true;
+            _generation++;
+            poke();
+            return;
+          }
+          first = false;
           if (queue.isEmpty && full.isEmpty) {
             voiceTrace.mark('prima frase pensata');
           }
@@ -404,10 +422,12 @@ class AuraBrain {
         final why = e.toString();
         final network = RegExp(r'Socket|ClientException|Timeout|Connection|HandshakeException|Failed host lookup')
             .hasMatch(why);
+        // The technical detail goes to the log, never to the user.
+        // ignore: avoid_print
+        print('Aura brain error: $why');
         final line = network
             ? LocalLines().pick(LocalLines.offline)
-            : 'Mi si è inceppato qualcosa: '
-                '${why.length > 140 ? '${why.substring(0, 140)}…' : why}. Riprova.';
+            : 'Mi sono incartata un attimo. Ripetimelo, per favore.';
         try {
           await _say(line, gen);
         } catch (_) {
@@ -415,6 +435,13 @@ class AuraBrain {
         }
         return;
       }
+    }
+    if (lastIgnored) {
+      if (_history.isNotEmpty && _history.last.role == TurnRole.user) {
+        _history.removeLast();
+      }
+      _setPhase(AuraPhase.idle);
+      return;
     }
     if (full.isNotEmpty) {
       _history.add(Turn(TurnRole.aura, full.toString(), at: clock.now()));
@@ -475,10 +502,21 @@ class AuraBrain {
   /// Only what the question is about: today's date when it talks about
   /// time, and the remembered facts that share a word with it. Small
   /// models answer "ciao" with a random fact if given all of them.
+  static final _silence =
+      RegExp(r'^\W*\[?\s*silenzio\s*\]?\W*$', caseSensitive: false);
+
   String _notes() {
     final q = _history.isEmpty ? '' : _history.last.text.toLowerCase();
     final now = clock.now();
     final parts = <String>[];
+    if (_overheard) {
+      parts.add(
+        'questa frase è arrivata dal microfono rimasto aperto dopo la tua '
+        'risposta: se sembra audio di sottofondo (TV, radio, altre persone, '
+        'frasi spezzate o senza senso) e non è rivolta a te, rispondi '
+        'soltanto [silenzio]',
+      );
+    }
     if (RegExp(r'oggi|domani|ieri|ora|orari|giorno|data|quando|settimana|stasera|stamattina|programma|impegn|devo')
         .hasMatch(q)) {
       parts.add('oggi è ${dayLabel(now)} ${now.year}, ore '

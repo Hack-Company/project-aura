@@ -311,7 +311,7 @@ void main() {
       }
       final answer = said.skip(from).join(' ');
       print('D: $q\nR: $answer (${w.elapsedMilliseconds} ms)');
-      expect(answer, isNot(contains('inceppato')));
+      expect(answer, isNot(contains('incartata')));
       expect(answer, isNot(contains('Niente rete')));
       expect(answer, isNot(contains('non è riuscito')));
       return answer;

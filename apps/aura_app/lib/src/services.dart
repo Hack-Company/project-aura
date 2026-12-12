@@ -105,6 +105,22 @@ class AuraServices {
   LocalLlmClient? _localLlm;
   ClaudeLlmClient? _claude;
   Timer? _ticker;
+
+  /// The microphone switch on the home screen: muted, Aura hears nothing
+  /// (not even "Aura") until it is turned back on. Remembered.
+  final micMuted = ValueNotifier<bool>(false);
+  static const _mutedKey = 'setting:mic_muted';
+
+  Future<void> setMicMuted(bool muted) async {
+    micMuted.value = muted;
+    await memory.remember(_mutedKey, '$muted');
+    if (muted) {
+      await brain.interrupt();
+      await voice?.stop();
+    } else {
+      await voice?.start();
+    }
+  }
   KokoroTextToSpeech? _auraTts;
   OfflineSpeechToText? _offlineStt;
   final _subs = <StreamSubscription<Object?>>[];
@@ -414,7 +430,8 @@ class AuraServices {
         // Desktop / tests: no audio session to configure.
       }
     }
-    await voice?.start();
+    micMuted.value = await memory.recall(_mutedKey) == 'true';
+    if (!micMuted.value) await voice?.start();
     // Timers, reminders and morning/evening summaries.
     unawaited(brain.tick());
     _ticker = Timer.periodic(

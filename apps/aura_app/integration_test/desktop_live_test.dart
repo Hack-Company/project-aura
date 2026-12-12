@@ -16,6 +16,7 @@ import 'package:aura_app/src/adapters/model_store.dart';
 import 'package:aura_app/src/adapters/pc_hardware.dart';
 import 'package:aura_app/src/services.dart';
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:integration_test/integration_test.dart';
@@ -61,6 +62,11 @@ void main() {
     await t.pumpWidget(AuraApp(services: services));
     await t.pump(const Duration(milliseconds: 500));
     expect(find.text('AURA'), findsOneWidget);
+    // The microphone switch: muted, the wake word is off.
+    expect(find.byKey(const Key('mute')), findsOneWidget);
+    await services.setMicMuted(true);
+    expect(services.wake?.running ?? false, isFalse);
+    await services.setMicMuted(false);
 
     // Timer set as the model would: Aura says it when due.
     final timer = brain.reminders!.tools.firstWhere((x) => x.name == 'timer');

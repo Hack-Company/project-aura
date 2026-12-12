@@ -83,10 +83,12 @@ class VoiceController {
       _heard.add(text);
       // Barge-in: "Aura" or the button interrupt her while she answers.
       if (_running) await wakeWord?.start();
-      await brain.handleUtterance(text);
+      await brain.handleUtterance(text, overheard: followUp);
       // A new activation took over (barge-in): it owns the loop now.
       if (id != _conversation) return;
       voiceTrace.mark('risposta finita');
+      // Background audio (TV, other people): stop listening.
+      if (brain.lastIgnored) break;
       if (_goodbye.hasMatch(text.trim())) break;
       followUp = true;
       voiceTrace.start('continuo ad ascoltare');
@@ -142,8 +144,7 @@ class VoiceController {
     }
     if (finalText.trim().isNotEmpty) return finalText;
     // Silence after an answer just ends the conversation.
-    if (!followUp &&
-        (source != ActivationSource.wakeWord || error != null)) {
+    if (!followUp && (source != ActivationSource.wakeWord || error != null)) {
       // Say on screen why nothing happened instead of failing silently.
       brain.notice(
         error == null
