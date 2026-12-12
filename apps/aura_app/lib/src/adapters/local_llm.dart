@@ -196,11 +196,16 @@ class LocalLlmClient implements LlmClient {
     LlmRequest request,
     int heat,
   ) async* {
+    // The context (time, place, state) changes at every question: kept out
+    // of the system prompt, the system prompt and the tools after it stay
+    // the same and the model reuses them instead of reading them again.
+    final (system, context) = splitContext(request.system);
+    final notes = [
+      if (context.isNotEmpty) context,
+      if (request.notes.isNotEmpty) request.notes,
+    ].join('; ');
     final messages = <LlamaChatMessage>[
-      LlamaChatMessage.fromText(
-        role: LlamaChatRole.system,
-        text: request.system,
-      ),
+      LlamaChatMessage.fromText(role: LlamaChatRole.system, text: system),
       for (final (i, t) in request.turns.indexed)
         LlamaChatMessage.fromText(
           role: t.role == TurnRole.user
@@ -211,8 +216,8 @@ class LocalLlmClient implements LlmClient {
           text:
               i == request.turns.length - 1 &&
                   t.role == TurnRole.user &&
-                  request.notes.isNotEmpty
-              ? '${t.text}\n\n(Note per rispondere: ${request.notes}.)'
+                  notes.isNotEmpty
+              ? '${t.text}\n\n(Note per rispondere: $notes.)'
               : t.text,
         ),
     ];
@@ -329,6 +334,13 @@ class LocalLlmClient implements LlmClient {
     _engine = null;
     if (e != null) await (await e).dispose();
   }
+}
+
+/// The system prompt without its "Contesto attuale" part, and that part.
+(String, String) splitContext(String system) {
+  final i = system.indexOf('Contesto attuale');
+  if (i < 0) return (system, '');
+  return (system.substring(0, i).trimRight(), system.substring(i).trim());
 }
 
 /// Tool calls streamed in fragments, put back together by index.

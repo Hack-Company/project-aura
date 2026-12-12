@@ -21,6 +21,9 @@ import 'adapters/local_llm.dart';
 import 'adapters/claude_key.dart';
 import 'adapters/model_store.dart';
 import 'adapters/desktop_actions.dart';
+import 'adapters/pc_monitor.dart';
+import 'adapters/pc_tools.dart';
+import 'adapters/routines.dart';
 import 'adapters/pc_hardware.dart';
 import 'adapters/phone_actions.dart';
 import 'adapters/native_speech.dart';
@@ -148,6 +151,28 @@ class AuraServices {
       final stt = SwitchableSpeechToText(systemStt);
       final wake = AuraWakeWord();
       brain.tools.addAll(DesktopActions().tools);
+      final windows = defaultTargetPlatform == TargetPlatform.windows;
+      if (windows) {
+        final pc = PcTools();
+        final routines = Routines(
+          brain.memory!,
+          () => brain.tools,
+          quiet: (on) async {
+            await Routines.setWindowsNotifications(!on);
+            await brain.onSignal(
+              ContextSignal(
+                kind: SignalKind.custom,
+                at: DateTime.now(),
+                summary: on ? 'Non disturbare attivo' : 'Non disturbare spento',
+                data: {'busy': on ? 'in modalità non disturbare' : null},
+                sensitivity: Sensitivity.low,
+                source: 'pc',
+              ),
+            );
+          },
+        );
+        brain.tools.addAll([...pc.tools, ...routines.tools]);
+      }
       final voice = VoiceController(
         brain: brain,
         stt: stt,
@@ -156,7 +181,7 @@ class AuraServices {
       return AuraServices._(
         brain,
         voice,
-        [BatterySource()],
+        [BatterySource(), if (windows) PcMonitor()],
         models: models,
         tts: tts,
         stt: stt,

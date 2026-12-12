@@ -630,7 +630,20 @@ class AuraBrain {
 
   /// Feed every context signal here. Returns the decision for logging/UI.
   Future<InterventionDecision> onSignal(ContextSignal signal) async {
+    final wasBusy = estimator.state.focusMode || estimator.state.sleeping;
     estimator.update(signal);
+    final nowFree = !estimator.state.focusMode && !estimator.state.sleeping;
+    if (wasBusy && nowFree && _held.isNotEmpty) {
+      // The call / film / focus is over: what was kept aside, in one go.
+      final held = _held.take(3).map((s) => s.summary).join('. ');
+      final more = _held.length > 3 ? ' E altre ${_held.length - 3} cose.' : '';
+      _held.clear();
+      if (_current == AuraPhase.idle) {
+        await _speakSentence('Mentre eri occupato: $held.$more', _generation,
+            proactive: true);
+        if (_current == AuraPhase.speaking) _setPhase(AuraPhase.idle);
+      }
+    }
     _recent.add(signal);
     if (_recent.length > 50) _recent.removeAt(0);
 

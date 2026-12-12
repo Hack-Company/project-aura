@@ -1,0 +1,176 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:aura_app/src/adapters/local_llm.dart';
+import 'package:aura_app/src/adapters/pc_monitor.dart';
+import 'package:aura_app/src/adapters/pc_tools.dart';
+import 'package:aura_app/src/adapters/routines.dart';
+import 'package:aura_core/aura_core.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+void main() {
+  test('model text reaches PowerShell only as a value', () async {
+    final calls = <(String, String)>[];
+    final pc = PcTools(
+      powerShell: (script, {arg = ''}) async {
+        calls.add((script, arg));
+        return 'notepad: nota.txt - Blocco note';
+      },
+    );
+    final tools = {for (final t in pc.tools) t.name: t};
+    await tools['mostra_finestra']!.run({'nome': 'nota"; Remove-Item *'});
+    expect(calls.last.$2, 'nota"; Remove-Item *');
+    expect(calls.last.$1, isNot(contains('Remove-Item')));
+    await tools['scrivi_testo']!.run({'testo': 'Caro Marco, è pronto.'});
+    expect(calls.last.$2, 'Caro Marco, è pronto.');
+    expect(calls.last.$1, contains('[DllImport("user32.dll")]'));
+    await tools['media']!.run({'azione': 'play_pausa'});
+    expect(calls.last.$2, '179');
+    await tools['imposta_volume']!.run({'percentuale': 30});
+    expect(calls.last.$2.split(',').where((k) => k == '175').length, 15);
+  });
+
+  test('files: found by name, opened and read only in user folders', () async {
+    final root = await Directory.systemTemp.createTemp('aura_files');
+    final docs = await Directory('${root.path}/Documents').create();
+    await File(
+      '${docs.path}/Preventivo Rossi 2026.txt',
+    ).writeAsString('Totale 1200 euro');
+    await File('${docs.path}/altro.txt').writeAsString('x');
+    final opened = <String>[];
+    final pc = PcTools(
+      folders: [docs],
+      open: (p) async {
+        opened.add(p);
+        return true;
+      },
+    );
+    final tools = {for (final t in pc.tools) t.name: t};
+    final found = await tools['cerca_file']!.run({'nome': 'preventivo rossi'});
+    expect(found, contains('Preventivo Rossi 2026.txt'));
+    expect(
+      await tools['leggi_file']!.run({'percorso': found}),
+      contains('1200'),
+    );
+    await tools['apri_file']!.run({'percorso': found});
+    expect(opened, [found]);
+    final outside = File('${root.path}/segreto.txt')..writeAsStringSync('no');
+    expect(
+      await tools['leggi_file']!.run({'percorso': outside.path}),
+      contains('solo file nelle tue cartelle'),
+    );
+    await root.delete(recursive: true);
+  });
+
+  test('web lookup: Wikipedia summaries', () async {
+    final client = MockClient((r) async {
+      if (r.url.queryParameters['list'] == 'search') {
+        return http.Response(
+          '{"query":{"search":[{"title":"Torre di Pisa"}]}}',
+          200,
+        );
+      }
+      return http.Response(
+        '{"query":{"pages":{"1":{"title":"Torre di Pisa","extract":"Campanile pendente."}}}}',
+        200,
+      );
+    });
+    final out = await PcTools(client: client).searchWeb('torre di pisa');
+    expect(out, contains('Campanile pendente'));
+    expect(
+      PcTools.htmlToText('<p>Ciao <b>mondo</b></p><script>x()</script>'),
+      'Ciao mondo',
+    );
+  });
+
+  test('PC status: full disks and frozen programs', () {
+    final s = PcStatus.parse(
+      'batteria 12% a batteria\ndisco C: libero 3 GB su 237 GB\n'
+      'disco D: libero 400 GB su 931 GB\nbloccato: WINWORD',
+    );
+    expect(s.battery, 12);
+    expect(s.charging, isFalse);
+    expect(s.lowDisks, ['C:']);
+    expect(s.frozen, ['WINWORD']);
+  });
+
+  test('calls: another app holding the microphone', () {
+    const reg = r'''
+HKEY_CURRENT_USER\...\microphone\NonPackaged\C:#Program Files#Zoom#Zoom.exe
+    LastUsedTimeStart    REG_QWORD    0x1db4c3a2f1e0000
+    LastUsedTimeStop    REG_QWORD    0x0
+
+HKEY_CURRENT_USER\...\microphone\NonPackaged\C:#Aura#aura_app.exe
+    LastUsedTimeStart    REG_QWORD    0x1db4c3a2f1e0000
+    LastUsedTimeStop    REG_QWORD    0x0
+
+HKEY_CURRENT_USER\...\microphone\NonPackaged\C:#Apps#Teams.exe
+    LastUsedTimeStart    REG_QWORD    0x1db4c3a2f1e0000
+    LastUsedTimeStop    REG_QWORD    0x1db4c3a2f1e9999
+''';
+    final using = PcMonitor.appsUsingMic(reg, 'aura_app.exe');
+    expect(using.single, endsWith('Zoom.exe'));
+  });
+
+  test('monitor: busy changes and warnings once', () async {
+    String? busy = 'in chiamata';
+    final monitor = PcMonitor(
+      busy: () async => busy,
+      status: () async =>
+          PcStatus.parse('disco C: libero 1 GB su 100 GB\nbloccato: Excel'),
+      busyEvery: const Duration(milliseconds: 20),
+      statusEvery: const Duration(milliseconds: 20),
+    );
+    final got = <ContextSignal>[];
+    final sub = monitor.signals.listen(got.add);
+    await Future<void>.delayed(const Duration(milliseconds: 70));
+    busy = null;
+    await Future<void>.delayed(const Duration(milliseconds: 70));
+    await sub.cancel();
+    final texts = got.map((s) => s.summary).toList();
+    expect(texts.where((t) => t.contains('quasi pieno')).length, 1);
+    expect(texts.where((t) => t.contains('Excel')).length, 1);
+    expect(got.where((s) => s.data['busy'] == 'in chiamata').length, 1);
+  });
+
+  test('routines run saved steps through the actions', () async {
+    final memory = InMemoryStore();
+    final ran = <String>[];
+    var quiet = false;
+    final app = FunctionTool(
+      name: 'apri_app',
+      description: '',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'nome': {'type': 'string'},
+        },
+        'required': ['nome'],
+      },
+      run: (i) async {
+        ran.add('${i['nome']}');
+        return 'apro ${i['nome']}';
+      },
+    );
+    final r = Routines(memory, () => [app], quiet: (on) async => quiet = on);
+    final tools = {for (final t in r.tools) t.name: t};
+    await tools['crea_routine']!.run({
+      'nome': 'Modalità lavoro',
+      'passi': ['apri_app: Outlook', 'apri_app: Teams', 'non_disturbare: on'],
+    });
+    final out = await tools['avvia_routine']!.run({'nome': 'lavoro'});
+    expect(ran, ['Outlook', 'Teams']);
+    expect(quiet, isTrue);
+    expect(out, contains('non disturbare attivo'));
+  });
+
+  test('local brain: changing context stays out of the system prompt', () {
+    final (system, context) = splitContext(
+      'Sei Aura.\nContesto attuale: ore 10:02',
+    );
+    expect(system, 'Sei Aura.');
+    expect(context, contains('10:02'));
+  });
+}
