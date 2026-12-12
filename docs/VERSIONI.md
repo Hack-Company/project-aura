@@ -1,0 +1,13 @@
+# Versioni di AuraOS
+
+Un solo numero di versione per tutte le piattaforme. All'inizio di ogni
+passaggio numero e codename vengono proposti e approvati, poi scritti in
+`apps/aura_app/lib/src/version.dart` e in `version:` di `pubspec.yaml`
+(il numero dopo `+` cresce di uno a ogni consegna). Codename: a tema luce
+ed energia.
+
+| Versione | Codename | Data | Contenuto |
+|---|---|---|---|
+| 0.5.0 | Nucleo | 2026-12-12 | Aura live: conversazione continua, azioni su telefono e PC, Claude, timer, promemoria, riepiloghi, nucleo 3D, Windows verificato |
+
+Prima della 0.5.0 le build avevano solo data e commit.

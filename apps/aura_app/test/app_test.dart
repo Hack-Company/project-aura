@@ -38,7 +38,7 @@ void main() {
     await tester.tap(find.byKey(const Key('settings')));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.byKey(const Key('build-version')), 200);
-    expect(find.text('AuraOS sviluppo'), findsOneWidget);
+    expect(find.text('AuraOS 0.5.0 “Nucleo”\nsviluppo'), findsOneWidget);
     await tester.tap(find.byKey(const Key('notify-categories')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('notify-battery')));

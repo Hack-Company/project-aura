@@ -10,6 +10,7 @@ import 'adapters/model_store.dart';
 import 'claude_key_tile.dart';
 import 'diagnostics_page.dart';
 import 'voice_training_page.dart';
+import 'version.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -240,7 +241,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 const SizedBox(height: 32),
                 Center(
                   child: Text(
-                    'AuraOS $auraBuild',
+                    'AuraOS $auraVersion “$auraCodename”\n$auraBuild',
+                    textAlign: TextAlign.center,
                     key: const Key('build-version'),
                     style: const TextStyle(color: Colors.white38),
                   ),
