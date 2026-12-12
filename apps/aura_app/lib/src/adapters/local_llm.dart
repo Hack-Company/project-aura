@@ -253,10 +253,11 @@ class LocalLlmClient implements LlmClient {
     final byName = {for (final t in tools) t.name: t};
     final defs = [
       for (final t in tools)
-        ToolDefinition.fromJsonSchema(
+        // Qwen's chat format takes tools described parameter by parameter.
+        ToolDefinition(
           name: t.name,
           description: t.description,
-          schema: Map<String, dynamic>.from(t.inputSchema),
+          parameters: toolParams(t.inputSchema),
         ),
     ];
     Stream<LlamaCompletionChunk> chunks(bool withTools) => engine.create(
@@ -373,6 +374,57 @@ class LocalLlmClient implements LlmClient {
     _engine = null;
     if (e != null) await (await e).dispose();
   }
+}
+
+/// A JSON Schema object as llamadart parameters (types used by Aura's
+/// tools: string, integer, number, boolean, enum, array, object).
+List<ToolParam> toolParams(Map<String, Object?> schema) {
+  final props = (schema['properties'] as Map?) ?? const {};
+  final required = ((schema['required'] as List?) ?? const []).toSet();
+  return [
+    for (final MapEntry(:key, :value) in props.entries)
+      _param(
+        '$key',
+        (value as Map).cast<String, Object?>(),
+        required.contains(key),
+      ),
+  ];
+}
+
+ToolParam _param(String name, Map<String, Object?> s, bool required) {
+  final d = s['description'] as String?;
+  final values = s['enum'] as List?;
+  if (values != null) {
+    return ToolParam.enumType(
+      name,
+      values: [for (final v in values) '$v'],
+      description: d,
+      required: required,
+    );
+  }
+  return switch (s['type']) {
+    'integer' => ToolParam.integer(name, description: d, required: required),
+    'number' => ToolParam.number(name, description: d, required: required),
+    'boolean' => ToolParam.boolean(name, description: d, required: required),
+    'array' => ToolParam.array(
+      name,
+      itemType: _param(
+        'item',
+        ((s['items'] as Map?) ?? const {'type': 'string'})
+            .cast<String, Object?>(),
+        false,
+      ),
+      description: d,
+      required: required,
+    ),
+    'object' => ToolParam.object(
+      name,
+      properties: toolParams(s),
+      description: d,
+      required: required,
+    ),
+    _ => ToolParam.string(name, description: d, required: required),
+  };
 }
 
 /// The system prompt without its "Contesto attuale" part, and that part.

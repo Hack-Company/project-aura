@@ -135,7 +135,13 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
     try {
       await _player.play(DeviceFileSource(file));
       voiceTrace.mark('audio parte');
-      await done.future;
+      // No audio device (or a driver that never reports the end): never
+      // hang the conversation, move on once the sound would have ended.
+      final seconds = (await File(file).length() - 44) / (24000 * 2);
+      await done.future.timeout(
+        Duration(milliseconds: (seconds * 1000).round() + 3000),
+        onTimeout: () {},
+      );
       voiceTrace.mark('audio finito');
     } finally {
       await sub.cancel();

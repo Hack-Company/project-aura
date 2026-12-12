@@ -8,6 +8,7 @@ import 'package:aura_core/aura_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:llamadart/llamadart.dart' show ToolDefinition;
 
 void main() {
   test('model text reaches PowerShell only as a value', () async {
@@ -171,5 +172,26 @@ HKEY_CURRENT_USER\...\microphone\NonPackaged\C:#Apps#Teams.exe
     );
     expect(system, 'Sei Aura.');
     expect(context, contains('10:02'));
+  });
+
+  test('every PC tool converts to the local model\'s parameters', () {
+    final all = [
+      ...PcTools().tools,
+      ...Routines(InMemoryStore(), () => []).tools,
+    ];
+    for (final t in all) {
+      final def = ToolDefinition(
+        name: t.name,
+        description: t.description,
+        parameters: toolParams(t.inputSchema),
+      ).toJsonSchema();
+      final want = (t.inputSchema['properties'] as Map).keys.toSet();
+      expect((def['properties'] as Map).keys.toSet(), want, reason: t.name);
+      expect(
+        ((def['required'] as List?) ?? const []).toSet(),
+        ((t.inputSchema['required'] as List?) ?? const []).toSet(),
+        reason: t.name,
+      );
+    }
   });
 }
