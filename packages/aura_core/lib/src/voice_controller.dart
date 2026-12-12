@@ -64,8 +64,7 @@ class VoiceController {
   ]) async {
     if (_listening) {
       // Second press while listening = cancel.
-      _conversation++;
-      await stt.cancel();
+      await endConversation();
       return;
     }
     // Claim the conversation first: the one being interrupted must see it
@@ -97,6 +96,14 @@ class VoiceController {
     voiceTrace.mark('conversazione finita');
     if (_running) await wakeWord?.start();
     voiceTrace.mark('parola chiave di nuovo attiva');
+  }
+
+  /// The user typed instead: the voice conversation is over, so that no
+  /// sound picked up meanwhile interrupts the typed question's answer.
+  Future<void> endConversation() async {
+    _conversation++;
+    if (_listening) await stt.cancel();
+    if (_running) await wakeWord?.start();
   }
 
   /// "Grazie", "basta così", "a dopo"...: the conversation is over.

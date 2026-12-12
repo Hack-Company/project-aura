@@ -184,7 +184,10 @@ void main() {
         if (Platform.isWindows) ...[
           ...Weather().tools.map(spy),
           ...PcTools().tools
-              .where((x) => {'guarda_schermo', 'stato_pc'}.contains(x.name))
+              .where(
+                (x) =>
+                    {'guarda_schermo', 'stato_pc', 'notizie'}.contains(x.name),
+              )
               .map(spy),
         ],
         FunctionTool(
@@ -235,6 +238,8 @@ void main() {
       for (final q in [
         'Che tempo fa oggi?',
         'Guarda lo schermo e dimmi in breve cosa vedi.',
+        // The user's own words from 0.7.0: real headlines, not invented.
+        'cerca le ultime news tech',
       ]) {
         w.reset();
         await brain.handleUtterance(q);
@@ -244,7 +249,13 @@ void main() {
         );
         expect(llm.lastError, isNull, reason: '${llm.lastError}');
       }
-      expect(used, containsAll(['meteo', 'guarda_schermo']));
+      expect(used, containsAll(['meteo', 'guarda_schermo', 'notizie']));
+      // Who she is and what she can do: straight, from her real actions.
+      await brain.handleUtterance('chi sei?');
+      expect(brain.history.last.text, startsWith('Sono Aura'));
+      await brain.handleUtterance('cosa sei in grado di fare?');
+      print('Cosa sai fare: ${brain.history.last.text}');
+      expect(brain.history.last.text, contains('notizie'));
       expect(llm.vision, isTrue);
       expect(
         brain.history.last.text.toLowerCase(),

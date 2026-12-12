@@ -239,10 +239,9 @@ class LocalLlmClient implements LlmClient {
           // Small models ignore facts far up in the system prompt: repeat
           // them right under the question being answered.
           text:
-              i == request.turns.length - 1 &&
-                  t.role == TurnRole.user &&
-                  notes.isNotEmpty
-              ? '${t.text}\n\n(Note per rispondere: $notes.)'
+              i == request.turns.length - 1 && t.role == TurnRole.user
+              ? '${t.text}\n\n(Note per rispondere: '
+                    '${[if (notes.isNotEmpty) notes, _answerRule].join('; ')}.)'
               : t.text,
         ),
     ];
@@ -435,6 +434,13 @@ class LocalLlmClient implements LlmClient {
   }
 }
 
+/// Small models drift to earlier answers and fill gaps with made-up
+/// facts: said right under each question.
+const _answerRule =
+    'rispondi solo a questa frase, senza ripetere cose dette prima; '
+    'notizie, dati e fatti solo se vengono da uno strumento o dalle note, '
+    'altrimenti dì che non lo sai';
+
 /// Words that call for each action. On the processor every tool described
 /// costs seconds of reading, so only the ones the sentence hints at go in.
 const _toolHints = <String, List<String>>{
@@ -500,6 +506,18 @@ const _toolHints = <String, List<String>>{
     'storia',
     'spiegami',
     'informazioni',
+  ],
+  'notizie': [
+    'notizi',
+    'news',
+    'ultime',
+    'novità',
+    'attualità',
+    'giornale',
+    'titoli',
+    'cronaca',
+    'cosa succede',
+    'successo oggi',
   ],
   'leggi_pagina': ['pagina', 'articolo', 'sito', 'link', 'http'],
   'crea_routine': ['routine', 'modalità', 'quando dico'],

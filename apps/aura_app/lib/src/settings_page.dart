@@ -53,7 +53,12 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _update(AuraSettings s) async {
     final voiceChanged =
         s.voice != _s?.voice || s.listen != _s?.listen || s.brain != _s?.brain;
-    setState(() => _s = s);
+    // Also after the page is closed (a download that ended later).
+    if (mounted) {
+      setState(() => _s = s);
+    } else {
+      _s = s;
+    }
     s.applyTo(widget.brain);
     await s.save(widget.store);
     if (voiceChanged) await widget.onVoiceChanged?.call(s);
@@ -63,22 +68,21 @@ class _SettingsPageState extends State<SettingsPage> {
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
 
-  List<Widget> _voiceSection(BuildContext context, AuraSettings s) {
+  List<Widget> _brainSection(BuildContext context, AuraSettings s) {
     final models = widget.models;
     if (models == null) return const [];
-    final title = Theme.of(context).textTheme.titleMedium;
+    final title = Theme.of(context).textTheme.titleSmall;
     return [
-      const SizedBox(height: 24),
-      Text('Cervello cloud (Claude)', style: title),
+      Text('Cloud (Claude)', style: title),
       const SizedBox(height: 8),
       ClaudeKeyTile(
         onChanged: () async => widget.onVoiceChanged?.call(_s ?? s),
       ),
-      const SizedBox(height: 24),
+      const SizedBox(height: 20),
       Text(
         _phone
-            ? 'Cervello sul telefono (senza internet)'
-            : 'Cervello sul computer (senza internet)',
+            ? 'Sul telefono (senza internet)'
+            : 'Sul computer (senza internet)',
         style: title,
       ),
       if (_phone)
@@ -91,7 +95,9 @@ class _SettingsPageState extends State<SettingsPage> {
               'svampita. Gratis, privata, senza internet.',
           enabled: s.brain == BrainEngine.deviceLite,
           onEnabled: (on) => _update(
-            s.copyWith(brain: on ? BrainEngine.deviceLite : BrainEngine.cloud),
+            (_s ?? s).copyWith(
+              brain: on ? BrainEngine.deviceLite : BrainEngine.cloud,
+            ),
           ),
         ),
       if (_phone)
@@ -104,7 +110,9 @@ class _SettingsPageState extends State<SettingsPage> {
               'dei telefoni e rallenta da sola se il telefono si scalda.',
           enabled: s.brain == BrainEngine.device,
           onEnabled: (on) => _update(
-            s.copyWith(brain: on ? BrainEngine.device : BrainEngine.cloud),
+            (_s ?? s).copyWith(
+              brain: on ? BrainEngine.device : BrainEngine.cloud,
+            ),
           ),
         )
       else
@@ -121,17 +129,29 @@ class _SettingsPageState extends State<SettingsPage> {
               key: const Key('model-brain'),
               store: models,
               model: h.recommendedBrain,
+              companions: [?SpeechModel.visionFor(h.recommendedBrain)],
+              onCompanionReady: () async =>
+                  widget.onVoiceChanged?.call(_s ?? s),
               description:
                   'Scelto per questo computer: ${h.summary}. Gratis, privato '
                   'e senza internet.',
               enabled: s.brain == BrainEngine.device,
               onEnabled: (on) => _update(
-                s.copyWith(brain: on ? BrainEngine.device : BrainEngine.cloud),
+                (_s ?? s).copyWith(
+                  brain: on ? BrainEngine.device : BrainEngine.cloud,
+                ),
               ),
             );
           },
         ),
-      const SizedBox(height: 16),
+    ];
+  }
+
+  List<Widget> _voiceSection(BuildContext context, AuraSettings s) {
+    final models = widget.models;
+    if (models == null) return const [];
+    final title = Theme.of(context).textTheme.titleSmall;
+    return [
       Text('Voce', style: title),
       ModelTile(
         key: const Key('model-voice'),
@@ -140,10 +160,10 @@ class _SettingsPageState extends State<SettingsPage> {
         description: 'La voce tutta mia, generata sul telefono, anche offline.',
         enabled: s.voice == VoiceEngine.aura,
         onEnabled: (on) => _update(
-          s.copyWith(voice: on ? VoiceEngine.aura : VoiceEngine.system),
+          (_s ?? s).copyWith(voice: on ? VoiceEngine.aura : VoiceEngine.system),
         ),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: 20),
       Text('Ascolto', style: title),
       if (widget.wake case final wake?)
         ListTile(
@@ -180,11 +200,93 @@ class _SettingsPageState extends State<SettingsPage> {
             'Capisco quello che dici senza internet e senza mandare audio a nessuno.',
         enabled: s.listen == ListenEngine.offline,
         onEnabled: (on) => _update(
-          s.copyWith(listen: on ? ListenEngine.offline : ListenEngine.system),
+          (_s ?? s).copyWith(
+            listen: on ? ListenEngine.offline : ListenEngine.system,
+          ),
         ),
       ),
     ];
   }
+
+  List<Widget> _characterSection(BuildContext context, AuraSettings s) {
+    final title = Theme.of(context).textTheme.titleSmall;
+    return [
+      Text('Ironia', style: title),
+      Slider(
+        key: const Key('irony'),
+        value: s.irony,
+        divisions: 4,
+        label: switch (s.irony) {
+          < 0.2 => 'Seria',
+          < 0.5 => 'Garbata',
+          < 0.8 => 'Pungente',
+          _ => 'Senza filtri',
+        },
+        onChanged: (v) => _update(s.copyWith(irony: v)),
+      ),
+      const SizedBox(height: 12),
+      Text('Quanto spesso posso intervenire di mia iniziativa', style: title),
+      const SizedBox(height: 8),
+      SegmentedButton<Chattiness>(
+        segments: const [
+          ButtonSegment(value: Chattiness.minimal, label: Text('Poco')),
+          ButtonSegment(value: Chattiness.balanced, label: Text('Il giusto')),
+          ButtonSegment(value: Chattiness.talkative, label: Text('Spesso')),
+        ],
+        selected: {s.chattiness},
+        onSelectionChanged: (v) => _update(s.copyWith(chattiness: v.first)),
+      ),
+      const SizedBox(height: 8),
+      const Text(
+        'Le emergenze (chiamate, impegni imminenti) passano sempre, '
+        'anche con "Poco".',
+        style: TextStyle(color: Colors.white60),
+      ),
+      const SizedBox(height: 8),
+      ListTile(
+        key: const Key('notify-categories'),
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.notifications_outlined),
+        title: const Text('Notifiche'),
+        subtitle: Text(
+          s.muted.isEmpty
+              ? 'Tutte attive'
+              : '${NotifyCategory.values.length - s.muted.length} '
+                    'di ${NotifyCategory.values.length} attive',
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => NotifyCategoriesPage(
+              initial: s.muted,
+              onChanged: (muted) => _update(_s!.copyWith(muted: muted)),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _systemSection(BuildContext context) => [
+    if (!kIsWeb)
+      ListTile(
+        key: const Key('diagnostics'),
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.speed_outlined),
+        title: const Text('Tempi e consumi'),
+        subtitle: const Text('Quanto ci metto a ogni passo e quanto consumo'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const DiagnosticsPage()),
+        ),
+      ),
+    const SizedBox(height: 12),
+    Text(
+      'AuraOS $auraVersion “$auraCodename”\n$auraBuild',
+      key: const Key('build-version'),
+      style: const TextStyle(color: Colors.white38),
+    ),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -193,113 +295,174 @@ class _SettingsPageState extends State<SettingsPage> {
       appBar: AppBar(title: const Text('Impostazioni')),
       body: s == null
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                Text('Ironia', style: Theme.of(context).textTheme.titleMedium),
-                Slider(
-                  key: const Key('irony'),
-                  value: s.irony,
-                  divisions: 4,
-                  label: switch (s.irony) {
-                    < 0.2 => 'Seria',
-                    < 0.5 => 'Garbata',
-                    < 0.8 => 'Pungente',
-                    _ => 'Senza filtri',
-                  },
-                  onChanged: (v) => _update(s.copyWith(irony: v)),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Quanto spesso posso intervenire di mia iniziativa',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                SegmentedButton<Chattiness>(
-                  segments: const [
-                    ButtonSegment(
-                      value: Chattiness.minimal,
-                      label: Text('Poco'),
-                    ),
-                    ButtonSegment(
-                      value: Chattiness.balanced,
-                      label: Text('Il giusto'),
-                    ),
-                    ButtonSegment(
-                      value: Chattiness.talkative,
-                      label: Text('Spesso'),
-                    ),
-                  ],
-                  selected: {s.chattiness},
-                  onSelectionChanged: (v) =>
-                      _update(s.copyWith(chattiness: v.first)),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Le emergenze (chiamate, impegni imminenti) passano sempre, '
-                  'anche con "Poco".',
-                  style: TextStyle(color: Colors.white60),
-                ),
-                const SizedBox(height: 8),
-                ListTile(
-                  key: const Key('notify-categories'),
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.notifications_outlined),
-                  title: const Text('Notifiche'),
-                  subtitle: Text(
-                    s.muted.isEmpty
-                        ? 'Tutte attive'
-                        : '${NotifyCategory.values.length - s.muted.length} '
-                              'di ${NotifyCategory.values.length} attive',
+          : LayoutBuilder(
+              builder: (context, box) {
+                final brain = _brainSection(context, s);
+                final voice = _voiceSection(context, s);
+                final sections = [
+                  SettingsSection(
+                    key: const Key('section-character'),
+                    icon: Icons.tune,
+                    title: 'Carattere',
+                    weight: 4,
+                    children: _characterSection(context, s),
                   ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => NotifyCategoriesPage(
-                        initial: s.muted,
-                        onChanged: (muted) =>
-                            _update(_s!.copyWith(muted: muted)),
-                      ),
+                  if (brain.isNotEmpty)
+                    SettingsSection(
+                      key: const Key('section-brain'),
+                      icon: Icons.memory,
+                      title: 'Cervello',
+                      weight: 5,
+                      children: brain,
                     ),
-                  ),
-                ),
-                ..._voiceSection(context, s),
-                if (widget.onConnectionsChanged != null) ...[
-                  const SizedBox(height: 24),
-                  Text(
-                    'Collegamenti',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  ConnectionsSection(onChanged: widget.onConnectionsChanged),
-                ],
-                const SizedBox(height: 16),
-                if (!kIsWeb)
-                  ListTile(
-                    key: const Key('diagnostics'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.speed_outlined),
-                    title: const Text('Tempi e consumi'),
-                    subtitle: const Text(
-                      'Quanto ci metto a ogni passo e quanto consumo',
+                  if (voice.isNotEmpty)
+                    SettingsSection(
+                      key: const Key('section-voice'),
+                      icon: Icons.graphic_eq,
+                      title: 'Voce e ascolto',
+                      weight: 5,
+                      children: voice,
                     ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const DiagnosticsPage(),
-                      ),
+                  if (widget.onConnectionsChanged != null)
+                    SettingsSection(
+                      key: const Key('section-connections'),
+                      icon: Icons.hub_outlined,
+                      title: 'Collegamenti',
+                      weight: 6,
+                      children: [
+                        ConnectionsSection(
+                          onChanged: widget.onConnectionsChanged,
+                        ),
+                      ],
                     ),
+                  SettingsSection(
+                    key: const Key('section-system'),
+                    icon: Icons.info_outline,
+                    title: 'Sistema',
+                    weight: 2,
+                    children: _systemSection(context),
                   ),
-                const SizedBox(height: 32),
-                Center(
-                  child: Text(
-                    'AuraOS $auraVersion “$auraCodename”\n$auraBuild',
-                    textAlign: TextAlign.center,
-                    key: const Key('build-version'),
-                    style: const TextStyle(color: Colors.white38),
-                  ),
-                ),
-              ],
+                ];
+                return SettingsColumns(width: box.maxWidth, sections: sections);
+              },
             ),
+    );
+  }
+}
+
+/// One group of settings, as a card with a title.
+class SettingsSection extends StatelessWidget {
+  const SettingsSection({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.children,
+    this.weight = 1,
+  });
+
+  final IconData icon;
+  final String title;
+  final List<Widget> children;
+
+  /// About how tall it is, to balance the columns.
+  final int weight;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      // A Material, so that the tiles' ink shows on the card.
+      child: Material(
+        color: Colors.white.withValues(alpha: 0.04),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: accent.withValues(alpha: 0.25)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, size: 20, color: accent),
+                  const SizedBox(width: 10),
+                  Text(title, style: Theme.of(context).textTheme.titleMedium),
+                ],
+              ),
+              const SizedBox(height: 12),
+              ...children,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The sections in as many columns as the window holds: one on a phone or
+/// a narrow window, two or three full screen, each column filled in turn
+/// with the next section where it is shortest so far.
+class SettingsColumns extends StatelessWidget {
+  const SettingsColumns({
+    super.key,
+    required this.width,
+    required this.sections,
+  });
+
+  final double width;
+  final List<SettingsSection> sections;
+
+  static int columnsFor(double width) => width >= 1500
+      ? 3
+      : width >= 960
+      ? 2
+      : 1;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = columnsFor(width);
+    if (n == 1) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(children: sections),
+            ),
+          ),
+        ],
+      );
+    }
+    final columns = List.generate(n, (_) => <SettingsSection>[]);
+    final heights = List.filled(n, 0);
+    for (final s in sections) {
+      var best = 0;
+      for (var i = 1; i < n; i++) {
+        if (heights[i] < heights[best]) best = i;
+      }
+      columns[best].add(s);
+      heights[best] += s.weight;
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 560.0 * n),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (i, c) in columns.indexed) ...[
+                if (i > 0) const SizedBox(width: 16),
+                Expanded(child: Column(children: c)),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -356,6 +519,9 @@ class _NotifyCategoriesPageState extends State<NotifyCategoriesPage> {
 }
 
 /// One downloadable model: download with progress, then an on/off switch.
+///
+/// The download belongs to [ModelStore], not to this tile: it goes on when
+/// the settings are closed, and the tile follows it again when reopened.
 class ModelTile extends StatefulWidget {
   const ModelTile({
     super.key,
@@ -364,13 +530,23 @@ class ModelTile extends StatefulWidget {
     required this.description,
     required this.enabled,
     required this.onEnabled,
+    this.companions = const [],
+    this.onCompanionReady,
   });
 
   final ModelStore store;
   final SpeechModel model;
   final String description;
   final bool enabled;
+
+  /// Called also when the download ends after the page was closed.
   final ValueChanged<bool> onEnabled;
+
+  /// Downloaded right after [model] (the brain's eyes for the screen).
+  final List<SpeechModel> companions;
+
+  /// A companion finished: reload so that it is used.
+  final Future<void> Function()? onCompanionReady;
 
   @override
   State<ModelTile> createState() => _ModelTileState();
@@ -388,12 +564,54 @@ class _ModelTileState extends State<ModelTile> {
     widget.store.isReady(widget.model).then((r) {
       if (mounted) setState(() => _ready = r);
     });
+    // A download started before (here or automatically) still running.
+    for (final m in [widget.model, ...widget.companions]) {
+      final running = widget.store.running(m);
+      if (running != null) {
+        _progress = widget.store.progressOf(m);
+        _follow(running);
+        break;
+      }
+    }
   }
 
   @override
   void dispose() {
+    // Only the view stops: the download goes on in [ModelStore].
     _sub?.cancel();
     super.dispose();
+  }
+
+  void _show(VoidCallback f) {
+    if (mounted) setState(f);
+  }
+
+  void _follow(Stream<ModelProgress> s) {
+    _sub?.cancel();
+    _sub = s.listen(
+      (p) => _show(() => _progress = p),
+      onError: (Object e) => _show(() {
+        _progress = null;
+        _error =
+            'Non sono riuscita a scaricarla. Riprova con una rete stabile.';
+      }),
+      onDone: () async {
+        final ok = await widget.store.isReady(widget.model);
+        _show(() {
+          _progress = null;
+          _ready = ok;
+        });
+        // A companion still to go: the tile follows it too.
+        for (final c in widget.companions) {
+          final next = widget.store.running(c);
+          if (next != null) {
+            _show(() => _progress = widget.store.progressOf(c));
+            _follow(next);
+            return;
+          }
+        }
+      },
+    );
   }
 
   void _download() {
@@ -401,25 +619,29 @@ class _ModelTileState extends State<ModelTile> {
       _error = null;
       _progress = const ModelProgress('Avvio', -1);
     });
-    _sub = widget.store
-        .install(widget.model)
-        .listen(
-          (p) => setState(() => _progress = p),
-          onError: (Object e) => setState(() {
-            _progress = null;
-            _error =
-                'Non sono riuscita a scaricarla. Riprova con una rete stabile.';
-          }),
-          onDone: () async {
-            final ok = await widget.store.isReady(widget.model);
-            if (!mounted) return;
-            setState(() {
-              _progress = null;
-              _ready = ok;
-            });
-            if (ok) widget.onEnabled(true);
-          },
-        );
+    final store = widget.store;
+    final main = store.install(widget.model);
+    _follow(main);
+    final onEnabled = widget.onEnabled;
+    final onCompanionReady = widget.onCompanionReady;
+    final companions = widget.companions;
+    // Not tied to the page: switched on even if the settings are closed.
+    unawaited(() async {
+      try {
+        await main.drain<void>();
+      } catch (_) {
+        return;
+      }
+      if (!await store.isReady(widget.model)) return;
+      onEnabled(true);
+      for (final c in companions) {
+        if (await store.isReady(c)) continue;
+        try {
+          await store.install(c).drain<void>();
+          await onCompanionReady?.call();
+        } catch (_) {}
+      }
+    }());
   }
 
   Future<void> _remove() async {

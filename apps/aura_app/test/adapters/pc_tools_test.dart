@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aura_app/src/adapters/calculator.dart';
@@ -86,6 +87,33 @@ void main() {
     );
   });
 
+  test('news: real headlines from Google News RSS', () async {
+    final now = DateTime.now().toUtc();
+    final when = HttpDate.format(now.subtract(const Duration(hours: 2)));
+    late Uri asked;
+    final client = MockClient((r) async {
+      asked = r.url;
+      return http.Response.bytes(
+        utf8.encode(
+          '<rss><channel><item><title>Nuovo chip &amp; IA - Il Sole</title>'
+          '<pubDate>$when</pubDate><source url="x">Il Sole</source></item>'
+          '<item><title><![CDATA[Seconda notizia]]></title></item>'
+          '</channel></rss>',
+        ),
+        200,
+      );
+    });
+    final out = await PcTools(client: client).news('tech');
+    expect(asked.host, 'news.google.com');
+    expect(asked.queryParameters['q'], startsWith('tecnologia'));
+    expect(out, contains('- Nuovo chip & IA (Il Sole, 2 ore fa)'));
+    expect(out, contains('- Seconda notizia'));
+    await PcTools(client: client).news('principali');
+    expect(asked.path, '/rss');
+    final tool = PcTools().tools.firstWhere((t) => t.name == 'notizie');
+    expect(clearTool([tool], 'cerca le ultime news tech'), tool);
+  });
+
   test('PC status: full disks and frozen programs', () {
     final s = PcStatus.parse(
       'batteria 12% a batteria\ndisco C: libero 3 GB su 237 GB\n'
@@ -133,7 +161,35 @@ HKEY_CURRENT_USER\...\microphone\NonPackaged\C:#Apps#Teams.exe
     final texts = got.map((s) => s.summary).toList();
     expect(texts.where((t) => t.contains('quasi pieno')).length, 1);
     expect(texts.where((t) => t.contains('Excel')).length, 1);
+    expect(
+      got.firstWhere((s) => s.summary.contains('Excel')).data['alertOnly'],
+      isTrue,
+    );
     expect(got.where((s) => s.data['busy'] == 'in chiamata').length, 1);
+  });
+
+  test('monitor: no alerts for system apps or a moment of freeze', () async {
+    var round = 0;
+    final monitor = PcMonitor(
+      busy: () async => null,
+      status: () async {
+        round++;
+        return PcStatus.parse(
+          [
+            'bloccato: SystemSettings',
+            'bloccato: ArmouryCrate',
+            if (round == 1) 'bloccato: Teams',
+          ].join('\n'),
+        );
+      },
+      busyEvery: const Duration(milliseconds: 20),
+      statusEvery: const Duration(milliseconds: 20),
+    );
+    final got = <ContextSignal>[];
+    final sub = monitor.signals.listen(got.add);
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    await sub.cancel();
+    expect(got, isEmpty);
   });
 
   test('routines run saved steps through the actions', () async {
