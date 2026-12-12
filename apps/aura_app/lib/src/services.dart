@@ -21,6 +21,7 @@ import 'adapters/local_llm.dart';
 import 'adapters/claude_key.dart';
 import 'adapters/model_store.dart';
 import 'adapters/desktop_actions.dart';
+import 'adapters/pc_hardware.dart';
 import 'adapters/phone_actions.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
@@ -230,6 +231,7 @@ class AuraServices {
           model: model,
           mobile: _mobile,
           thermal: _mobile ? thermalStatus : null,
+          gpu: _desktop && (await PcHardware.detect()).usableGpu,
         );
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
@@ -329,6 +331,8 @@ class AuraServices {
     if (s.brain == BrainEngine.cloud) return null;
     final full = _mobile
         ? SpeechModel.offlineBrainPhone
+        : _desktop
+        ? (await PcHardware.detect()).recommendedBrain
         : SpeechModel.offlineBrain;
     final wanted = s.brain == BrainEngine.deviceLite
         ? SpeechModel.offlineBrainLite
@@ -336,6 +340,10 @@ class AuraServices {
     for (final model in [
       wanted,
       full,
+      if (_desktop) ...[
+        SpeechModel.offlineBrainPc9b,
+        SpeechModel.offlineBrainPc4b,
+      ],
       SpeechModel.offlineBrain,
       SpeechModel.offlineBrainLite,
     ]) {

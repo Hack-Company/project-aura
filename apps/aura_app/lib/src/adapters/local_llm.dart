@@ -17,7 +17,14 @@ class LocalLlmClient implements LlmClient {
     this.model = SpeechModel.offlineBrain,
     this.mobile = false,
     this.thermal,
+    this.gpu = false,
   });
+
+  /// PC with a dedicated graphics card: try it first, fall back to the CPU.
+  final bool gpu;
+
+  /// Where the brain runs, for the settings ("scheda video" or "CPU").
+  String device = '';
 
   /// Phone temperature (Android thermal status), checked before each answer.
   final Future<int> Function()? thermal;
@@ -44,13 +51,36 @@ class LocalLlmClient implements LlmClient {
 
   Future<LlamaEngine> _load() => _engine ??= () async {
     final file = await _models.path(model, model.files.first);
+    if (gpu && !await _gpuCrashedBefore()) {
+      // A GPU driver can take the whole app down instead of throwing: leave
+      // a mark while trying, so a crash makes the next start use the CPU.
+      final mark = await _gpuMark();
+      await mark.writeAsString('trying');
+      try {
+        final engine = await LlamaEngine.load(
+          LlamaModel(ModelSource.path(file)),
+          params: const ModelParams(
+            contextSize: 8192,
+            device: ComputeDevice.gpu,
+            numberOfThreads: 4,
+            numberOfThreadsBatch: 4,
+          ),
+        );
+        device = 'scheda video';
+        _gpuLoaded = true;
+        return engine;
+      } catch (e) {
+        // ignore: avoid_print
+        print('GPU non disponibile, uso il processore: $e');
+        await mark.delete().catchError((Object _) => mark);
+      }
+    }
+    device = 'processore';
     return LlamaEngine.load(
       LlamaModel(ModelSource.path(file)),
-      // Aura only keeps the last 8 turns of short spoken answers, so a
-      // small context is enough and keeps memory low. CPU everywhere but
-      // Apple (Metal): GPU drivers on phones and PCs are the usual cause
-      // of crashes, and a model this small runs well on the CPU. Four
-      // threads use the fast cores and leave the rest to the app.
+      // Aura only keeps the last turns of short spoken answers, so a small
+      // context is enough and keeps memory low. Four threads use the fast
+      // cores and leave the rest to the app.
       params: ModelParams(
         contextSize: mobile ? 2048 : 4096,
         device: _apple ? ComputeDevice.auto : ComputeDevice.cpu,
@@ -63,6 +93,33 @@ class LocalLlmClient implements LlmClient {
       ),
     );
   }();
+
+  bool _gpuLoaded = false;
+
+  Future<File> _gpuMark() async =>
+      File('${(await _models.dirOf(model)).parent.path}/gpu_attempt');
+
+  /// True when the last GPU attempt never finished (the app died in the
+  /// driver): from then on this PC uses the CPU, as a "gpu_off" file says.
+  Future<bool> _gpuCrashedBefore() async {
+    final mark = await _gpuMark();
+    final off = File('${mark.parent.path}/gpu_off');
+    if (await off.exists()) return true;
+    if (await mark.exists()) {
+      await off.writeAsString('crash during a GPU load or answer');
+      await mark.delete();
+      return true;
+    }
+    return false;
+  }
+
+  /// The first full answer on the GPU proves it works: clear the mark.
+  Future<void> _gpuProven() async {
+    if (!_gpuLoaded) return;
+    _gpuLoaded = false;
+    final mark = await _gpuMark();
+    if (await mark.exists()) await mark.delete();
+  }
 
   /// Never throws: a failure becomes a spoken explanation, so the user
   /// hears what went wrong instead of a generic line, and the next
@@ -147,6 +204,7 @@ class LocalLlmClient implements LlmClient {
       final text = c.text.replaceAll(_unspeakable, '');
       if (text.isNotEmpty) yield LlmDelta(text);
     }
+    await _gpuProven();
     yield const LlmDelta('', done: true);
   }
 
