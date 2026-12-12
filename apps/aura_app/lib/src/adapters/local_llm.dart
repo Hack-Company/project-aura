@@ -270,28 +270,35 @@ class LocalLlmClient implements LlmClient {
           parameters: toolParams(t.inputSchema),
         ),
     ];
-    Stream<LlamaCompletionChunk> chunks(bool withTools) => engine.create(
-      messages,
-      // Described even when they must not be used, so the prompt starts
-      // the same as the previous answer and the model reuses it.
-      tools: defs.isNotEmpty ? defs : null,
-      toolChoice: withTools && !request.toolsDisabled
-          ? ToolChoice.auto
-          : ToolChoice.none,
-      // Spoken answers: no hidden reasoning, it would only add delay.
-      enableThinking: false,
-      params: GenerationParams(
-        maxTokens: !mobile
-            ? request.maxTokens
-            : heat >= 3
-            ? 60
-            : (request.maxTokens > 120 ? 120 : request.maxTokens),
-        temp: 0.7,
-        topP: 0.8,
-        topK: 20,
-        penalty: 1.05,
-      ),
-    );
+    // A clear command on the first round: the model must act, not guess.
+    final clear = request.toolsDisabled
+        ? null
+        : clearTool(tools, lastUser.text);
+    Stream<LlamaCompletionChunk> chunks(bool withTools, {bool force = false}) =>
+        engine.create(
+          messages,
+          // Described even when they must not be used, so the prompt starts
+          // the same as the previous answer and the model reuses it.
+          tools: defs.isNotEmpty ? defs : null,
+          toolChoice: !withTools || request.toolsDisabled
+              ? ToolChoice.none
+              : force
+              ? ToolChoice.required
+              : ToolChoice.auto,
+          // Spoken answers: no hidden reasoning, it would only add delay.
+          enableThinking: false,
+          params: GenerationParams(
+            maxTokens: !mobile
+                ? request.maxTokens
+                : heat >= 3
+                ? 60
+                : (request.maxTokens > 120 ? 120 : request.maxTokens),
+            temp: 0.7,
+            topP: 0.8,
+            topK: 20,
+            penalty: 1.05,
+          ),
+        );
     var said = false;
     var finished = false;
     try {
@@ -301,7 +308,10 @@ class LocalLlmClient implements LlmClient {
           final acc = _ToolCalls();
           try {
             // After a few tool rounds the model must answer in words.
-            await for (final c in chunks(round < maxToolRounds)) {
+            await for (final c in chunks(
+              round < maxToolRounds,
+              force: round == 0 && clear != null,
+            )) {
               acc.add(c);
               // Small models slip in emoji and markdown despite the prompt;
               // the voice would read them out, so drop them.
@@ -511,6 +521,7 @@ const _toolHints = <String, List<String>>{
   'meteo': [
     'meteo',
     'tempo fa',
+    'che tempo',
     'piove',
     'pioggia',
     'gradi',
@@ -524,7 +535,21 @@ const _toolHints = <String, List<String>>{
 };
 
 /// The tools [text] hints at, at most [max]; with no hint, none.
-List<AuraTool> pickTools(List<AuraTool> tools, String text, {int max = 6}) {
+List<AuraTool> pickTools(List<AuraTool> tools, String text, {int max = 6}) => [
+  for (final s in scoreTools(tools, text).take(max)) s.$2,
+];
+
+/// The one tool the sentence clearly asks for ("guarda lo schermo e dimmi
+/// cosa vedi"), which the model must then use instead of guessing.
+AuraTool? clearTool(List<AuraTool> tools, String text) {
+  final s = scoreTools(tools, text);
+  if (s.isEmpty || s.first.$1 < 2) return null;
+  if (s.length > 1 && s[1].$1 == s.first.$1) return null;
+  return s.first.$2;
+}
+
+/// Tools with how many of their hints [text] contains, best first.
+List<(int, AuraTool)> scoreTools(List<AuraTool> tools, String text) {
   final t = text.toLowerCase();
   final scored = <(int, AuraTool)>[];
   for (final tool in tools) {
@@ -540,7 +565,7 @@ List<AuraTool> pickTools(List<AuraTool> tools, String text, {int max = 6}) {
     if (score > 0) scored.add((score, tool));
   }
   scored.sort((a, b) => b.$1.compareTo(a.$1));
-  return [for (final s in scored.take(max)) s.$2];
+  return scored;
 }
 
 /// A JSON Schema object as llamadart parameters (types used by Aura's

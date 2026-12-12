@@ -207,6 +207,11 @@ HKEY_CURRENT_USER\...\microphone\NonPackaged\C:#Apps#Teams.exe
     expect(pick('Attiva la modalità lavoro'), contains('avvia_routine'));
     expect(pick('Scrivi: ci vediamo domani'), contains('scrivi_testo'));
     expect(pick('Quanto fa 17 per 23?'), isEmpty);
+    expect(
+      clearTool(all, 'Guarda lo schermo e dimmi cosa vedi')?.name,
+      'guarda_schermo',
+    );
+    expect(clearTool(all, 'Ciao, come va?'), isNull);
     expect(pick('Metti in pausa la musica').length, lessThanOrEqualTo(6));
   });
 }
