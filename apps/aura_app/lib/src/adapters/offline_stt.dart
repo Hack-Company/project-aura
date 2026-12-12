@@ -14,6 +14,7 @@ import 'aura_wake_word.dart'
     if (dart.library.js_interop) 'aura_wake_word_web.dart';
 import 'model_store.dart';
 import 'sherpa_wake_word.dart';
+import 'speaker_id.dart';
 
 class OfflineSpeechToText implements SpeechToText {
   OfflineSpeechToText(
@@ -56,12 +57,42 @@ class OfflineSpeechToText implements SpeechToText {
 
   Future<void> warmUp() async => _ensureWorker();
 
+  /// How much the last phrase sounded like the user (null: not checked).
+  double? get lastSpeakerScore => _worker?.lastScore;
+
+  SpeakerProfile? _sentProfile;
+  var _sentNone = false;
+
+  /// "Solo la mia voce": hands the user's voice print to the worker when
+  /// it was recorded or forgotten since the last turn.
+  Future<void> _syncSpeaker(OfflineSttWorker worker) async {
+    final profile = await SpeakerId.load();
+    if (profile == null) {
+      if (!_sentNone) worker.setSpeaker(null, null);
+      _sentNone = true;
+      _sentProfile = null;
+      return;
+    }
+    final same =
+        _sentProfile != null &&
+        _sentProfile!.threshold == profile.threshold &&
+        SpeakerId.cosine(_sentProfile!.print, profile.print) > 0.9999;
+    if (same || !await _store.isReady(SpeechModel.speakerId)) return;
+    worker.setSpeaker(
+      await _store.path(SpeechModel.speakerId, 'speaker.onnx'),
+      profile,
+    );
+    _sentProfile = profile;
+    _sentNone = false;
+  }
+
   @override
   Stream<Transcript> listen({String locale = 'it-IT'}) {
     final out = _out = StreamController<Transcript>();
     Future<void> run() async {
       if (!await _recorder.hasPermission()) return out.close();
       final worker = await _ensureWorker();
+      await _syncSpeaker(worker);
       worker.reset();
       final timeout = Timer(maxListen, () => worker.flush());
       out.onCancel = () => timeout.cancel();
@@ -149,11 +180,21 @@ class OfflineSttWorker {
     final w = OfflineSttWorker._(isolate, first);
     responses.listen((m) {
       if (m is String && !w._result.isCompleted) w._result.complete(m);
+      if (m is double) {
+        w.lastScore = m;
+        // ignore: avoid_print
+        print('Somiglianza con la tua voce: ${m.toStringAsFixed(2)}');
+      }
     });
     return w;
   }
 
   Future<String> get result => _result.future;
+  double? lastScore;
+
+  /// Only phrases spoken by this voice get through (null: everyone).
+  void setSpeaker(String? model, SpeakerProfile? profile) =>
+      _requests.send(('speaker', model, profile?.print, profile?.threshold));
 
   void reset() {
     if (!_result.isCompleted) _result.complete('');
@@ -201,6 +242,9 @@ class OfflineSttWorker {
           ),
         ),
       );
+      so.SpeakerEmbeddingExtractor? speaker;
+      Float32List? voicePrint;
+      var voiceThreshold = 0.0;
       var done = false;
       var heard = 0; // samples received in this turn
       var spoke = false;
@@ -217,11 +261,27 @@ class OfflineSttWorker {
       void finish() {
         if (done) return;
         final parts = <String>[];
+        final audio = <double>[];
         while (!vad.isEmpty()) {
-          parts.add(transcribe(vad.front().samples));
+          final seg = vad.front().samples;
+          audio.addAll(seg);
+          parts.add(transcribe(seg));
           vad.pop();
         }
         done = true;
+        final ex = speaker, vp = voicePrint;
+        if (ex != null && vp != null && audio.length > 8000) {
+          // Someone else (TV, other people): as if nobody spoke.
+          final score = SpeakerId.cosine(
+            SpeakerId.embed(ex, Float32List.fromList(audio)),
+            vp,
+          );
+          out.send(score);
+          if (score < voiceThreshold) {
+            out.send('');
+            return;
+          }
+        }
         out.send(parts.join(' '));
       }
 
@@ -237,6 +297,15 @@ class OfflineSttWorker {
           done = false;
           heard = 0;
           spoke = false;
+        } else if (msg is (String, String?, Float32List?, double?)) {
+          speaker?.free();
+          speaker = null;
+          voicePrint = msg.$3;
+          voiceThreshold = msg.$4 ?? 0;
+          final model = msg.$2;
+          if (model != null && voicePrint != null) {
+            speaker = SpeakerId.extractor(model);
+          }
         } else if (msg == 'flush') {
           vad.flush();
           finish();

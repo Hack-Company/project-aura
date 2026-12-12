@@ -64,6 +64,18 @@ class SpeechModel {
     approxMb: 650,
   );
 
+  /// 3D-Speaker CAM++ trained on VoxCeleb (Apache 2.0): a voice print, to
+  /// tell the user's voice from the TV and other people.
+  static const speakerId = SpeechModel(
+    id: 'campplus-voxceleb',
+    title: 'Riconoscimento della tua voce',
+    url:
+        '$_base/speaker-recongition-models/'
+        '3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx',
+    files: ['speaker.onnx'],
+    approxMb: 28,
+  );
+
   /// Qwen3.5 2B instruct, Q4_K_M (Apache 2.0): the free on-device brain,
   /// run by llama.cpp. Good Italian, about 1.3 GB, fine on mid-range phones.
   static const offlineBrain = SpeechModel(

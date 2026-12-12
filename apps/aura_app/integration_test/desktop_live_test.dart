@@ -8,13 +8,16 @@
 // ignore_for_file: avoid_print
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:aura_app/main.dart';
 import 'package:aura_app/src/adapters/kokoro_tts.dart';
 import 'package:aura_app/src/adapters/local_llm.dart';
 import 'package:aura_app/src/adapters/model_store.dart';
 import 'package:aura_app/src/adapters/pc_hardware.dart';
+import 'package:aura_app/src/adapters/speaker_id.dart';
 import 'package:aura_app/src/services.dart';
+import 'package:aura_app/src/voice_training_page.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
@@ -166,4 +169,68 @@ void main() {
     expect(await mark.exists(), isFalse);
     await llm.dispose();
   }, timeout: const Timeout(Duration(minutes: 30)));
+
+  // "Solo la mia voce": a voice print from three phrases recognises a new
+  // phrase of the same voice and scores a different voice lower.
+  testWidgets('the voice print tells the user from other voices', (_) async {
+    final models = ModelStore();
+    for (final m in [SpeechModel.auraVoice, SpeechModel.speakerId]) {
+      if (!await models.isReady(m)) await models.install(m).drain<void>();
+    }
+    final k = await KokoroWorker.spawn(
+      model: await models.path(SpeechModel.auraVoice, 'model.onnx'),
+      voices: await ensureBlendedVoices(
+        await models.path(SpeechModel.auraVoice, 'voices.bin'),
+      ),
+      tokens: await models.path(SpeechModel.auraVoice, 'tokens.txt'),
+    );
+    Future<Float32List> say(String text) async {
+      final ipa = const ItalianG2p().toIpa(text);
+      final a = await k.generate(ipa.runes.toList(), 1.0);
+      // 24 kHz -> 16 kHz.
+      final n = a.samples.length * 2 ~/ 3;
+      return Float32List.fromList(
+        List.generate(n, (i) => a.samples[i * 3 ~/ 2]),
+      );
+    }
+
+    // Another voice: the same audio played lower and slower.
+    Float32List deeper(Float32List x) {
+      const f = 0.75;
+      final n = (x.length / f).floor();
+      return Float32List.fromList(List.generate(n, (i) => x[(i * f).floor()]));
+    }
+
+    final ex = SpeakerId.extractor(
+      await models.path(SpeechModel.speakerId, 'speaker.onnx'),
+    );
+    final prints = [
+      for (final p in VoiceTrainingPage.phrases)
+        SpeakerId.embed(ex, await say(p)),
+    ];
+    final profile = await SpeakerId.save(prints);
+    final same = SpeakerId.cosine(
+      SpeakerId.embed(
+        ex,
+        await say('Oggi pomeriggio vado in palestra con Luca.'),
+      ),
+      profile.print,
+    );
+    final other = SpeakerId.cosine(
+      SpeakerId.embed(
+        ex,
+        deeper(await say('Oggi pomeriggio vado in palestra con Luca.')),
+      ),
+      profile.print,
+    );
+    print(
+      'Impronta: soglia ${profile.threshold.toStringAsFixed(2)}, stessa voce '
+      '${same.toStringAsFixed(2)}, voce diversa ${other.toStringAsFixed(2)}',
+    );
+    expect(same, greaterThanOrEqualTo(profile.threshold));
+    expect(other, lessThan(same));
+    ex.free();
+    k.close();
+    await SpeakerId.forget();
+  }, timeout: const Timeout(Duration(minutes: 20)));
 }

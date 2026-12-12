@@ -152,7 +152,18 @@ class _SettingsPageState extends State<SettingsPage> {
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(
-              builder: (_) => VoiceTrainingPage(wake: wake),
+              builder: (_) => VoiceTrainingPage(
+                wake: wake,
+                models: widget.models,
+                // The voice print is checked by the offline recognizer:
+                // switch to it (downloading it if needed is up to the user).
+                onVoicePrint: () async {
+                  final cur = _s ?? s;
+                  if (cur.listen != ListenEngine.offline) {
+                    await _update(cur.copyWith(listen: ListenEngine.offline));
+                  }
+                },
+              ),
             ),
           ),
         ),
