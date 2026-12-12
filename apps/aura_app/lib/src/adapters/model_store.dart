@@ -125,6 +125,34 @@ class SpeechModel {
     approxMb: 6200,
   );
 
+  /// The eyes of a Qwen3.5 PC brain (its vision projector, Apache 2.0): with
+  /// it the on-device model reads screenshots. One per brain size.
+  static SpeechModel? visionFor(SpeechModel brain) => switch (brain.id) {
+    'qwen3.5-4b-q4km' => visionPc4b,
+    'qwen3.5-9b-q4km' => visionPc9b,
+    _ => null,
+  };
+
+  static const visionPc4b = SpeechModel(
+    id: 'qwen3.5-4b-vision',
+    title: 'Vista dello schermo (4B)',
+    url:
+        'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/'
+        'mmproj-F16.gguf',
+    files: ['mmproj.gguf'],
+    approxMb: 680,
+  );
+
+  static const visionPc9b = SpeechModel(
+    id: 'qwen3.5-9b-vision',
+    title: 'Vista dello schermo (9B)',
+    url:
+        'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/'
+        'mmproj-F16.gguf',
+    files: ['mmproj.gguf'],
+    approxMb: 920,
+  );
+
   /// Qwen3.5 0.8B instruct, Q4_K_M (Apache 2.0): the phone brain. About 2.5
   /// times less work per word than the 2B, so phones stay cool and fluid.
   static const offlineBrainLite = SpeechModel(

@@ -51,6 +51,31 @@ class LocalLlmClient implements LlmClient {
   }
 
   Future<LlamaEngine> _load() => _engine ??= () async {
+    final engine = await _loadModel();
+    // PC: the eyes, if downloaded, so the model can read screenshots.
+    final eyes = SpeechModel.visionFor(model);
+    if (!mobile && eyes != null && await _models.isReady(eyes)) {
+      try {
+        await engine.loadMultimodalProjectorSource(
+          ModelSource.path(await _models.path(eyes, eyes.files.first)),
+        );
+        vision = true;
+      } catch (e) {
+        // ignore: avoid_print
+        print('Vista non disponibile: $e');
+      }
+    }
+    return engine;
+  }();
+
+  /// The model can see images (screenshots).
+  bool vision = false;
+
+  /// Threads for the CPU: half the cores (the fast ones, on most PCs),
+  /// between 4 and 8, leaving the rest to voice and screen.
+  static int get _pcThreads => (Platform.numberOfProcessors ~/ 2).clamp(4, 8);
+
+  Future<LlamaEngine> _loadModel() async {
     final file = await _models.path(model, model.files.first);
     if (gpu && !await _gpuCrashedBefore()) {
       // A GPU driver can take the whole app down instead of throwing: leave
@@ -79,21 +104,21 @@ class LocalLlmClient implements LlmClient {
     device = 'processore';
     return LlamaEngine.load(
       LlamaModel(ModelSource.path(file)),
-      // Aura only keeps the last turns of short spoken answers, so a small
-      // context is enough and keeps memory low. Four threads use the fast
-      // cores and leave the rest to the app.
+      // Phones: Aura only keeps the last turns of short spoken answers, so
+      // a small context is enough and keeps memory low.
       params: ModelParams(
-        contextSize: mobile ? 2048 : 4096,
+        // PC: room for the actions' descriptions and a long conversation.
+        contextSize: mobile ? 2048 : 8192,
         device: _apple ? ComputeDevice.auto : ComputeDevice.cpu,
-        numberOfThreads: mobile ? 3 : 4,
-        numberOfThreadsBatch: mobile ? 3 : 4,
+        numberOfThreads: mobile ? 3 : _pcThreads,
+        numberOfThreadsBatch: mobile ? 3 : _pcThreads,
         // Smaller batches: reading the question comes in shorter bursts, so
         // the UI and audio threads still get CPU time.
         batchSize: mobile ? 256 : 512,
         microBatchSize: mobile ? 128 : 512,
       ),
     );
-  }();
+  }
 
   bool _gpuLoaded = false;
 
@@ -299,6 +324,7 @@ class LocalLlmClient implements LlmClient {
           } catch (e) {
             out = 'errore: ${_short(e)}';
           }
+          final image = out.startsWith(toolImagePrefix);
           messages.add(
             LlamaChatMessage.withContent(
               role: LlamaChatRole.tool,
@@ -306,7 +332,20 @@ class LocalLlmClient implements LlmClient {
                 LlamaToolResultContent(
                   id: call.id,
                   name: call.name,
-                  result: out,
+                  result: !image
+                      ? out
+                      : vision
+                      ? 'ecco la schermata'
+                      : 'non posso vedere: la vista dello schermo non è '
+                            'ancora scaricata',
+                  content: [
+                    if (image && vision)
+                      LlamaImageContent(
+                        bytes: base64.decode(
+                          out.substring(toolImagePrefix.length),
+                        ),
+                      ),
+                  ],
                 ),
               ],
             ),

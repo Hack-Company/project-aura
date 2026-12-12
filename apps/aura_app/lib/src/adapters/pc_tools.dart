@@ -253,6 +253,33 @@ class PcTools {
     return 'scritto';
   }
 
+  // --- Screen --------------------------------------------------------------
+
+  static const _screenScript =
+      r'''Add-Type -Namespace Aura -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; '''
+      r"[void][Aura.Dpi]::SetProcessDPIAware(); "
+      r"Add-Type -AssemblyName System.Windows.Forms, System.Drawing; "
+      r"$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+      r"$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; "
+      r"$g = [System.Drawing.Graphics]::FromImage($bmp); "
+      r"$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
+      r"$w = [math]::Min(1280, $b.Width); "
+      r"$h = [int]($b.Height * $w / $b.Width); "
+      r"$small = New-Object System.Drawing.Bitmap $bmp, $w, $h; "
+      r"$small.Save($env:AURA_ARG, [System.Drawing.Imaging.ImageFormat]::Jpeg); "
+      r"$w.ToString() + 'x' + $h";
+
+  /// A picture of the main screen, at most 1280 pixels wide, as JPEG.
+  Future<List<int>> screenshot() async {
+    final file = File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}aura_schermo.jpg',
+    );
+    await _ps(_screenScript, arg: file.path);
+    final bytes = await file.readAsBytes();
+    await file.delete().catchError((Object _) => file);
+    return bytes;
+  }
+
   // --- State of the PC -----------------------------------------------------
 
   static const _statusScript =
@@ -449,6 +476,17 @@ class PcTools {
           'che stava usando (documento, email, chat), come se lo digitasse.',
       inputSchema: _schema({'testo': 'il testo esatto da scrivere'}),
       run: (i) => _safe(() => typeText('${i['testo'] ?? ''}')),
+    ),
+    FunctionTool(
+      name: 'guarda_schermo',
+      description:
+          'Guarda cosa c\'è ora sullo schermo del computer (una schermata) '
+          'per descriverlo, leggere un testo o un errore, aiutare con '
+          'quello che l\'utente sta facendo.',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) => _safe(
+        () async => '$toolImagePrefix${base64.encode(await screenshot())}',
+      ),
     ),
     FunctionTool(
       name: 'stato_pc',

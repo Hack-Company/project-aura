@@ -156,7 +156,18 @@ class ClaudeLlmClient implements LlmClient {
         results.add({
           'type': 'tool_result',
           'tool_use_id': call['id'],
-          'content': out,
+          'content': out.startsWith(toolImagePrefix)
+              ? [
+                  {
+                    'type': 'image',
+                    'source': {
+                      'type': 'base64',
+                      'media_type': 'image/jpeg',
+                      'data': out.substring(toolImagePrefix.length),
+                    },
+                  },
+                ]
+              : out,
           if (failed) 'is_error': true,
         });
       }

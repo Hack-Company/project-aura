@@ -9,6 +9,7 @@ import 'adapters/aura_wake_word.dart'
 import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
 import 'claude_key_tile.dart';
+import 'connections_page.dart';
 import 'diagnostics_page.dart';
 import 'voice_training_page.dart';
 import 'version.dart';
@@ -21,7 +22,11 @@ class SettingsPage extends StatefulWidget {
     this.models,
     this.onVoiceChanged,
     this.wake,
+    this.onConnectionsChanged,
   });
+
+  /// Windows: shows Settings › Collegamenti; called after each change.
+  final VoidCallback? onConnectionsChanged;
   final AuraBrain brain;
   final MemoryStore store;
 
@@ -259,6 +264,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
                 ..._voiceSection(context, s),
+                if (widget.onConnectionsChanged != null) ...[
+                  const SizedBox(height: 24),
+                  Text(
+                    'Collegamenti',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  ConnectionsSection(onChanged: widget.onConnectionsChanged),
+                ],
                 const SizedBox(height: 16),
                 if (!kIsWeb)
                   ListTile(

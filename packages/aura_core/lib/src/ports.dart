@@ -115,6 +115,10 @@ abstract interface class AuraTool {
   Future<String> run(Map<String, Object?> input);
 }
 
+/// Start of a tool result that is a picture (a screenshot): the rest is the
+/// JPEG in base64. Models that can see get the image itself.
+const toolImagePrefix = '[immagine jpeg base64] ';
+
 /// A tool from a plain function.
 class FunctionTool implements AuraTool {
   const FunctionTool({

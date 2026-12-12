@@ -232,6 +232,29 @@ class AuraBrain {
     if (gen == _generation) _setPhase(AuraPhase.idle);
   }
 
+  /// PC switched on: the morning summary right away (once a day, until
+  /// early afternoon) instead of waiting for [morningHour].
+  Future<void> startupBriefing() async {
+    final mem = memory;
+    if (!briefings || mem == null) return;
+    final now = clock.now();
+    if (now.hour < 5 || now.hour >= 14) return;
+    final day = now.toIso8601String().substring(0, 10);
+    if (await mem.recall('briefing:mattina') == day) return;
+    if (_current != AuraPhase.idle ||
+        state.channel == OutputChannel.silent) {
+      return;
+    }
+    await mem.remember('briefing:mattina', day);
+    await initiative(morningTask);
+  }
+
+  static const morningTask =
+      'È mattina e l\'utente è appena raggiungibile. Fagli un '
+      'buongiorno da assistente: usa gli strumenti per meteo, agenda di oggi '
+      'ed email importanti non lette se li hai; poi cosa lo aspetta oggi '
+      '(impegni, promemoria, cose che sai di lui). Massimo 4 frasi, parlato.';
+
   Future<void> _maybeBriefing() async {
     final mem = memory;
     if (!briefings || mem == null) return;
@@ -241,10 +264,7 @@ class AuraBrain {
       (
         'mattina',
         morningHour,
-        'È mattina e l\'utente è appena raggiungibile. Fagli un buongiorno '
-            'da assistente: cosa lo aspetta oggi (impegni, promemoria, cose '
-            'che sai di lui), eventuale tempo meteo dove si trova se lo sai '
-            'cercare. Massimo 3 frasi, parlato.',
+        morningTask,
       ),
       (
         'sera',
