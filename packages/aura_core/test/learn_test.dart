@@ -4,8 +4,11 @@ import 'package:test/test.dart';
 class _Llm implements LlmClient {
   @override
   Stream<LlmDelta> stream(LlmRequest request) async* {
-    if (request.system.contains('modulo memoria')) {
-      final said = request.turns.single.text;
+    final last = request.turns.last.text;
+    if (last.contains('modulo memoria')) {
+      // Same start as an answer, tools described but not to be used.
+      expect(request.toolsDisabled, isTrue);
+      final said = last.substring(last.indexOf("Frasi dell'utente"));
       yield LlmDelta(
         said.contains('Giulia')
             ? '- Si chiama Marco\n- Sua sorella si chiama Giulia\n'

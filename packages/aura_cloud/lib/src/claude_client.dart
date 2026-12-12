@@ -81,6 +81,8 @@ class ClaudeLlmClient implements LlmClient {
       if (!smart) 'thinking': {'type': 'disabled'},
       'output_config': {'effort': smart ? 'medium' : 'low'},
       if (tools.isNotEmpty) 'tools': tools,
+      if (tools.isNotEmpty && r.toolsDisabled)
+        'tool_choice': {'type': 'none'},
     };
   }
 

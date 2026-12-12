@@ -262,7 +262,12 @@ class LocalLlmClient implements LlmClient {
     ];
     Stream<LlamaCompletionChunk> chunks(bool withTools) => engine.create(
       messages,
-      tools: withTools && defs.isNotEmpty ? defs : null,
+      // Described even when they must not be used, so the prompt starts
+      // the same as the previous answer and the model reuses it.
+      tools: defs.isNotEmpty ? defs : null,
+      toolChoice: withTools && !request.toolsDisabled
+          ? ToolChoice.auto
+          : ToolChoice.none,
       // Spoken answers: no hidden reasoning, it would only add delay.
       enableThinking: false,
       params: GenerationParams(
@@ -307,7 +312,7 @@ class LocalLlmClient implements LlmClient {
             await Future<void>.delayed(const Duration(milliseconds: 100));
           }
         }
-        if (reply.isEmpty) break;
+        if (reply.isEmpty || request.toolsDisabled) break;
         messages.add(
           LlamaChatMessage.withContent(
             role: LlamaChatRole.assistant,

@@ -182,11 +182,17 @@ class AuraBrain {
     final gen = _generation;
     final out = StringBuffer();
     try {
-      await for (final d in llm.stream(LlmRequest(
-        system: '$_learnPrompt\nOggi è ${dayLabel(now)} ${now.year}.',
-        turns: [Turn(TurnRole.user, said.join('\n'), at: now)],
-        maxTokens: 120,
-      ))) {
+      // Same start as a normal answer (system prompt, tools, conversation):
+      // a local model reuses what it already read and only reads the note.
+      await for (final d in llm.stream(_request([
+        ..._recentTurns(),
+        Turn(
+            TurnRole.user,
+            '[Nota interna, non è l\'utente che parla e non rispondergli] '
+            '$_learnPrompt\nOggi è ${dayLabel(now)} ${now.year}.\n'
+            'Frasi dell\'utente:\n${said.join('\n')}',
+            at: now),
+      ], maxTokens: 120, toolsDisabled: true))) {
         // The user spoke again: drop it, the next pass covers it.
         if (gen != _generation) return const [];
         out.write(d.text);
@@ -419,28 +425,35 @@ class AuraBrain {
     }
   }
 
+  List<Turn> _recentTurns() => _history
+      .skip(_history.length > historyLimit ? _history.length - historyLimit : 0)
+      .map((t) => Turn(t.role, redactor.redact(t.text), at: t.at))
+      .toList();
+
+  LlmRequest _request(List<Turn> turns,
+          {ModelTier tier = ModelTier.fast,
+          int? maxTokens,
+          bool toolsDisabled = false}) =>
+      LlmRequest(
+        system: persona.systemPrompt(state, context: _cloudContext()),
+        turns: turns,
+        tier: tier,
+        maxTokens: maxTokens ?? (state.cognitiveLoad > 0.7 ? 120 : 300),
+        notes: _notes(),
+        tools: [
+          ...tools,
+          if (memory != null) _rememberTool,
+          ...?reminders?.tools,
+        ],
+        toolsDisabled: toolsDisabled,
+      );
+
   Future<void> _askCloud(ModelTier tier, int gen, {String? task}) async {
     _setPhase(AuraPhase.thinking);
     final turns = task != null
         ? [Turn(TurnRole.user, task, at: clock.now())]
-        : _history
-            .skip(_history.length > historyLimit
-                ? _history.length - historyLimit
-                : 0)
-            .map((t) => Turn(t.role, redactor.redact(t.text), at: t.at))
-            .toList();
-    final request = LlmRequest(
-      system: persona.systemPrompt(state, context: _cloudContext()),
-      turns: turns,
-      tier: tier,
-      maxTokens: state.cognitiveLoad > 0.7 ? 120 : 300,
-      notes: _notes(),
-      tools: [
-        ...tools,
-        if (memory != null) _rememberTool,
-        ...?reminders?.tools,
-      ],
-    );
+        : _recentTurns();
+    final request = _request(turns, tier: tier);
     final full = StringBuffer();
     try {
       final sentences = llm
@@ -658,10 +671,13 @@ class AuraBrain {
       final held = _held.take(3).map((s) => s.summary).join('. ');
       final more = _held.length > 3 ? ' E altre ${_held.length - 3} cose.' : '';
       _held.clear();
+      final text = 'Mentre eri occupato: $held.$more';
       if (_current == AuraPhase.idle) {
-        await _speakSentence('Mentre eri occupato: $held.$more', _generation,
-            proactive: true);
+        await _speakSentence(text, _generation, proactive: true);
         if (_current == AuraPhase.speaking) _setPhase(AuraPhase.idle);
+      } else {
+        // Aura is busy talking or listening: on screen, never lost.
+        _outputs.add(AuraOutput(text, OutputChannel.silent, proactive: true));
       }
     }
     _recent.add(signal);

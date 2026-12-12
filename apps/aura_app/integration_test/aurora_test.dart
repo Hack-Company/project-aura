@@ -289,9 +289,11 @@ void main() {
       ),
     );
     expect(held.action, InterventionAction.hold);
+    print('Fase di Aura prima della fine del non disturbare: ${brain.phase}');
     await run('non_disturbare', {'attivo': false});
     expect(brain.state.focusMode, isFalse);
     expect(said.last, contains('disco D'));
+    print('Detto alla fine del non disturbare: ${said.last}');
     final toastsOn = await Process.run('reg.exe', [
       'query',
       r'HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications',
