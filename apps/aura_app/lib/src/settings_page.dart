@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
 import 'adapters/model_store.dart';
+import 'claude_key_tile.dart';
 import 'diagnostics_page.dart';
 import 'voice_training_page.dart';
 
@@ -61,7 +62,13 @@ class _SettingsPageState extends State<SettingsPage> {
     final title = Theme.of(context).textTheme.titleMedium;
     return [
       const SizedBox(height: 24),
-      Text('Cervello', style: title),
+      Text('Cervello cloud (Claude)', style: title),
+      const SizedBox(height: 8),
+      ClaudeKeyTile(
+        onChanged: () async => widget.onVoiceChanged?.call(_s ?? s),
+      ),
+      const SizedBox(height: 24),
+      Text('Cervello sul telefono (senza internet)', style: title),
       if (_phone)
         ModelTile(
           key: const Key('model-brain-lite'),

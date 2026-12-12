@@ -1,4 +1,5 @@
-/// Hands-free loop: activation → listen → think → speak → back to standby.
+/// Hands-free loop: activation → listen → think → speak → listen again
+/// (a conversation) → back to standby after silence.
 /// Pure Dart, driven only by ports, so the same loop runs on phone, tablet,
 /// desktop and web with different adapters.
 library;
@@ -30,6 +31,7 @@ class VoiceController {
   final _subs = <StreamSubscription<Object?>>[];
   bool _listening = false;
   bool _running = false;
+  int _conversation = 0;
 
   /// Live transcription for the UI.
   Stream<String> get partials => _partials.stream;
@@ -53,20 +55,57 @@ class VoiceController {
 
   /// Any activation: wake word, earbud button, screen, watch.
   /// While Aura talks, an activation means "stop and listen to me".
+  ///
+  /// Then it is a conversation: after each answer Aura keeps listening, no
+  /// need to say "Aura" again, until the user stays silent or says goodbye.
+  /// While she answers the wake word stays on, so "Aura" interrupts her.
   Future<void> activate([
     ActivationSource source = ActivationSource.screen,
   ]) async {
     if (_listening) {
       // Second press while listening = cancel.
+      _conversation++;
       await stt.cancel();
       return;
     }
+    // Claim the conversation first: the one being interrupted must see it
+    // is no longer current as soon as its answer stops.
+    final id = ++_conversation;
     if (brain.phase == AuraPhase.speaking ||
         brain.phase == AuraPhase.thinking) {
       await brain.interrupt();
     }
-    _listening = true;
     voiceTrace.start('attivazione (${source.name})');
+    var followUp = false;
+    while (id == _conversation) {
+      final text = await _listenOnce(source, followUp);
+      if (text == null || id != _conversation) break;
+      _heard.add(text);
+      // Barge-in: "Aura" or the button interrupt her while she answers.
+      if (_running) await wakeWord?.start();
+      await brain.handleUtterance(text);
+      // A new activation took over (barge-in): it owns the loop now.
+      if (id != _conversation) return;
+      voiceTrace.mark('risposta finita');
+      if (_goodbye.hasMatch(text.trim())) break;
+      followUp = true;
+      voiceTrace.start('continuo ad ascoltare');
+    }
+    if (id != _conversation) return;
+    if (_running) await wakeWord?.start();
+    voiceTrace.mark('parola chiave di nuovo attiva');
+  }
+
+  /// "Grazie", "basta così", "a dopo"...: the conversation is over.
+  static final _goodbye = RegExp(
+    r'^(ok(ay)?[, ]*)?(grazie( mille)?|basta( così)?|a (dopo|più tardi)|'
+    r'ciao( ciao)?|niente|nient.altro|è tutto|fine|a posto così|perfetto,? grazie)[.!]?$',
+    caseSensitive: false,
+  );
+
+  /// One turn of listening. Null when nothing was said.
+  Future<String?> _listenOnce(ActivationSource source, bool followUp) async {
+    _listening = true;
     // The microphone is exclusive on most platforms: pause the spotter.
     await wakeWord?.stop();
     voiceTrace.mark('parola chiave in pausa');
@@ -100,10 +139,10 @@ class VoiceController {
     if (!RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(finalText)) {
       finalText = '';
     }
-    if (finalText.trim().isNotEmpty) {
-      _heard.add(finalText);
-      await brain.handleUtterance(finalText);
-    } else if (source != ActivationSource.wakeWord || error != null) {
+    if (finalText.trim().isNotEmpty) return finalText;
+    // Silence after an answer just ends the conversation.
+    if (!followUp &&
+        (source != ActivationSource.wakeWord || error != null)) {
       // Say on screen why nothing happened instead of failing silently.
       brain.notice(
         error == null
@@ -111,13 +150,12 @@ class VoiceController {
             : 'Non ho capito: il riconoscimento vocale ha risposto "$error".',
       );
     }
-    voiceTrace.mark('risposta finita');
-    if (_running) await wakeWord?.start();
-    voiceTrace.mark('parola chiave di nuovo attiva');
+    return null;
   }
 
   Future<void> stop() async {
     _running = false;
+    _conversation++;
     for (final s in _subs) {
       await s.cancel();
     }

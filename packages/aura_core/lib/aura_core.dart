@@ -9,6 +9,7 @@ export 'src/persona.dart';
 export 'src/ports.dart';
 export 'src/proactivity.dart';
 export 'src/redactor.dart';
+export 'src/reminders.dart';
 export 'src/router.dart';
 export 'src/sentence_chunker.dart';
 export 'src/settings.dart';

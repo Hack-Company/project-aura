@@ -18,7 +18,9 @@ import 'adapters/device_context.dart';
 import 'adapters/encrypted_memory.dart';
 import 'adapters/kokoro_tts.dart';
 import 'adapters/local_llm.dart';
+import 'adapters/claude_key.dart';
 import 'adapters/model_store.dart';
+import 'adapters/phone_actions.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
 import 'adapters/sherpa_wake_word.dart';
@@ -99,6 +101,8 @@ class AuraServices {
   /// The cloud model, or the demo stand-in when no gateway is configured.
   final LlmClient? cloudLlm;
   LocalLlmClient? _localLlm;
+  ClaudeLlmClient? _claude;
+  Timer? _ticker;
   KokoroTextToSpeech? _auraTts;
   OfflineSpeechToText? _offlineStt;
   final _subs = <StreamSubscription<Object?>>[];
@@ -155,6 +159,9 @@ class AuraServices {
     }
     final button = await EarbudButtonSource.init();
     final watch = WatchBridge()..attach(brain);
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      brain.tools.addAll(PhoneActions.tools);
+    }
     final systemStt = NativeSpeechToText();
     final stt = SwitchableSpeechToText(systemStt);
     final wake = AuraWakeWord();
@@ -200,7 +207,15 @@ class AuraServices {
     final m = models;
     if (m == null) return;
     final brainLlm = llm;
-    final cloud = cloudLlm;
+    // The user's own Claude key (settings) is the real cloud brain until
+    // the gateway exists; without either, the cloud is the demo stand-in.
+    final key = await ClaudeKey.read();
+    final claude = key == null
+        ? null
+        : (_claude ??= ClaudeLlmClient(apiKey: ClaudeKey.read));
+    final realCloud = _gateway.isNotEmpty || claude != null;
+    final cloud = _gateway.isEmpty ? (claude ?? cloudLlm) : cloudLlm;
+    brain.briefings = realCloud;
     if (brainLlm != null && cloud != null) {
       final model = await _brainModel(s, m);
       if (model != null) {
@@ -216,9 +231,7 @@ class AuraServices {
         );
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
-        brainLlm.use(
-          _gateway.isEmpty ? local : FallbackLlmClient(cloud, local),
-        );
+        brainLlm.use(realCloud ? FallbackLlmClient(cloud, local) : local);
         // A failed warm-up is retried on the first question, which then
         // explains the error aloud: never fall back to the demo silently.
         unawaited(local.warmUp().catchError((Object e) => local.lastError = e));
@@ -392,6 +405,12 @@ class AuraServices {
       }
     }
     await voice?.start();
+    // Timers, reminders and morning/evening summaries.
+    unawaited(brain.tick());
+    _ticker = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => unawaited(brain.tick().catchError((Object _) {})),
+    );
     // Background listening: arm the media session (Android foreground
     // service with the microphone type) only once the mic is allowed,
     // otherwise Android 14 refuses to start the service.
@@ -426,10 +445,11 @@ class AuraServices {
     for (final s in _subs) {
       await s.cancel();
     }
+    _ticker?.cancel();
     await voice?.dispose();
     await _localLlm?.dispose();
   }
 
   /// No real brain yet: no gateway and the on-device model is not in use.
-  bool get demoMode => _gateway.isEmpty && llm?.current is! LocalLlmClient;
+  bool get demoMode => llm?.current is FakeLlm;
 }

@@ -82,7 +82,12 @@ class LlmRequest {
     this.tier = ModelTier.fast,
     this.maxTokens = 300,
     this.notes = '',
+    this.tools = const [],
   });
+
+  /// What Aura can do during this answer; models that support tools call
+  /// them and keep talking with the result. Others ignore them.
+  final List<AuraTool> tools;
   final String system;
 
   /// Facts for this answer (today's date, remembered things), also inside
@@ -92,6 +97,41 @@ class LlmRequest {
   final List<Turn> turns;
   final ModelTier tier;
   final int maxTokens;
+}
+
+/// Something Aura can do on her own (set a timer, remember a fact, call
+/// someone...), offered to the model as a tool.
+abstract interface class AuraTool {
+  /// snake_case, unique.
+  String get name;
+
+  /// For the model: what it does and when to use it.
+  String get description;
+
+  /// JSON Schema of the input object.
+  Map<String, Object?> get inputSchema;
+
+  /// Does it and returns a short result for the model ("timer avviato").
+  Future<String> run(Map<String, Object?> input);
+}
+
+/// A tool from a plain function.
+class FunctionTool implements AuraTool {
+  const FunctionTool({
+    required this.name,
+    required this.description,
+    required this.inputSchema,
+    required Future<String> Function(Map<String, Object?> input) run,
+  }) : _run = run;
+  @override
+  final String name;
+  @override
+  final String description;
+  @override
+  final Map<String, Object?> inputSchema;
+  final Future<String> Function(Map<String, Object?> input) _run;
+  @override
+  Future<String> run(Map<String, Object?> input) => _run(input);
 }
 
 /// Cloud language model, always streamed.
