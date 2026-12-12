@@ -4,16 +4,13 @@
 library;
 
 import 'dart:async';
-import 'dart:ffi';
 import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
-import 'package:ffi/ffi.dart';
 
 import 'pc_tools.dart';
-
-typedef _QunsNative = Int32 Function(Pointer<Int32>);
-typedef _Quns = int Function(Pointer<Int32>);
+import 'win_notification_state_stub.dart'
+    if (dart.library.ffi) 'win_notification_state.dart';
 
 /// Why the user should not be interrupted, or null.
 typedef BusyProbe = Future<String?> Function();
@@ -125,19 +122,7 @@ class PcMonitor implements ContextSource {
 
   /// SHQueryUserNotificationState: 2 busy (full screen), 3 Direct3D full
   /// screen, 4 presentation, 5 free, 6 quiet time, 7 Store app full screen.
-  static int notificationState() {
-    if (!Platform.isWindows) return 5;
-    final shell = DynamicLibrary.open('shell32.dll');
-    final query = shell.lookupFunction<_QunsNative, _Quns>(
-      'SHQueryUserNotificationState',
-    );
-    final out = calloc<Int32>();
-    try {
-      return query(out) == 0 ? out.value : 5;
-    } finally {
-      calloc.free(out);
-    }
-  }
+  static int notificationState() => windowsNotificationState();
 
   static const _micKey =
       r'HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager'
