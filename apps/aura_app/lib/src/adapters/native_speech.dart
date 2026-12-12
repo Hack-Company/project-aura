@@ -22,7 +22,8 @@ class NativeSpeechToText implements SpeechToText {
       // The plugin keeps the first callbacks it was initialized with, so
       // they forward to whichever listen() is current.
       _out = out;
-      _ready = _ready ||
+      _ready =
+          _ready ||
           await _engine.initialize(
             onError: (e) {
               final o = _out;
@@ -46,7 +47,9 @@ class NativeSpeechToText implements SpeechToText {
             },
           );
       if (!_ready) {
-        out.addError('riconoscimento vocale non disponibile su questo telefono');
+        out.addError(
+          'riconoscimento vocale non disponibile su questo telefono',
+        );
         await out.close();
         return;
       }
@@ -107,7 +110,11 @@ class NativeTextToSpeech implements TextToSpeech {
     // earbuds routing follows the OS (earbuds win when connected).
     if (channel == OutputChannel.silent) return;
     await _init();
-    await _tts.speak(sentence);
+    // Without an audio device the end is never reported: do not hang.
+    await Future<void>.value(_tts.speak(sentence)).timeout(
+      Duration(milliseconds: 5000 + sentence.length * 120),
+      onTimeout: () {},
+    );
   }
 
   @override

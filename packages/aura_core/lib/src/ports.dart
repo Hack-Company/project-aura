@@ -83,7 +83,12 @@ class LlmRequest {
     this.maxTokens = 300,
     this.notes = '',
     this.tools = const [],
+    this.toolsDisabled = false,
   });
+
+  /// The [tools] are described (so the request starts like an answer and a
+  /// local model reuses what it already read) but must not be called.
+  final bool toolsDisabled;
 
   /// What Aura can do during this answer; models that support tools call
   /// them and keep talking with the result. Others ignore them.
@@ -114,6 +119,10 @@ abstract interface class AuraTool {
   /// Does it and returns a short result for the model ("timer avviato").
   Future<String> run(Map<String, Object?> input);
 }
+
+/// Start of a tool result that is a picture (a screenshot): the rest is the
+/// JPEG in base64. Models that can see get the image itself.
+const toolImagePrefix = '[immagine jpeg base64] ';
 
 /// A tool from a plain function.
 class FunctionTool implements AuraTool {

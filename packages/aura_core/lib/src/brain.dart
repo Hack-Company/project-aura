@@ -141,6 +141,80 @@ class AuraBrain {
         }
     }
     if (gen == _generation) _setPhase(AuraPhase.idle);
+    if (!lastIgnored && route is CloudRoute) _scheduleLearning();
+  }
+
+  /// Automatic memory for brains without tools (the on-device one): after
+  /// each exchange, once Aura is quiet, the model is asked what is worth
+  /// remembering about the user. Claude saves facts itself with a tool.
+  bool autoLearn = false;
+  Duration learnDelay = const Duration(seconds: 2);
+  Timer? _learnTimer;
+  Turn? _learnedUpTo;
+
+  void _scheduleLearning() {
+    if (!autoLearn || memory == null) return;
+    _learnTimer?.cancel();
+    _learnTimer = Timer(learnDelay, () => unawaited(learn()));
+  }
+
+  static const _learnPrompt =
+      'Sei il modulo memoria di un assistente personale. Dalle frasi '
+      "dell'utente estrai solo fatti duraturi e utili su di lui: come si "
+      'chiama, persone della sua vita con il loro ruolo, lavoro, luoghi, '
+      'gusti, abitudini, salute, impegni con la data. Una riga per fatto, in '
+      'terza persona, breve, con la data assoluta se serve. Niente opinioni, '
+      'domande, saluti o cose dette per caso. Se non c\'è nulla da '
+      'ricordare scrivi solo: NIENTE';
+
+  /// Extracts durable facts from what the user said since the last time
+  /// and saves them. Returns the new facts. Never runs while Aura talks.
+  Future<List<String>> learn() async {
+    if (memory == null || _current != AuraPhase.idle) return const [];
+    final start = _learnedUpTo == null ? 0 : _history.indexOf(_learnedUpTo!) + 1;
+    final said = [
+      for (final t in _history.skip(start < 0 ? 0 : start))
+        if (t.role == TurnRole.user) t.text,
+    ];
+    if (_history.isNotEmpty) _learnedUpTo = _history.last;
+    if (said.isEmpty) return const [];
+    final now = clock.now();
+    final gen = _generation;
+    final out = StringBuffer();
+    try {
+      // Same start as a normal answer (system prompt, tools, conversation):
+      // a local model reuses what it already read and only reads the note.
+      await for (final d in llm.stream(_request([
+        ..._recentTurns(),
+        Turn(
+            TurnRole.user,
+            '[Nota interna, non è l\'utente che parla e non rispondergli] '
+            '$_learnPrompt\nOggi è ${dayLabel(now)} ${now.year}.\n'
+            'Frasi dell\'utente:\n${said.join('\n')}',
+            at: now),
+      ], maxTokens: 120, toolsDisabled: true))) {
+        // The user spoke again: drop it, the next pass covers it.
+        if (gen != _generation) return const [];
+        out.write(d.text);
+      }
+    } catch (_) {
+      return const [];
+    }
+    final facts = [
+      for (final raw in out.toString().split('\n')) ?_cleanFact(raw),
+    ];
+    for (final f in facts) {
+      await rememberFact(f);
+    }
+    return facts;
+  }
+
+  static String? _cleanFact(String raw) {
+    final f = raw.replaceFirst(RegExp(r'^\s*([-*•]|\d+[.)])\s*'), '').trim();
+    if (f.length < 8 || f.length > 160) return null;
+    if (RegExp(r'^niente\b', caseSensitive: false).hasMatch(f)) return null;
+    if (f.endsWith('?')) return null;
+    return f;
   }
 
   /// Timers and reminders Aura says herself when due (see [tick]).
@@ -164,6 +238,46 @@ class AuraBrain {
     if (gen == _generation) _setPhase(AuraPhase.idle);
   }
 
+  /// PC switched on: the morning summary right away (once a day, until
+  /// early afternoon) instead of waiting for [morningHour].
+  Future<void> startupBriefing() async {
+    final mem = memory;
+    if (!briefings || mem == null) return;
+    final now = clock.now();
+    if (now.hour < 5 || now.hour >= 14) return;
+    final day = now.toIso8601String().substring(0, 10);
+    if (await mem.recall('briefing:mattina') == day) return;
+    if (_current != AuraPhase.idle ||
+        state.channel == OutputChannel.silent) {
+      return;
+    }
+    await mem.remember('briefing:mattina', day);
+    await initiative(await _withFacts(morningTask));
+  }
+
+  /// Fresh data for the morning summary (weather, agenda, unread email),
+  /// fetched before the model writes it, so it reports instead of guessing.
+  Future<String> Function()? briefingFacts;
+
+  Future<String> _withFacts(String task) async {
+    final f = briefingFacts;
+    if (f == null) return task;
+    try {
+      final facts = (await f()).trim();
+      return facts.isEmpty
+          ? task
+          : '$task\nDati aggiornati da usare (non inventare altro): $facts';
+    } catch (_) {
+      return task;
+    }
+  }
+
+  static const morningTask =
+      'È mattina e l\'utente è appena raggiungibile. Fagli un '
+      'buongiorno da assistente: usa gli strumenti per meteo, agenda di oggi '
+      'ed email importanti non lette se li hai; poi cosa lo aspetta oggi '
+      '(impegni, promemoria, cose che sai di lui). Massimo 4 frasi, parlato.';
+
   Future<void> _maybeBriefing() async {
     final mem = memory;
     if (!briefings || mem == null) return;
@@ -173,10 +287,7 @@ class AuraBrain {
       (
         'mattina',
         morningHour,
-        'È mattina e l\'utente è appena raggiungibile. Fagli un buongiorno '
-            'da assistente: cosa lo aspetta oggi (impegni, promemoria, cose '
-            'che sai di lui), eventuale tempo meteo dove si trova se lo sai '
-            'cercare. Massimo 3 frasi, parlato.',
+        morningTask,
       ),
       (
         'sera',
@@ -193,7 +304,7 @@ class AuraBrain {
         continue; // retried at the next tick within the hour
       }
       await mem.remember(key, day);
-      await initiative(task);
+      await initiative(kind == 'mattina' ? await _withFacts(task) : task);
     }
   }
 
@@ -331,28 +442,35 @@ class AuraBrain {
     }
   }
 
+  List<Turn> _recentTurns() => _history
+      .skip(_history.length > historyLimit ? _history.length - historyLimit : 0)
+      .map((t) => Turn(t.role, redactor.redact(t.text), at: t.at))
+      .toList();
+
+  LlmRequest _request(List<Turn> turns,
+          {ModelTier tier = ModelTier.fast,
+          int? maxTokens,
+          bool toolsDisabled = false}) =>
+      LlmRequest(
+        system: persona.systemPrompt(state, context: _cloudContext()),
+        turns: turns,
+        tier: tier,
+        maxTokens: maxTokens ?? (state.cognitiveLoad > 0.7 ? 120 : 300),
+        notes: _notes(),
+        tools: [
+          ...tools,
+          if (memory != null) _rememberTool,
+          ...?reminders?.tools,
+        ],
+        toolsDisabled: toolsDisabled,
+      );
+
   Future<void> _askCloud(ModelTier tier, int gen, {String? task}) async {
     _setPhase(AuraPhase.thinking);
     final turns = task != null
         ? [Turn(TurnRole.user, task, at: clock.now())]
-        : _history
-            .skip(_history.length > historyLimit
-                ? _history.length - historyLimit
-                : 0)
-            .map((t) => Turn(t.role, redactor.redact(t.text), at: t.at))
-            .toList();
-    final request = LlmRequest(
-      system: persona.systemPrompt(state, context: _cloudContext()),
-      turns: turns,
-      tier: tier,
-      maxTokens: state.cognitiveLoad > 0.7 ? 120 : 300,
-      notes: _notes(),
-      tools: [
-        ...tools,
-        if (memory != null) _rememberTool,
-        ...?reminders?.tools,
-      ],
-    );
+        : _recentTurns();
+    final request = _request(turns, tier: tier);
     final full = StringBuffer();
     try {
       final sentences = llm
@@ -562,7 +680,28 @@ class AuraBrain {
 
   /// Feed every context signal here. Returns the decision for logging/UI.
   Future<InterventionDecision> onSignal(ContextSignal signal) async {
+    final wasBusy = estimator.state.focusMode || estimator.state.sleeping;
     estimator.update(signal);
+    final nowFree = !estimator.state.focusMode && !estimator.state.sleeping;
+    if (wasBusy && nowFree && _held.isNotEmpty) {
+      // The call / film / focus is over: what was kept aside, in one go.
+      final held = _held.take(3).map((s) => s.summary).join('. ');
+      final more = _held.length > 3 ? ' E altre ${_held.length - 3} cose.' : '';
+      _held.clear();
+      final text = 'Mentre eri occupato: $held.$more';
+      if (_current == AuraPhase.idle) {
+        await _speakSentence(text, _generation, proactive: true);
+        if (_current == AuraPhase.speaking) _setPhase(AuraPhase.idle);
+      } else {
+        // Aura is busy talking or listening: on screen, never lost.
+        _outputs.add(AuraOutput(text, OutputChannel.silent, proactive: true));
+      }
+    }
+    // "Busy / free again" only changes the state: nothing to say about it.
+    if (signal.data.containsKey('busy')) {
+      return const InterventionDecision(
+          InterventionAction.drop, 0, 'stato utente');
+    }
     _recent.add(signal);
     if (_recent.length > 50) _recent.removeAt(0);
 

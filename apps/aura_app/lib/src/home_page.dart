@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'aura_orb.dart';
@@ -329,6 +330,10 @@ class _HomePageState extends State<HomePage> {
                     models: widget.services.models,
                     onVoiceChanged: widget.services.applyVoice,
                     wake: widget.services.wake,
+                    onConnectionsChanged:
+                        defaultTargetPlatform == TargetPlatform.windows
+                        ? widget.services.restartSources
+                        : null,
                   ),
                 ),
               ),

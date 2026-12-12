@@ -22,7 +22,7 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -34,6 +34,10 @@ jobs:
         working-directory: apps/aura_app
         shell: bash
         run: flutter test integration_test/desktop_live_test.dart -d windows --reporter expanded
+      - name: Every Aurora PC function inside the real Windows app
+        working-directory: apps/aura_app
+        shell: bash
+        run: flutter test integration_test/aurora_test.dart -d windows --reporter expanded
       - name: Build Windows desktop app
         working-directory: apps/aura_app
         shell: bash

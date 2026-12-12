@@ -64,6 +64,18 @@ class SpeechModel {
     approxMb: 650,
   );
 
+  /// 3D-Speaker CAM++ trained on VoxCeleb (Apache 2.0): a voice print, to
+  /// tell the user's voice from the TV and other people.
+  static const speakerId = SpeechModel(
+    id: 'campplus-voxceleb',
+    title: 'Riconoscimento della tua voce',
+    url:
+        '$_base/speaker-recongition-models/'
+        '3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx',
+    files: ['speaker.onnx'],
+    approxMb: 28,
+  );
+
   /// Qwen3.5 2B instruct, Q4_K_M (Apache 2.0): the free on-device brain,
   /// run by llama.cpp. Good Italian, about 1.3 GB, fine on mid-range phones.
   static const offlineBrain = SpeechModel(
@@ -113,6 +125,34 @@ class SpeechModel {
     approxMb: 6200,
   );
 
+  /// The eyes of a Qwen3.5 PC brain (its vision projector, Apache 2.0): with
+  /// it the on-device model reads screenshots. One per brain size.
+  static SpeechModel? visionFor(SpeechModel brain) => switch (brain.id) {
+    'qwen3.5-4b-q4km' => visionPc4b,
+    'qwen3.5-9b-q4km' => visionPc9b,
+    _ => null,
+  };
+
+  static const visionPc4b = SpeechModel(
+    id: 'qwen3.5-4b-vision',
+    title: 'Vista dello schermo (4B)',
+    url:
+        'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/'
+        'mmproj-F16.gguf',
+    files: ['mmproj.gguf'],
+    approxMb: 680,
+  );
+
+  static const visionPc9b = SpeechModel(
+    id: 'qwen3.5-9b-vision',
+    title: 'Vista dello schermo (9B)',
+    url:
+        'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/'
+        'mmproj-F16.gguf',
+    files: ['mmproj.gguf'],
+    approxMb: 920,
+  );
+
   /// Qwen3.5 0.8B instruct, Q4_K_M (Apache 2.0): the phone brain. About 2.5
   /// times less work per word than the 2B, so phones stay cool and fluid.
   static const offlineBrainLite = SpeechModel(
@@ -157,8 +197,33 @@ class ModelStore {
     if (dir.existsSync()) await dir.delete(recursive: true);
   }
 
+  /// Installs running now, shared so that settings and the automatic
+  /// setup never download the same model twice at once.
+  static final _running = <String, Stream<ModelProgress>>{};
+
   /// Downloads and unpacks [m]; safe to call again after a failure.
-  Stream<ModelProgress> install(SpeechModel m) async* {
+  Stream<ModelProgress> install(SpeechModel m) {
+    final running = _running[m.id];
+    if (running != null) return running;
+    late final Stream<ModelProgress> shared;
+    shared = _install(m)
+        .transform(
+          StreamTransformer<ModelProgress, ModelProgress>.fromHandlers(
+            handleDone: (sink) {
+              if (identical(_running[m.id], shared)) _running.remove(m.id);
+              sink.close();
+            },
+            handleError: (e, st, sink) {
+              if (identical(_running[m.id], shared)) _running.remove(m.id);
+              sink.addError(e, st);
+            },
+          ),
+        )
+        .asBroadcastStream();
+    return _running[m.id] = shared;
+  }
+
+  Stream<ModelProgress> _install(SpeechModel m) async* {
     final dir = await dirOf(m);
     await dir.create(recursive: true);
     final archive = File(

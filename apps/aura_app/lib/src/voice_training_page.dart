@@ -1,16 +1,39 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
+import 'adapters/model_store.dart';
+import 'adapters/speaker_id.dart';
 
 /// "Allena la tua voce": the user says "Aura" five times and the wake word
 /// learns their own pronunciation. A live bar shows how "Aura"-like the
 /// microphone sounds right now.
 class VoiceTrainingPage extends StatefulWidget {
-  const VoiceTrainingPage({super.key, required this.wake});
+  const VoiceTrainingPage({
+    super.key,
+    required this.wake,
+    this.models,
+    this.onVoicePrint,
+  });
   final AuraWakeWord wake;
+
+  /// Where the voice-print model is downloaded; null hides that section.
+  final ModelStore? models;
+
+  /// Called after a voice print is saved (the settings switch listening to
+  /// the offline recognizer, the only one that can check it).
+  final Future<void> Function()? onVoicePrint;
+
+  /// Phrases read aloud to record the voice print: varied sounds, about
+  /// four seconds each.
+  static const phrases = [
+    'Aura, che tempo farà domani pomeriggio a Milano?',
+    'Ricordami di chiamare il dentista lunedì mattina alle nove.',
+    'Metti un timer di dieci minuti per la pasta, per favore.',
+  ];
 
   static const takes = 5;
 
@@ -60,6 +83,78 @@ class _VoiceTrainingPageState extends State<VoiceTrainingPage> {
       }
     });
     unawaited(_wake.start());
+    SpeakerId.load().then((p) {
+      if (mounted) setState(() => _hasPrint = p != null);
+    });
+  }
+
+  var _hasPrint = false;
+  var _printBusy = false;
+  String _printStatus = '';
+
+  /// Records the phrases from the open microphone and saves the voice
+  /// print (downloading the small model the first time).
+  Future<void> _recordPrint() async {
+    final models = widget.models;
+    if (models == null) return;
+    setState(() {
+      _printBusy = true;
+      _printStatus = 'Preparo il riconoscimento della voce…';
+    });
+    try {
+      if (!await models.isReady(SpeechModel.speakerId)) {
+        await models.install(SpeechModel.speakerId).drain<void>();
+      }
+      final extractor = SpeakerId.extractor(
+        await models.path(SpeechModel.speakerId, 'speaker.onnx'),
+      );
+      await _wake.start();
+      final prints = <Float32List>[];
+      for (final (i, phrase) in VoiceTrainingPage.phrases.indexed) {
+        if (!mounted) return;
+        setState(
+          () => _printStatus =
+              'Leggi ad alta voce (${i + 1} di '
+              '${VoiceTrainingPage.phrases.length}):\n«$phrase»',
+        );
+        final chunks = <double>[];
+        final sub = _wake.audio.listen(chunks.addAll);
+        await Future<void>.delayed(const Duration(milliseconds: 4500));
+        await sub.cancel();
+        final p = SpeakerId.embed(extractor, Float32List.fromList(chunks));
+        if (p.isNotEmpty) prints.add(p);
+      }
+      extractor.free();
+      if (prints.length < 2) throw StateError('microfono muto');
+      await SpeakerId.save(prints);
+      await widget.onVoicePrint?.call();
+      if (!mounted) return;
+      setState(() {
+        _hasPrint = true;
+        _printStatus =
+            'Fatto: da ora rispondo solo alla tua voce. La TV e le altre '
+            'persone le lascio parlare.';
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _printStatus =
+              'Non sono riuscita a registrarti: controlla il microfono e '
+              'riprova.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _printBusy = false);
+    }
+  }
+
+  Future<void> _forgetPrint() async {
+    await SpeakerId.forget();
+    if (!mounted) return;
+    setState(() {
+      _hasPrint = false;
+      _printStatus = 'Impronta dimenticata: ascolto di nuovo tutti.';
+    });
   }
 
   @override
@@ -227,6 +322,42 @@ class _VoiceTrainingPageState extends State<VoiceTrainingPage> {
             'deve somigliare a «Aura» perché io mi svegli.',
             style: TextStyle(color: Colors.white60),
           ),
+          if (widget.models != null) ...[
+            const SizedBox(height: 32),
+            Text(
+              'Solo la mia voce',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Leggi tre frasi e imparo la tua impronta vocale: poi ignoro '
+              'la TV e le altre persone. Salvo solo l\'impronta, mai la '
+              'registrazione.',
+              style: TextStyle(color: Colors.white70),
+            ),
+            const SizedBox(height: 12),
+            if (_printStatus.isNotEmpty)
+              Text(
+                _printStatus,
+                key: const Key('voice-print-status'),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            const SizedBox(height: 12),
+            FilledButton.tonal(
+              key: const Key('voice-print-start'),
+              onPressed: _printBusy || _busy ? null : _recordPrint,
+              child: Text(
+                _hasPrint ? 'Registra di nuovo' : 'Registra la mia voce',
+              ),
+            ),
+            if (_hasPrint && !_printBusy)
+              TextButton(
+                key: const Key('voice-print-forget'),
+                onPressed: _forgetPrint,
+                child: const Text('Ascolta di nuovo tutti'),
+              ),
+          ],
         ],
       ),
     );

@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
@@ -50,6 +51,31 @@ class LocalLlmClient implements LlmClient {
   }
 
   Future<LlamaEngine> _load() => _engine ??= () async {
+    final engine = await _loadModel();
+    // PC: the eyes, if downloaded, so the model can read screenshots.
+    final eyes = SpeechModel.visionFor(model);
+    if (!mobile && eyes != null && await _models.isReady(eyes)) {
+      try {
+        await engine.loadMultimodalProjectorSource(
+          ModelSource.path(await _models.path(eyes, eyes.files.first)),
+        );
+        vision = true;
+      } catch (e) {
+        // ignore: avoid_print
+        print('Vista non disponibile: $e');
+      }
+    }
+    return engine;
+  }();
+
+  /// The model can see images (screenshots).
+  bool vision = false;
+
+  /// Threads for the CPU: half the cores (the fast ones, on most PCs),
+  /// between 4 and 8, leaving the rest to voice and screen.
+  static int get _pcThreads => (Platform.numberOfProcessors ~/ 2).clamp(4, 8);
+
+  Future<LlamaEngine> _loadModel() async {
     final file = await _models.path(model, model.files.first);
     if (gpu && !await _gpuCrashedBefore()) {
       // A GPU driver can take the whole app down instead of throwing: leave
@@ -78,21 +104,21 @@ class LocalLlmClient implements LlmClient {
     device = 'processore';
     return LlamaEngine.load(
       LlamaModel(ModelSource.path(file)),
-      // Aura only keeps the last turns of short spoken answers, so a small
-      // context is enough and keeps memory low. Four threads use the fast
-      // cores and leave the rest to the app.
+      // Phones: Aura only keeps the last turns of short spoken answers, so
+      // a small context is enough and keeps memory low.
       params: ModelParams(
-        contextSize: mobile ? 2048 : 4096,
+        // PC: room for the actions' descriptions and a long conversation.
+        contextSize: mobile ? 2048 : 8192,
         device: _apple ? ComputeDevice.auto : ComputeDevice.cpu,
-        numberOfThreads: mobile ? 3 : 4,
-        numberOfThreadsBatch: mobile ? 3 : 4,
+        numberOfThreads: mobile ? 3 : _pcThreads,
+        numberOfThreadsBatch: mobile ? 3 : _pcThreads,
         // Smaller batches: reading the question comes in shorter bursts, so
         // the UI and audio threads still get CPU time.
         batchSize: mobile ? 256 : 512,
         microBatchSize: mobile ? 128 : 512,
       ),
     );
-  }();
+  }
 
   bool _gpuLoaded = false;
 
@@ -187,16 +213,24 @@ class LocalLlmClient implements LlmClient {
 
   Completer<void>? _running;
 
+  /// Tool rounds in one answer before the model must reply in words.
+  static const maxToolRounds = 4;
+
   Stream<LlmDelta> _answer(
     LlamaEngine engine,
     LlmRequest request,
     int heat,
   ) async* {
-    final messages = [
-      LlamaChatMessage.fromText(
-        role: LlamaChatRole.system,
-        text: request.system,
-      ),
+    // The context (time, place, state) changes at every question: kept out
+    // of the system prompt, the system prompt and the tools after it stay
+    // the same and the model reuses them instead of reading them again.
+    final (system, context) = splitContext(request.system);
+    final notes = [
+      if (context.isNotEmpty) context,
+      if (request.notes.isNotEmpty) request.notes,
+    ].join('; ');
+    final messages = <LlamaChatMessage>[
+      LlamaChatMessage.fromText(role: LlamaChatRole.system, text: system),
       for (final (i, t) in request.turns.indexed)
         LlamaChatMessage.fromText(
           role: t.role == TurnRole.user
@@ -207,48 +241,164 @@ class LocalLlmClient implements LlmClient {
           text:
               i == request.turns.length - 1 &&
                   t.role == TurnRole.user &&
-                  request.notes.isNotEmpty
-              ? '${t.text}\n\n(Note per rispondere: ${request.notes}.)'
+                  notes.isNotEmpty
+              ? '${t.text}\n\n(Note per rispondere: $notes.)'
               : t.text,
         ),
     ];
-    Stream<LlamaCompletionChunk> chunks() => engine.create(
-      messages,
-      // Spoken answers: no hidden reasoning, it would only add delay.
-      enableThinking: false,
-      params: GenerationParams(
-        maxTokens: !mobile
-            ? request.maxTokens
-            : heat >= 3
-            ? 60
-            : (request.maxTokens > 120 ? 120 : request.maxTokens),
-        temp: 0.7,
-        topP: 0.8,
-        topK: 20,
-        penalty: 1.05,
-      ),
+    // PC: the same actions as the cloud brain (apps, files, web...), run
+    // by the model through its chat template's tool calls. Phones skip
+    // them: the longer prompt costs seconds there.
+    // On the processor only the actions the sentence hints at: every tool
+    // described costs seconds there. A graphics card reads them all at once.
+    final lastUser = request.turns.lastWhere(
+      (t) => t.role == TurnRole.user,
+      orElse: () => Turn(TurnRole.user, '', at: DateTime.now()),
     );
+    final tools = mobile
+        ? const <AuraTool>[]
+        : _gpuLoaded
+        ? request.tools
+        : pickTools(request.tools, lastUser.text);
+    final byName = {for (final t in tools) t.name: t};
+    final defs = [
+      for (final t in tools)
+        // Qwen's chat format takes tools described parameter by parameter.
+        ToolDefinition(
+          name: t.name,
+          description: t.description,
+          parameters: toolParams(t.inputSchema),
+        ),
+    ];
+    // A clear command on the first round: the model must act, not guess.
+    final clear = request.toolsDisabled
+        ? null
+        : clearTool(tools, lastUser.text);
+    Stream<LlamaCompletionChunk> chunks(bool withTools, {bool force = false}) =>
+        engine.create(
+          messages,
+          // Described even when they must not be used, so the prompt starts
+          // the same as the previous answer and the model reuses it.
+          tools: defs.isNotEmpty ? defs : null,
+          toolChoice: !withTools || request.toolsDisabled
+              ? ToolChoice.none
+              : force
+              ? ToolChoice.required
+              : ToolChoice.auto,
+          // Spoken answers: no hidden reasoning, it would only add delay.
+          enableThinking: false,
+          params: GenerationParams(
+            maxTokens: !mobile
+                ? request.maxTokens
+                : heat >= 3
+                ? 60
+                : (request.maxTokens > 120 ? 120 : request.maxTokens),
+            temp: 0.7,
+            topP: 0.8,
+            topK: 20,
+            penalty: 1.05,
+          ),
+        );
+    // Runs the model's calls and adds them, with their results, to the
+    // conversation.
+    Future<void> runCalls(List<LlamaToolCallContent> reply) async {
+      messages.add(
+        LlamaChatMessage.withContent(
+          role: LlamaChatRole.assistant,
+          content: reply,
+        ),
+      );
+      for (final call in reply) {
+        final tool = byName[call.name];
+        voiceTrace.mark('azione ${call.name}');
+        String out;
+        try {
+          out = tool == null
+              ? 'strumento sconosciuto'
+              : await tool.run(Map<String, Object?>.from(call.arguments));
+        } catch (e) {
+          out = 'errore: ${_short(e)}';
+        }
+        final image = out.startsWith(toolImagePrefix);
+        messages.add(
+          LlamaChatMessage.withContent(
+            role: LlamaChatRole.tool,
+            content: [
+              LlamaToolResultContent(
+                id: call.id,
+                name: call.name,
+                result: !image
+                    ? out
+                    : vision
+                    ? 'ecco la schermata'
+                    : 'non posso vedere: la vista dello schermo non è '
+                          'ancora scaricata',
+                content: [
+                  if (image && vision)
+                    LlamaImageContent(
+                      bytes: base64.decode(
+                        out.substring(toolImagePrefix.length),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      }
+    }
+
     var said = false;
     var finished = false;
     try {
-      for (var attempt = 0; ; attempt++) {
-        try {
-          await for (final c in chunks()) {
-            // Small models slip in emoji and markdown despite the prompt;
-            // the voice would read them out, so drop them.
-            final text = c.text.replaceAll(_unspeakable, '');
-            if (text.isNotEmpty) {
-              said = true;
-              yield LlmDelta(text);
+      // A clear command for an action with nothing to fill in ("che tempo
+      // fa", "guarda lo schermo"): done first, the model then only tells
+      // the result, so it cannot answer by guessing.
+      final c = clear;
+      var first = 0;
+      if (c != null && _nothingToFill(c, lastUser.text)) {
+        await runCalls([
+          LlamaToolCallContent(
+            id: 'aura-0',
+            name: c.name,
+            arguments: const {},
+            rawJson: '{}',
+          ),
+        ]);
+        first = 1;
+      }
+      for (var round = first; ; round++) {
+        late List<LlamaToolCallContent> reply;
+        for (var attempt = 0; ; attempt++) {
+          final acc = _ToolCalls();
+          try {
+            // After a few tool rounds the model must answer in words.
+            await for (final c in chunks(
+              round < maxToolRounds,
+              force: round == 0 && clear != null,
+            )) {
+              acc.add(c);
+              // Small models slip in emoji and markdown despite the prompt;
+              // the voice would read them out, so drop them.
+              final text = c.text.replaceAll(_unspeakable, '');
+              if (text.isNotEmpty) {
+                said = true;
+                yield LlmDelta(text);
+              }
             }
+            reply = acc.calls;
+            break;
+          } on LlamaException catch (e) {
+            // The answer just stopped is still winding down: wait for it.
+            if (said || attempt >= 50 || !'$e'.contains('in progress')) {
+              rethrow;
+            }
+            engine.cancelGeneration();
+            await Future<void>.delayed(const Duration(milliseconds: 100));
           }
-          break;
-        } on LlamaException catch (e) {
-          // The answer just stopped is still winding down: wait for it.
-          if (said || attempt >= 50 || !'$e'.contains('in progress')) rethrow;
-          engine.cancelGeneration();
-          await Future<void>.delayed(const Duration(milliseconds: 100));
         }
+        if (reply.isEmpty || request.toolsDisabled) break;
+        await runCalls(reply);
       }
       finished = true;
     } finally {
@@ -269,6 +419,291 @@ class LocalLlmClient implements LlmClient {
   Future<void> dispose() async {
     final e = _engine;
     _engine = null;
-    if (e != null) await (await e).dispose();
+    if (e == null) return;
+    final engine = await e;
+    // An answer still being written (a morning briefing, a learning pass):
+    // stop it first, or freeing the model waits for it.
+    engine.cancelGeneration();
+    await _running?.future.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () {},
+    );
+    await engine.dispose().timeout(
+      const Duration(seconds: 20),
+      onTimeout: () {},
+    );
+  }
+}
+
+/// Words that call for each action. On the processor every tool described
+/// costs seconds of reading, so only the ones the sentence hints at go in.
+const _toolHints = <String, List<String>>{
+  'apri_app': ['apri', 'avvia', 'lancia', 'programma', 'app'],
+  'apri_sito': ['sito', 'pagina', 'apri', 'www', '.com', '.it', 'youtube'],
+  'naviga': ['strada', 'percorso', 'portami', 'navig', 'arrivare', 'mappa'],
+  'timer': ['timer', 'minut', 'secondi', 'conto alla rovescia'],
+  'promemoria': ['ricordami', 'promemoria', 'sveglia', 'svegliami', 'avvisami'],
+  'elenca_promemoria': ['promemoria', 'sveglie', 'timer'],
+  'ricorda': ['ricorda', 'memorizza', 'tieni a mente', 'mi chiamo'],
+  'cerca_file': ['file', 'document', 'cartella', 'trova', 'cerca', 'foto'],
+  'apri_file': ['file', 'document', 'apri', 'foto'],
+  'leggi_file': ['file', 'document', 'leggi', 'riassum'],
+  'elenca_finestre': ['finestr', 'aperto', 'aperti', 'aperte'],
+  'mostra_finestra': ['finestr', 'passa a', 'torna a', 'mostra', 'primo piano'],
+  'media': [
+    'musica',
+    'canzone',
+    'brano',
+    'pausa',
+    'play',
+    'riprendi',
+    'avanti',
+    'indietro',
+    'volume',
+    'muto',
+    'alza',
+    'abbassa',
+    'stop',
+    'video',
+    'successiv',
+    'precedent',
+  ],
+  'imposta_volume': ['volume', 'alza', 'abbassa', 'per cento', '%'],
+  'cosa_suona': ['suona', 'canzone', 'brano', 'ascoltando', 'musica'],
+  'scrivi_testo': ['scrivi', 'detta', 'dettatura', 'digita'],
+  'guarda_schermo': [
+    'schermo',
+    'guarda',
+    'vedi',
+    'errore',
+    'finestra',
+    'leggimi',
+  ],
+  'stato_pc': [
+    'batteria',
+    'disco',
+    'spazio',
+    'memoria',
+    'computer',
+    'pc',
+    'bloccat',
+    'lento',
+  ],
+  'cerca_web': [
+    'chi è',
+    'chi era',
+    'cos\'è',
+    'cosa è',
+    'cerca',
+    'quando è',
+    'dove si trova',
+    'storia',
+    'spiegami',
+    'informazioni',
+  ],
+  'leggi_pagina': ['pagina', 'articolo', 'sito', 'link', 'http'],
+  'crea_routine': ['routine', 'modalità', 'quando dico'],
+  'avvia_routine': ['routine', 'modalità'],
+  'non_disturbare': ['disturbare', 'silenzio', 'concentr', 'notifiche'],
+  'casa': [
+    'luce',
+    'luci',
+    'lampad',
+    'presa',
+    'tapparell',
+    'termostat',
+    'riscaldamento',
+    'casa',
+    'accendi',
+    'spegni',
+    'scena',
+    'gradi in',
+  ],
+  'agenda': [
+    'agenda',
+    'impegn',
+    'calendario',
+    'appuntament',
+    'riunion',
+    'oggi',
+    'domani',
+    'settimana',
+    'cosa ho',
+  ],
+  'nuovo_evento': [
+    'appuntamento',
+    'evento',
+    'calendario',
+    'segna',
+    'fissa',
+    'aggiungi',
+  ],
+  'email_non_lette': ['email', 'mail', 'posta', 'messaggi'],
+  'scrivi_email': ['email', 'mail', 'scrivi a', 'manda'],
+  'calcola': [
+    'quanto fa',
+    'quanto è',
+    'calcola',
+    ' per ',
+    ' più ',
+    ' meno ',
+    'diviso',
+    'radice',
+    'percent',
+    '%',
+  ],
+  'meteo': [
+    'meteo',
+    'tempo fa',
+    'che tempo',
+    'piove',
+    'pioggia',
+    'gradi',
+    'caldo',
+    'freddo',
+    'neve',
+    'sole',
+    'ombrello',
+    'temperatura',
+  ],
+};
+
+/// [tool] needs nothing from the sentence: no required value, and no place
+/// named ("che tempo fa a Roma" needs the town, "che tempo fa" does not).
+bool _nothingToFill(AuraTool tool, String text) {
+  if (((tool.inputSchema['required'] as List?) ?? const []).isNotEmpty) {
+    return false;
+  }
+  final props = (tool.inputSchema['properties'] as Map?) ?? const {};
+  return props.isEmpty ||
+      !RegExp(r'(^|\s)(a|ad|in|per|su)\s+\p{Lu}', unicode: true).hasMatch(text);
+}
+
+/// The tools [text] hints at, at most [max]; with no hint, none.
+List<AuraTool> pickTools(List<AuraTool> tools, String text, {int max = 6}) => [
+  for (final s in scoreTools(tools, text).take(max)) s.$2,
+];
+
+/// The one tool the sentence clearly asks for ("guarda lo schermo e dimmi
+/// cosa vedi"), which the model must then use instead of guessing.
+AuraTool? clearTool(List<AuraTool> tools, String text) {
+  final s = scoreTools(tools, text);
+  if (s.isEmpty || s.first.$1 < 2) return null;
+  if (s.length > 1 && s[1].$1 == s.first.$1) return null;
+  return s.first.$2;
+}
+
+/// Tools with how many of their hints [text] contains, best first.
+List<(int, AuraTool)> scoreTools(List<AuraTool> tools, String text) {
+  final t = text.toLowerCase();
+  final scored = <(int, AuraTool)>[];
+  for (final tool in tools) {
+    final hints =
+        _toolHints[tool.name] ??
+        tool.description
+            .toLowerCase()
+            .split(RegExp(r'[^\p{L}]+', unicode: true))
+            .where((w) => w.length >= 6)
+            .map((w) => w.substring(0, 5))
+            .toList();
+    final score = hints.where(t.contains).length;
+    if (score > 0) scored.add((score, tool));
+  }
+  scored.sort((a, b) => b.$1.compareTo(a.$1));
+  return scored;
+}
+
+/// A JSON Schema object as llamadart parameters (types used by Aura's
+/// tools: string, integer, number, boolean, enum, array, object).
+List<ToolParam> toolParams(Map<String, Object?> schema) {
+  final props = (schema['properties'] as Map?) ?? const {};
+  final required = ((schema['required'] as List?) ?? const []).toSet();
+  return [
+    for (final MapEntry(:key, :value) in props.entries)
+      _param(
+        '$key',
+        (value as Map).cast<String, Object?>(),
+        required.contains(key),
+      ),
+  ];
+}
+
+ToolParam _param(String name, Map<String, Object?> s, bool required) {
+  final d = s['description'] as String?;
+  final values = s['enum'] as List?;
+  if (values != null) {
+    return ToolParam.enumType(
+      name,
+      values: [for (final v in values) '$v'],
+      description: d,
+      required: required,
+    );
+  }
+  return switch (s['type']) {
+    'integer' => ToolParam.integer(name, description: d, required: required),
+    'number' => ToolParam.number(name, description: d, required: required),
+    'boolean' => ToolParam.boolean(name, description: d, required: required),
+    'array' => ToolParam.array(
+      name,
+      itemType: _param(
+        'item',
+        ((s['items'] as Map?) ?? const {'type': 'string'})
+            .cast<String, Object?>(),
+        false,
+      ),
+      description: d,
+      required: required,
+    ),
+    'object' => ToolParam.object(
+      name,
+      properties: toolParams(s),
+      description: d,
+      required: required,
+    ),
+    _ => ToolParam.string(name, description: d, required: required),
+  };
+}
+
+/// The system prompt without its "Contesto attuale" part, and that part.
+(String, String) splitContext(String system) {
+  final i = system.indexOf('Contesto attuale');
+  if (i < 0) return (system, '');
+  return (system.substring(0, i).trimRight(), system.substring(i).trim());
+}
+
+/// Tool calls streamed in fragments, put back together by index.
+class _ToolCalls {
+  final _byIndex = <int, (String?, StringBuffer, StringBuffer)>{};
+
+  void add(LlamaCompletionChunk c) {
+    for (final f in c.toolCalls) {
+      final b = _byIndex.putIfAbsent(
+        f.index,
+        () => (f.id, StringBuffer(), StringBuffer()),
+      );
+      if (f.id != null && b.$1 == null) _byIndex[f.index] = (f.id, b.$2, b.$3);
+      b.$2.write(f.function?.name ?? '');
+      b.$3.write(f.function?.arguments ?? '');
+    }
+  }
+
+  List<LlamaToolCallContent> get calls => [
+    for (final (id, name, args) in _byIndex.values)
+      if (name.isNotEmpty)
+        LlamaToolCallContent(
+          id: id,
+          name: '$name',
+          arguments: _args('$args'),
+          rawJson: '$args',
+        ),
+  ];
+
+  static Map<String, dynamic> _args(String raw) {
+    try {
+      final v = jsonDecode(raw.isEmpty ? '{}' : raw);
+      return v is Map<String, dynamic> ? v : {};
+    } catch (_) {
+      return {};
+    }
   }
 }

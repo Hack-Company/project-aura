@@ -81,6 +81,8 @@ class ClaudeLlmClient implements LlmClient {
       if (!smart) 'thinking': {'type': 'disabled'},
       'output_config': {'effort': smart ? 'medium' : 'low'},
       if (tools.isNotEmpty) 'tools': tools,
+      if (tools.isNotEmpty && r.toolsDisabled)
+        'tool_choice': {'type': 'none'},
     };
   }
 
@@ -156,7 +158,18 @@ class ClaudeLlmClient implements LlmClient {
         results.add({
           'type': 'tool_result',
           'tool_use_id': call['id'],
-          'content': out,
+          'content': out.startsWith(toolImagePrefix)
+              ? [
+                  {
+                    'type': 'image',
+                    'source': {
+                      'type': 'base64',
+                      'media_type': 'image/jpeg',
+                      'data': out.substring(toolImagePrefix.length),
+                    },
+                  },
+                ]
+              : out,
           if (failed) 'is_error': true,
         });
       }

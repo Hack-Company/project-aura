@@ -118,6 +118,9 @@ class StateEstimator {
         }
       case SignalKind.audioRoute:
         _state = _state.copyWith(earbudsConnected: s.data['earbuds'] == true);
+      case SignalKind.custom when s.data.containsKey('busy'):
+        // PC: a call, a film or a full-screen app. Null when it ends.
+        _state = _state.copyWith(focusMode: s.data['busy'] != null);
       case SignalKind.screenTime:
         _state = _state.copyWith(
             cognitiveLoad: _blend(_state.cognitiveLoad,

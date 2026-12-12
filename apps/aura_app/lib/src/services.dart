@@ -21,6 +21,16 @@ import 'adapters/local_llm.dart';
 import 'adapters/claude_key.dart';
 import 'adapters/model_store.dart';
 import 'adapters/desktop_actions.dart';
+import 'adapters/pc_monitor.dart';
+import 'adapters/pc_tools.dart';
+import 'adapters/routines.dart';
+import 'adapters/home_assistant.dart';
+import 'adapters/ics_calendar.dart';
+import 'adapters/imap_mail.dart';
+import 'adapters/weather.dart';
+import 'adapters/autostart.dart';
+import 'adapters/calculator.dart';
+import 'adapters/connections.dart';
 import 'adapters/pc_hardware.dart';
 import 'adapters/phone_actions.dart';
 import 'adapters/native_speech.dart';
@@ -148,6 +158,64 @@ class AuraServices {
       final stt = SwitchableSpeechToText(systemStt);
       final wake = AuraWakeWord();
       brain.tools.addAll(DesktopActions().tools);
+      brain.tools.add(Calculator.tool);
+      // A PC talks through its speakers: Aura answers aloud by default
+      // ("parla piano" / "solo testo" still turn it off).
+      brain.estimator.set(brain.state.copyWith(speakerAllowed: true));
+      final windows = defaultTargetPlatform == TargetPlatform.windows;
+      IcsCalendar? calendar;
+      ImapMail? mail;
+      if (windows) {
+        final pc = PcTools();
+        final routines = Routines(
+          brain.memory!,
+          () => brain.tools,
+          quiet: (on) async {
+            await Routines.setWindowsNotifications(!on);
+            await brain.onSignal(
+              ContextSignal(
+                kind: SignalKind.custom,
+                at: DateTime.now(),
+                summary: on ? 'Non disturbare attivo' : 'Non disturbare spento',
+                data: {'busy': on ? 'in modalità non disturbare' : null},
+                sensitivity: Sensitivity.low,
+                source: 'pc',
+              ),
+            );
+          },
+        );
+        calendar = IcsCalendar();
+        mail = ImapMail();
+        // Good morning with real data: weather, today's agenda, new email.
+        brain.briefingFacts = () async {
+          final byName = {for (final t in brain.tools) t.name: t};
+          final parts = <String>[];
+          for (final (name, input) in [
+            ('meteo', <String, Object?>{}),
+            ('agenda', <String, Object?>{'quando': 'oggi'}),
+            ('email_non_lette', <String, Object?>{}),
+          ]) {
+            final out = await byName[name]
+                ?.run(input)
+                .timeout(const Duration(seconds: 20), onTimeout: () => '');
+            if (out != null &&
+                out.isNotEmpty &&
+                !out.contains('non disponibil') &&
+                !out.contains('non so in che città')) {
+              parts.add('$name: $out');
+            }
+          }
+          return parts.join('; ');
+        };
+        brain.tools.addAll([
+          ...pc.tools,
+          ...routines.tools,
+          ...HomeAssistant().tools,
+          ...calendar.tools,
+          ...mail.tools,
+          ...Weather().tools,
+        ]);
+      }
       final voice = VoiceController(
         brain: brain,
         stt: stt,
@@ -156,7 +224,12 @@ class AuraServices {
       return AuraServices._(
         brain,
         voice,
-        [BatterySource()],
+        [
+          BatterySource(),
+          if (windows) PcMonitor(),
+          ?calendar,
+          if (mail != null) MailWatcher(mail),
+        ],
         models: models,
         tts: tts,
         stt: stt,
@@ -258,10 +331,19 @@ class AuraServices {
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
         brainLlm.use(realCloud ? FallbackLlmClient(cloud, local) : local);
+        // Claude saves facts with a tool; the on-device brain learns them in
+        // a quiet pass after each exchange.
+        // Phones skip it: a second pass after each answer costs heat and
+        // battery there.
+        brain.autoLearn = !realCloud && !_mobile;
+        // PC: the local model has the tools (weather, agenda, email), so it
+        // can make the morning and evening summaries too.
+        if (_desktop) brain.briefings = true;
         // A failed warm-up is retried on the first question, which then
         // explains the error aloud: never fall back to the demo silently.
         unawaited(local.warmUp().catchError((Object e) => local.lastError = e));
       } else {
+        brain.autoLearn = false;
         brainLlm.use(cloud);
         final local = _localLlm;
         _localLlm = null;
@@ -271,7 +353,14 @@ class AuraServices {
     if (tts != null && systemTts != null) {
       if (s.voice == VoiceEngine.aura &&
           await m.isReady(SpeechModel.auraVoice)) {
-        final k = _auraTts ??= KokoroTextToSpeech(m);
+        final k = _auraTts ??= KokoroTextToSpeech(
+          m,
+          // A touch quicker on a PC: Kokoro's Italian is a bit solemn.
+          speed: _desktop ? 1.06 : 1.0,
+          // Whole sentences keep the intonation; phones split the first
+          // one at a comma to start talking sooner.
+          splitFirst: !_desktop,
+        );
         // If Aura's voice fails or stalls, the system voice says it instead
         // and the reason shows on screen: never silence.
         await tts!.use(
@@ -374,6 +463,34 @@ class AuraServices {
     return null;
   }
 
+  /// Off in tests that must not download models on their own.
+  static bool autoInstall = true;
+
+  /// Desktop: downloads in the background the voice, the listening and the
+  /// brain the settings ask for, so Aura works fully offline without a
+  /// trip to the settings. Each one is switched on as soon as it is ready.
+  Future<void> _installMissing(AuraSettings s) async {
+    final m = models;
+    if (m == null) return;
+    final wanted = [
+      if (s.voice == VoiceEngine.aura) SpeechModel.auraVoice,
+      if (s.listen == ListenEngine.offline) SpeechModel.offlineListening,
+      if (s.brain == BrainEngine.device) ...[
+        (await PcHardware.detect()).recommendedBrain,
+        ?SpeechModel.visionFor((await PcHardware.detect()).recommendedBrain),
+      ],
+    ];
+    for (final model in wanted) {
+      try {
+        if (await m.isReady(model)) continue;
+        await m.install(model).drain<void>();
+        await applyVoice(await AuraSettings.load(memory));
+      } catch (e) {
+        debugPrint('Download ${model.id} non riuscito: $e');
+      }
+    }
+  }
+
   /// First run: every OS permission Aura uses, asked once, one at a time.
   /// The notification access (Android) is a system page, so it comes last.
   Future<void> _askAllPermissions() async {
@@ -409,16 +526,8 @@ class AuraServices {
     }
   }
 
-  /// Starts context sources and the hands-free loop.
-  Future<void> start() async {
-    await brain.init();
-    var settings = await AuraSettings.load(memory);
-    if (!settings.permissionsAsked && !kIsWeb) {
-      await _askAllPermissions();
-      settings = settings.copyWith(permissionsAsked: true);
-      await settings.save(memory);
-    }
-    await applyVoice(settings);
+  /// Subscribes to every available context source.
+  Future<void> _listenSources() async {
     // Sequential on purpose: one permission prompt at a time.
     for (final source in contextSources) {
       try {
@@ -429,6 +538,37 @@ class AuraServices {
         // A failing source must never stop Aura from starting.
       }
     }
+  }
+
+  /// A connection changed in settings: sources start or stop at once.
+  void restartSources() {
+    unawaited(() async {
+      for (final s in _subs) {
+        await s.cancel();
+      }
+      _subs.clear();
+      await _listenSources();
+    }());
+  }
+
+  /// Starts context sources and the hands-free loop.
+  Future<void> start() async {
+    await brain.init();
+    var settings = await AuraSettings.load(memory);
+    if (!settings.permissionsAsked && !kIsWeb) {
+      await _askAllPermissions();
+      settings = settings.copyWith(permissionsAsked: true);
+      await settings.save(memory);
+    }
+    await applyVoice(settings);
+    if (_desktop && autoInstall) unawaited(_installMissing(settings));
+    if (defaultTargetPlatform == TargetPlatform.windows && autoInstall) {
+      // Starts with Windows unless the user turned it off in settings.
+      if ((await Connections.read(Autostart.choice))?['on'] != 'false') {
+        unawaited(Autostart.set(true).then((_) {}, onError: (Object _) {}));
+      }
+    }
+    await _listenSources();
     if (voice != null) {
       try {
         await configureVoiceSession();
@@ -440,6 +580,16 @@ class AuraServices {
     if (!micMuted.value) await voice?.start();
     // Timers, reminders and morning/evening summaries.
     unawaited(brain.tick());
+    if (_desktop) {
+      // PC just switched on: good morning with weather, agenda and email,
+      // once the brain has had a moment to load.
+      unawaited(
+        Future<void>.delayed(
+          const Duration(seconds: 8),
+          brain.startupBriefing,
+        ).catchError((Object _) {}),
+      );
+    }
     _ticker = Timer.periodic(
       const Duration(seconds: 20),
       (_) => unawaited(brain.tick().catchError((Object _) {})),
@@ -475,12 +625,20 @@ class AuraServices {
   }
 
   Future<void> dispose() async {
+    // Closing must never hang: each part gets a few seconds at most.
+    Future<void> step(String what, Future<void>? Function() f) async {
+      await Future<void>.value(f()).timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => debugPrint('Chiusura: $what non risponde'),
+      );
+    }
+
     for (final s in _subs) {
-      await s.cancel();
+      await step('sorgente', s.cancel);
     }
     _ticker?.cancel();
-    await voice?.dispose();
-    await _localLlm?.dispose();
+    await step('voce', () => voice?.dispose());
+    await step('cervello', () => _localLlm?.dispose());
   }
 
   /// No real brain yet: no gateway and the on-device model is not in use.

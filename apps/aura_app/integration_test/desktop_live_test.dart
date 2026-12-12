@@ -8,13 +8,20 @@
 // ignore_for_file: avoid_print
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:aura_app/main.dart';
 import 'package:aura_app/src/adapters/kokoro_tts.dart';
 import 'package:aura_app/src/adapters/local_llm.dart';
 import 'package:aura_app/src/adapters/model_store.dart';
+import 'package:aura_app/src/adapters/calculator.dart';
+import 'package:aura_app/src/adapters/connections.dart';
 import 'package:aura_app/src/adapters/pc_hardware.dart';
+import 'package:aura_app/src/adapters/pc_tools.dart';
+import 'package:aura_app/src/adapters/weather.dart';
+import 'package:aura_app/src/adapters/speaker_id.dart';
 import 'package:aura_app/src/services.dart';
+import 'package:aura_app/src/voice_training_page.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
@@ -47,6 +54,7 @@ void main() {
     expect(audio.samples.length, greaterThan(audio.sampleRate));
     k.close();
 
+    AuraServices.autoInstall = false; // the test installs what it needs
     final services = await AuraServices.forPlatform();
     final memory = services.memory;
     await memory.eraseAll();
@@ -141,12 +149,63 @@ void main() {
       await models.install(m).drain<void>();
       print('${m.id}: scaricato in ${w.elapsed.inSeconds} s');
     }
+    // Its eyes too: the vision projector for screenshots.
+    final eyes = SpeechModel.visionFor(m);
+    if (eyes != null) {
+      final r = await http.head(Uri.parse(eyes.url));
+      print('${eyes.id}: HTTP ${r.statusCode}');
+      expect(r.statusCode, 200, reason: eyes.url);
+      if (!await models.isReady(eyes)) await models.install(eyes).drain<void>();
+    }
     final llm = LocalLlmClient(models, model: m, gpu: true);
     final w = Stopwatch()..start();
     await llm.warmUp();
     print('Caricato in ${w.elapsedMilliseconds} ms su: ${llm.device}');
     expect(llm.device, isNotEmpty);
-    final brain = AuraBrain(llm: llm, tts: RecordingTts());
+    // The local brain has the PC actions too, as in the app.
+    final opened = <String>[];
+    final used = <String>[];
+    AuraTool spy(AuraTool x) => FunctionTool(
+      name: x.name,
+      description: x.description,
+      inputSchema: x.inputSchema,
+      run: (i) {
+        used.add(x.name);
+        return x.run(i);
+      },
+    );
+    if (Platform.isWindows) await Weather().setTown('Milano');
+    final brain = AuraBrain(
+      llm: llm,
+      tts: RecordingTts(),
+      memory: InMemoryStore(),
+      tools: [
+        spy(Calculator.tool),
+        if (Platform.isWindows) ...[
+          ...Weather().tools.map(spy),
+          ...PcTools().tools
+              .where((x) => {'guarda_schermo', 'stato_pc'}.contains(x.name))
+              .map(spy),
+        ],
+        FunctionTool(
+          name: 'apri_app',
+          description:
+              'Apre un programma installato sul computer, dal nome '
+              '(es. "Spotify", "Word", "Calcolatrice").',
+          inputSchema: const {
+            'type': 'object',
+            'properties': {
+              'nome': {'type': 'string'},
+            },
+            'required': ['nome'],
+          },
+          run: (i) async {
+            opened.add('${i['nome']}');
+            return 'apro ${i['nome']}';
+          },
+        ),
+      ],
+    );
     for (final q in ['Che giorno è oggi?', 'Quanto fa 17 per 23?']) {
       w.reset();
       await brain.handleUtterance(q);
@@ -161,9 +220,125 @@ void main() {
       contains(day),
     );
     expect(brain.history.last.text, contains('391'));
+    // Actions with no cloud: the on-device model calls the PC tool.
+    w.reset();
+    await brain.handleUtterance('Apri la calcolatrice');
+    print(
+      'Azione locale: $opened, R: ${brain.history.last.text} '
+      '(${w.elapsedMilliseconds} ms)',
+    );
+    expect(llm.lastError, isNull, reason: '${llm.lastError}');
+    expect(opened.join(' ').toLowerCase(), contains('calcolatrice'));
+    if (Platform.isWindows) {
+      // Real tools with no cloud: weather from the internet, eyes on the
+      // screen, a morning briefing made by the local model.
+      for (final q in [
+        'Che tempo fa oggi?',
+        'Guarda lo schermo e dimmi in breve cosa vedi.',
+      ]) {
+        w.reset();
+        await brain.handleUtterance(q);
+        print(
+          'D: $q\nR: ${brain.history.last.text} (${w.elapsedMilliseconds} ms, '
+          'strumenti $used)',
+        );
+        expect(llm.lastError, isNull, reason: '${llm.lastError}');
+      }
+      expect(used, containsAll(['meteo', 'guarda_schermo']));
+      expect(llm.vision, isTrue);
+      expect(
+        brain.history.last.text.toLowerCase(),
+        isNot(contains('non posso vedere')),
+      );
+      brain.estimator.set(brain.state.copyWith(speakerAllowed: true));
+      brain.briefings = true;
+      final spoken = <String>[];
+      final s = brain.outputs.listen((o) => spoken.add(o.text));
+      brain.briefingFacts = () => Weather().forecast();
+      await brain.memory!.forget('briefing:mattina');
+      w.reset();
+      // As at PC start (any hour here): real data in, a summary out.
+      final facts = await brain.briefingFacts!();
+      await brain.initiative(
+        '${AuraBrain.morningTask}\nDati aggiornati da usare (non inventare '
+        'altro): meteo: $facts',
+      );
+      await s.cancel();
+      print('Buongiorno: ${spoken.join(' ')} (${w.elapsedMilliseconds} ms)');
+      expect(spoken.join(' '), isNotEmpty);
+      expect(
+        spoken.join(' ').toLowerCase(),
+        anyOf(contains('milano'), contains('grad')),
+      );
+      await Connections.write(Weather.name, null);
+    }
     // No GPU mark left behind: the next start is not forced to the CPU.
     final mark = File('${(await models.dirOf(m)).parent.path}/gpu_attempt');
     expect(await mark.exists(), isFalse);
     await llm.dispose();
-  }, timeout: const Timeout(Duration(minutes: 30)));
+  }, timeout: const Timeout(Duration(minutes: 45)));
+
+  // "Solo la mia voce": a voice print from three phrases recognises a new
+  // phrase of the same voice and scores a different voice lower.
+  testWidgets('the voice print tells the user from other voices', (_) async {
+    final models = ModelStore();
+    for (final m in [SpeechModel.auraVoice, SpeechModel.speakerId]) {
+      if (!await models.isReady(m)) await models.install(m).drain<void>();
+    }
+    final k = await KokoroWorker.spawn(
+      model: await models.path(SpeechModel.auraVoice, 'model.onnx'),
+      voices: await ensureBlendedVoices(
+        await models.path(SpeechModel.auraVoice, 'voices.bin'),
+      ),
+      tokens: await models.path(SpeechModel.auraVoice, 'tokens.txt'),
+    );
+    Future<Float32List> say(String text) async {
+      final ipa = const ItalianG2p().toIpa(text);
+      final a = await k.generate(ipa.runes.toList(), 1.0);
+      // 24 kHz -> 16 kHz.
+      final n = a.samples.length * 2 ~/ 3;
+      return Float32List.fromList(
+        List.generate(n, (i) => a.samples[i * 3 ~/ 2]),
+      );
+    }
+
+    // Another voice: the same audio played lower and slower.
+    Float32List deeper(Float32List x) {
+      const f = 0.75;
+      final n = (x.length / f).floor();
+      return Float32List.fromList(List.generate(n, (i) => x[(i * f).floor()]));
+    }
+
+    final ex = SpeakerId.extractor(
+      await models.path(SpeechModel.speakerId, 'speaker.onnx'),
+    );
+    final prints = [
+      for (final p in VoiceTrainingPage.phrases)
+        SpeakerId.embed(ex, await say(p)),
+    ];
+    final profile = await SpeakerId.save(prints);
+    final same = SpeakerId.cosine(
+      SpeakerId.embed(
+        ex,
+        await say('Oggi pomeriggio vado in palestra con Luca.'),
+      ),
+      profile.print,
+    );
+    final other = SpeakerId.cosine(
+      SpeakerId.embed(
+        ex,
+        deeper(await say('Oggi pomeriggio vado in palestra con Luca.')),
+      ),
+      profile.print,
+    );
+    print(
+      'Impronta: soglia ${profile.threshold.toStringAsFixed(2)}, stessa voce '
+      '${same.toStringAsFixed(2)}, voce diversa ${other.toStringAsFixed(2)}',
+    );
+    expect(same, greaterThanOrEqualTo(profile.threshold));
+    expect(other, lessThan(same));
+    ex.free();
+    k.close();
+    await SpeakerId.forget();
+  }, timeout: const Timeout(Duration(minutes: 20)));
 }
