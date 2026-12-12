@@ -21,6 +21,7 @@ import 'adapters/local_llm.dart';
 import 'adapters/claude_key.dart';
 import 'adapters/model_store.dart';
 import 'adapters/desktop_actions.dart';
+import 'adapters/pc_hardware.dart';
 import 'adapters/phone_actions.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
@@ -104,6 +105,28 @@ class AuraServices {
   LocalLlmClient? _localLlm;
   ClaudeLlmClient? _claude;
   Timer? _ticker;
+
+  /// The microphone switch on the home screen: muted, Aura hears nothing
+  /// (not even "Aura") until it is turned back on. Remembered.
+  final micMuted = ValueNotifier<bool>(false);
+  static const _mutedKey = 'setting:mic_muted';
+
+  Future<void> setMicMuted(bool muted) async {
+    micMuted.value = muted;
+    await memory.remember(_mutedKey, '$muted');
+    if (muted) {
+      await brain.interrupt();
+      await voice?.stop();
+    } else {
+      try {
+        await voice?.start();
+      } catch (e) {
+        // No microphone (unplugged, or a PC without one): the switch still
+        // works, the typed chat too.
+        debugPrint('Microfono non disponibile: $e');
+      }
+    }
+  }
   KokoroTextToSpeech? _auraTts;
   OfflineSpeechToText? _offlineStt;
   final _subs = <StreamSubscription<Object?>>[];
@@ -230,6 +253,7 @@ class AuraServices {
           model: model,
           mobile: _mobile,
           thermal: _mobile ? thermalStatus : null,
+          gpu: _desktop && (await PcHardware.detect()).usableGpu,
         );
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
@@ -329,6 +353,8 @@ class AuraServices {
     if (s.brain == BrainEngine.cloud) return null;
     final full = _mobile
         ? SpeechModel.offlineBrainPhone
+        : _desktop
+        ? (await PcHardware.detect()).recommendedBrain
         : SpeechModel.offlineBrain;
     final wanted = s.brain == BrainEngine.deviceLite
         ? SpeechModel.offlineBrainLite
@@ -336,6 +362,10 @@ class AuraServices {
     for (final model in [
       wanted,
       full,
+      if (_desktop) ...[
+        SpeechModel.offlineBrainPc9b,
+        SpeechModel.offlineBrainPc4b,
+      ],
       SpeechModel.offlineBrain,
       SpeechModel.offlineBrainLite,
     ]) {
@@ -406,7 +436,8 @@ class AuraServices {
         // Desktop / tests: no audio session to configure.
       }
     }
-    await voice?.start();
+    micMuted.value = await memory.recall(_mutedKey) == 'true';
+    if (!micMuted.value) await voice?.start();
     // Timers, reminders and morning/evening summaries.
     unawaited(brain.tick());
     _ticker = Timer.periodic(

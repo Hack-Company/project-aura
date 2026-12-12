@@ -6,8 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets('typed question gets a local answer', (tester) async {
-    final services =
-        AuraServices.create(llm: FakeLlm(delay: Duration.zero));
+    final services = AuraServices.create(llm: FakeLlm(delay: Duration.zero));
     await tester.pumpWidget(AuraApp(services: services));
     await tester.enterText(find.byType(TextField), 'che giorno è');
     await tester.tap(find.byKey(const Key('send')));
@@ -19,7 +18,9 @@ void main() {
 
   testWidgets('mic button runs the voice loop', (tester) async {
     final services = AuraServices.create(
-        llm: FakeLlm(delay: Duration.zero), stt: ScriptedStt(['che ore sono']));
+      llm: FakeLlm(delay: Duration.zero),
+      stt: ScriptedStt(['che ore sono']),
+    );
     await tester.pumpWidget(AuraApp(services: services));
     await tester.tap(find.byKey(const Key('mic')));
     for (var i = 0; i < 5; i++) {
@@ -37,8 +38,11 @@ void main() {
     expect(find.byTooltip('Simula un evento'), findsNothing);
     await tester.tap(find.byKey(const Key('settings')));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.byKey(const Key('build-version')), 200);
-    expect(find.text('AuraOS 0.5.0 “Nucleo”\nsviluppo'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('build-version')),
+      200,
+    );
+    expect(find.text('AuraOS 0.6.0 “Plasma”\nsviluppo'), findsOneWidget);
     await tester.tap(find.byKey(const Key('notify-categories')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('notify-battery')));

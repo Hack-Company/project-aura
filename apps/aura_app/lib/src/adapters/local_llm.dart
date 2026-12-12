@@ -17,7 +17,14 @@ class LocalLlmClient implements LlmClient {
     this.model = SpeechModel.offlineBrain,
     this.mobile = false,
     this.thermal,
+    this.gpu = false,
   });
+
+  /// PC with a dedicated graphics card: try it first, fall back to the CPU.
+  final bool gpu;
+
+  /// Where the brain runs, for the settings ("scheda video" or "CPU").
+  String device = '';
 
   /// Phone temperature (Android thermal status), checked before each answer.
   final Future<int> Function()? thermal;
@@ -44,13 +51,36 @@ class LocalLlmClient implements LlmClient {
 
   Future<LlamaEngine> _load() => _engine ??= () async {
     final file = await _models.path(model, model.files.first);
+    if (gpu && !await _gpuCrashedBefore()) {
+      // A GPU driver can take the whole app down instead of throwing: leave
+      // a mark while trying, so a crash makes the next start use the CPU.
+      final mark = await _gpuMark();
+      await mark.writeAsString('trying');
+      try {
+        final engine = await LlamaEngine.load(
+          LlamaModel(ModelSource.path(file)),
+          params: const ModelParams(
+            contextSize: 8192,
+            device: ComputeDevice.gpu,
+            numberOfThreads: 4,
+            numberOfThreadsBatch: 4,
+          ),
+        );
+        device = 'scheda video';
+        _gpuLoaded = true;
+        return engine;
+      } catch (e) {
+        // ignore: avoid_print
+        print('GPU non disponibile, uso il processore: $e');
+        await mark.delete().catchError((Object _) => mark);
+      }
+    }
+    device = 'processore';
     return LlamaEngine.load(
       LlamaModel(ModelSource.path(file)),
-      // Aura only keeps the last 8 turns of short spoken answers, so a
-      // small context is enough and keeps memory low. CPU everywhere but
-      // Apple (Metal): GPU drivers on phones and PCs are the usual cause
-      // of crashes, and a model this small runs well on the CPU. Four
-      // threads use the fast cores and leave the rest to the app.
+      // Aura only keeps the last turns of short spoken answers, so a small
+      // context is enough and keeps memory low. Four threads use the fast
+      // cores and leave the rest to the app.
       params: ModelParams(
         contextSize: mobile ? 2048 : 4096,
         device: _apple ? ComputeDevice.auto : ComputeDevice.cpu,
@@ -64,13 +94,44 @@ class LocalLlmClient implements LlmClient {
     );
   }();
 
+  bool _gpuLoaded = false;
+
+  Future<File> _gpuMark() async =>
+      File('${(await _models.dirOf(model)).parent.path}/gpu_attempt');
+
+  /// True when the last GPU attempt never finished (the app died in the
+  /// driver): from then on this PC uses the CPU, as a "gpu_off" file says.
+  Future<bool> _gpuCrashedBefore() async {
+    final mark = await _gpuMark();
+    final off = File('${mark.parent.path}/gpu_off');
+    if (await off.exists()) return true;
+    if (await mark.exists()) {
+      await off.writeAsString('crash during a GPU load or answer');
+      await mark.delete();
+      return true;
+    }
+    return false;
+  }
+
+  /// The first full answer on the GPU proves it works: clear the mark.
+  Future<void> _gpuProven() async {
+    if (!_gpuLoaded) return;
+    _gpuLoaded = false;
+    final mark = await _gpuMark();
+    if (await mark.exists()) await mark.delete();
+  }
+
   /// Never throws: a failure becomes a spoken explanation, so the user
   /// hears what went wrong instead of a generic line, and the next
   /// question tries to load the model again.
   @override
   Stream<LlmDelta> stream(LlmRequest request) async* {
     try {
-      yield* _generate(request);
+      // await-for, not yield*: errors of the inner stream must land in
+      // the catch below instead of reaching the user raw.
+      await for (final d in _generate(request)) {
+        yield d;
+      }
       lastError = null;
     } catch (e, st) {
       lastError = e;
@@ -105,6 +166,32 @@ class LocalLlmClient implements LlmClient {
       return;
     }
     final engine = await _load();
+    // One answer at a time: a new question (or Aura being interrupted)
+    // stops the answer still running, then starts.
+    final previous = _running;
+    if (previous != null) {
+      engine.cancelGeneration();
+      await previous.future.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () {},
+      );
+    }
+    final running = _running = Completer<void>();
+    try {
+      yield* _answer(engine, request, heat);
+    } finally {
+      if (!running.isCompleted) running.complete();
+      if (identical(_running, running)) _running = null;
+    }
+  }
+
+  Completer<void>? _running;
+
+  Stream<LlmDelta> _answer(
+    LlamaEngine engine,
+    LlmRequest request,
+    int heat,
+  ) async* {
     final messages = [
       LlamaChatMessage.fromText(
         role: LlamaChatRole.system,
@@ -125,7 +212,7 @@ class LocalLlmClient implements LlmClient {
               : t.text,
         ),
     ];
-    final chunks = engine.create(
+    Stream<LlamaCompletionChunk> chunks() => engine.create(
       messages,
       // Spoken answers: no hidden reasoning, it would only add delay.
       enableThinking: false,
@@ -141,12 +228,34 @@ class LocalLlmClient implements LlmClient {
         penalty: 1.05,
       ),
     );
-    await for (final c in chunks) {
-      // Small models slip in emoji and markdown despite the prompt; the
-      // voice would read them out, so drop them.
-      final text = c.text.replaceAll(_unspeakable, '');
-      if (text.isNotEmpty) yield LlmDelta(text);
+    var said = false;
+    var finished = false;
+    try {
+      for (var attempt = 0; ; attempt++) {
+        try {
+          await for (final c in chunks()) {
+            // Small models slip in emoji and markdown despite the prompt;
+            // the voice would read them out, so drop them.
+            final text = c.text.replaceAll(_unspeakable, '');
+            if (text.isNotEmpty) {
+              said = true;
+              yield LlmDelta(text);
+            }
+          }
+          break;
+        } on LlamaException catch (e) {
+          // The answer just stopped is still winding down: wait for it.
+          if (said || attempt >= 50 || !'$e'.contains('in progress')) rethrow;
+          engine.cancelGeneration();
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+      finished = true;
+    } finally {
+      // Cut short (Aura interrupted): stop the model writing on its own.
+      if (!finished) engine.cancelGeneration();
     }
+    await _gpuProven();
     yield const LlmDelta('', done: true);
   }
 

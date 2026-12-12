@@ -11,10 +11,14 @@ import 'dart:io';
 
 import 'package:aura_app/main.dart';
 import 'package:aura_app/src/adapters/kokoro_tts.dart';
+import 'package:aura_app/src/adapters/local_llm.dart';
 import 'package:aura_app/src/adapters/model_store.dart';
+import 'package:aura_app/src/adapters/pc_hardware.dart';
 import 'package:aura_app/src/services.dart';
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:integration_test/integration_test.dart';
 
 void main() {
@@ -58,6 +62,11 @@ void main() {
     await t.pumpWidget(AuraApp(services: services));
     await t.pump(const Duration(milliseconds: 500));
     expect(find.text('AURA'), findsOneWidget);
+    // The microphone switch: muted, the wake word is off.
+    expect(find.byKey(const Key('mute')), findsOneWidget);
+    await services.setMicMuted(true);
+    expect(services.wake?.running ?? false, isFalse);
+    await services.setMicMuted(false);
 
     // Timer set as the model would: Aura says it when due.
     final timer = brain.reminders!.tools.firstWhere((x) => x.name == 'timer');
@@ -110,4 +119,51 @@ void main() {
     await services.dispose();
     await memory.eraseAll();
   }, timeout: const Timeout(Duration(minutes: 20)));
+
+  // The PC brain: hardware detected, the biggest model that fits picked,
+  // the graphics card tried first and the CPU taken without crashing when
+  // there is none (CI runners have no GPU). The answer must know the date.
+  testWidgets('the PC brain picks the right model and answers', (_) async {
+    final hw = await PcHardware.detect();
+    print('Computer: ${hw.summary}; consigliato ${hw.recommendedBrain.id}');
+    for (final m in [
+      SpeechModel.offlineBrainPc4b,
+      SpeechModel.offlineBrainPc9b,
+    ]) {
+      final r = await http.head(Uri.parse(m.url));
+      print('${m.id}: HTTP ${r.statusCode}');
+      expect(r.statusCode, 200, reason: m.url);
+    }
+    final models = ModelStore();
+    final m = hw.recommendedBrain;
+    if (!await models.isReady(m)) {
+      final w = Stopwatch()..start();
+      await models.install(m).drain<void>();
+      print('${m.id}: scaricato in ${w.elapsed.inSeconds} s');
+    }
+    final llm = LocalLlmClient(models, model: m, gpu: true);
+    final w = Stopwatch()..start();
+    await llm.warmUp();
+    print('Caricato in ${w.elapsedMilliseconds} ms su: ${llm.device}');
+    expect(llm.device, isNotEmpty);
+    final brain = AuraBrain(llm: llm, tts: RecordingTts());
+    for (final q in ['Che giorno è oggi?', 'Quanto fa 17 per 23?']) {
+      w.reset();
+      await brain.handleUtterance(q);
+      print(
+        'D: $q\nR: ${brain.history.last.text} (${w.elapsedMilliseconds} ms)',
+      );
+      expect(llm.lastError, isNull, reason: '${llm.lastError}');
+    }
+    final day = dayLabel(DateTime.now()).split(' ').first.toLowerCase();
+    expect(
+      brain.history[brain.history.length - 3].text.toLowerCase(),
+      contains(day),
+    );
+    expect(brain.history.last.text, contains('391'));
+    // No GPU mark left behind: the next start is not forced to the CPU.
+    final mark = File('${(await models.dirOf(m)).parent.path}/gpu_attempt');
+    expect(await mark.exists(), isFalse);
+    await llm.dispose();
+  }, timeout: const Timeout(Duration(minutes: 30)));
 }

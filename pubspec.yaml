@@ -14,10 +14,11 @@ hooks:
     llamadart:
       # Only llama.cpp (GGUF): no LiteRT-LM or image runtimes in the app.
       llamadart_native_runtimes: llama_cpp
-      # CPU only off Apple: GPU drivers are the usual crash source on phones
-      # and PCs, and the app asks for the CPU anyway (local_llm.dart).
+      # Phones and Linux: CPU only (GPU drivers are the usual crash source on
+      # phones). Windows also ships Vulkan for a dedicated graphics card;
+      # local_llm.dart falls back to the CPU if it fails or ever crashes.
       llamadart_native_backends:
         platforms:
           android: cpu
-          windows: cpu
+          windows: [cpu, vulkan]
           linux: cpu

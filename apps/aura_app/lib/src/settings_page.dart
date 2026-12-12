@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
 import 'adapters/model_store.dart';
+import 'adapters/pc_hardware.dart';
 import 'claude_key_tile.dart';
 import 'diagnostics_page.dart';
 import 'voice_training_page.dart';
@@ -69,7 +70,12 @@ class _SettingsPageState extends State<SettingsPage> {
         onChanged: () async => widget.onVoiceChanged?.call(_s ?? s),
       ),
       const SizedBox(height: 24),
-      Text('Cervello sul telefono (senza internet)', style: title),
+      Text(
+        _phone
+            ? 'Cervello sul telefono (senza internet)'
+            : 'Cervello sul computer (senza internet)',
+        style: title,
+      ),
       if (_phone)
         ModelTile(
           key: const Key('model-brain-lite'),
@@ -83,22 +89,43 @@ class _SettingsPageState extends State<SettingsPage> {
             s.copyWith(brain: on ? BrainEngine.deviceLite : BrainEngine.cloud),
           ),
         ),
-      ModelTile(
-        key: const Key('model-brain'),
-        store: models,
-        model: _phone
-            ? SpeechModel.offlineBrainPhone
-            : SpeechModel.offlineBrain,
-        description: _phone
-            ? 'Versione completa: più sveglia. Ottimizzata per i processori '
-                  'dei telefoni e rallenta da sola se il telefono si scalda.'
-            : 'Ragiono direttamente sul computer: gratis, privato e senza '
-                  'internet. Un po\' meno brillante del cloud, ma onesta.',
-        enabled: s.brain == BrainEngine.device,
-        onEnabled: (on) => _update(
-          s.copyWith(brain: on ? BrainEngine.device : BrainEngine.cloud),
+      if (_phone)
+        ModelTile(
+          key: const Key('model-brain'),
+          store: models,
+          model: SpeechModel.offlineBrainPhone,
+          description:
+              'Versione completa: più sveglia. Ottimizzata per i processori '
+              'dei telefoni e rallenta da sola se il telefono si scalda.',
+          enabled: s.brain == BrainEngine.device,
+          onEnabled: (on) => _update(
+            s.copyWith(brain: on ? BrainEngine.device : BrainEngine.cloud),
+          ),
+        )
+      else
+        // PC: the biggest brain this computer runs smoothly, on the
+        // graphics card when there is a dedicated one.
+        FutureBuilder<PcHardware>(
+          future: kIsWeb ? null : PcHardware.detect(),
+          builder: (context, hw) {
+            final h = hw.data;
+            if (h == null) {
+              return const ListTile(title: Text('Controllo il computer…'));
+            }
+            return ModelTile(
+              key: const Key('model-brain'),
+              store: models,
+              model: h.recommendedBrain,
+              description:
+                  'Scelto per questo computer: ${h.summary}. Gratis, privato '
+                  'e senza internet.',
+              enabled: s.brain == BrainEngine.device,
+              onEnabled: (on) => _update(
+                s.copyWith(brain: on ? BrainEngine.device : BrainEngine.cloud),
+              ),
+            );
+          },
         ),
-      ),
       const SizedBox(height: 16),
       Text('Voce', style: title),
       ModelTile(

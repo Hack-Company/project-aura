@@ -303,6 +303,21 @@ class _HomePageState extends State<HomePage> {
             style: TextStyle(letterSpacing: 8, fontWeight: FontWeight.w300),
           ),
           actions: [
+            if (widget.services.voice != null)
+              ValueListenableBuilder<bool>(
+                valueListenable: widget.services.micMuted,
+                builder: (context, muted, _) => IconButton(
+                  key: const Key('mute'),
+                  tooltip: muted
+                      ? 'Riattiva il microfono'
+                      : 'Muta il microfono',
+                  onPressed: () => widget.services.setMicMuted(!muted),
+                  icon: Icon(
+                    muted ? Icons.mic_off : Icons.mic_none,
+                    color: muted ? Colors.redAccent : null,
+                  ),
+                ),
+              ),
             IconButton(
               key: const Key('settings'),
               tooltip: 'Impostazioni',

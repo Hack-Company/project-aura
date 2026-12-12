@@ -89,6 +89,30 @@ class SpeechModel {
     approxMb: 1150,
   );
 
+  /// Qwen3.5 4B instruct, Q4_K_M (Apache 2.0): the PC brain for a graphics
+  /// card with 4 GB or more, or a PC with 16 GB of memory.
+  static const offlineBrainPc4b = SpeechModel(
+    id: 'qwen3.5-4b-q4km',
+    title: 'Cervello PC (4B)',
+    url:
+        'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/'
+        'Qwen3.5-4B-Q4_K_M.gguf',
+    files: ['model.gguf'],
+    approxMb: 2740,
+  );
+
+  /// Qwen3.5 9B instruct, Q4_K_M (Apache 2.0): the PC brain for a dedicated
+  /// graphics card with 8 GB or more. Much better reasoning and Italian.
+  static const offlineBrainPc9b = SpeechModel(
+    id: 'qwen3.5-9b-q4km',
+    title: 'Cervello PC (9B)',
+    url:
+        'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/'
+        'Qwen3.5-9B-Q4_K_M.gguf',
+    files: ['model.gguf'],
+    approxMb: 6200,
+  );
+
   /// Qwen3.5 0.8B instruct, Q4_K_M (Apache 2.0): the phone brain. About 2.5
   /// times less work per word than the 2B, so phones stay cool and fluid.
   static const offlineBrainLite = SpeechModel(
