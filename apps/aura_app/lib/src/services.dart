@@ -310,7 +310,9 @@ class AuraServices {
         brainLlm.use(realCloud ? FallbackLlmClient(cloud, local) : local);
         // Claude saves facts with a tool; the on-device brain learns them in
         // a quiet pass after each exchange.
-        brain.autoLearn = !realCloud;
+        // Phones skip it: a second pass after each answer costs heat and
+        // battery there.
+        brain.autoLearn = !realCloud && !_mobile;
         // PC: the local model has the tools (weather, agenda, email), so it
         // can make the morning and evening summaries too.
         if (_desktop) brain.briefings = true;
