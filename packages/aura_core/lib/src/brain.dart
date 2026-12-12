@@ -385,6 +385,12 @@ class AuraBrain {
               'Giornata libera, almeno sulla carta.';
         }
         return 'Per $when mi hai chiesto di ricordarti: ${due.join('; ')}.';
+      case LocalIntent.identity:
+        return 'Sono ${persona.name}, la tua assistente personale: sto qui, '
+            'ti ascolto quando mi chiami e mi ricordo quello che mi racconti. '
+            'Il resto lo scopri usandomi.';
+      case LocalIntent.abilities:
+        return abilitiesLine();
       case LocalIntent.recall:
         final facts = await _loadFacts();
         if (facts.isEmpty) return 'Di te so solo che mi parli. Dimmi tu cosa ricordare.';
@@ -396,6 +402,49 @@ class AuraBrain {
         return null;
     }
   }
+
+  /// What Aura can really do here, from the actions she has: small models
+  /// asked "cosa sai fare" list things they cannot do.
+  String abilitiesLine() {
+    final names = {
+      for (final t in [...tools, ...?reminders?.tools]) t.name,
+      if (memory != null) 'ricorda',
+    };
+    final can = <String>{
+      for (final (tool, what) in _abilities)
+        if (names.contains(tool)) what,
+    }.toList();
+    final list = can.isEmpty
+        ? 'chiacchierare e risponderti con quello che so'
+        : can.length == 1
+            ? can.first
+            : '${can.take(can.length - 1).join(', ')} e ${can.last}';
+    return 'Posso $list. Non compro niente, non mando email o messaggi senza '
+        'che tu li confermi, e se una cosa non la so te lo dico invece di '
+        'inventarla.';
+  }
+
+  static const _abilities = [
+    ('apri_app', 'aprire programmi e siti'),
+    ('apri_sito', 'aprire programmi e siti'),
+    ('cerca_file', 'trovare, aprire e leggere i tuoi file'),
+    ('mostra_finestra', 'passare da una finestra all\'altra'),
+    ('guarda_schermo', 'guardare lo schermo e dirti cosa c\'è'),
+    ('notizie', 'leggerti le ultime notizie'),
+    ('cerca_web', 'cercare informazioni'),
+    ('meteo', 'dirti che tempo fa'),
+    ('agenda', 'leggere e segnare impegni in agenda'),
+    ('email_non_lette', 'dirti le email nuove e prepararne di nuove'),
+    ('timer', 'mettere timer e promemoria'),
+    ('promemoria', 'mettere timer e promemoria'),
+    ('media', 'comandare musica e volume'),
+    ('casa', 'accendere e spegnere le cose di casa'),
+    ('scrivi_testo', 'scrivere sotto dettatura dove vuoi'),
+    ('stato_pc', 'controllare batteria, dischi e programmi bloccati'),
+    ('avvia_routine', 'eseguire le tue routine a voce'),
+    ('calcola', 'fare calcoli'),
+    ('ricorda', 'ricordarmi quello che mi dici'),
+  ];
 
   List<String> _facts = const [];
   int _factSeq = 0;
@@ -442,10 +491,20 @@ class AuraBrain {
     }
   }
 
-  List<Turn> _recentTurns() => _history
-      .skip(_history.length > historyLimit ? _history.length - historyLimit : 0)
-      .map((t) => Turn(t.role, redactor.redact(t.text), at: t.at))
-      .toList();
+  /// The last turns, without questions left unanswered (cut off by a new
+  /// one): small models would answer them again, mixed with the new one.
+  List<Turn> _recentTurns() {
+    final recent = _history
+        .skip(_history.length > historyLimit ? _history.length - historyLimit : 0)
+        .toList();
+    return [
+      for (final (i, t) in recent.indexed)
+        if (t.role != TurnRole.user ||
+            i == recent.length - 1 ||
+            recent[i + 1].role != TurnRole.user)
+          Turn(t.role, redactor.redact(t.text), at: t.at),
+    ];
+  }
 
   LlmRequest _request(List<Turn> turns,
           {ModelTier tier = ModelTier.fast,
@@ -571,7 +630,12 @@ class AuraBrain {
   String _cloudContext() {
     final cutoff = clock.now().subtract(const Duration(minutes: 30));
     final signals = _recent
-        .where((s) => s.sensitivity != Sensitivity.high && s.at.isAfter(cutoff))
+        .where((s) =>
+            s.sensitivity != Sensitivity.high &&
+            s.at.isAfter(cutoff) &&
+            // Alerts already given (a program not responding): not a topic
+            // for the next answers.
+            s.data['alertOnly'] != true)
         .take(6)
         .map((s) => redactor.redact(s.summary));
     final facts = _facts.take(40).map((f) => redactor.redact(f));

@@ -293,8 +293,13 @@ class PcTools {
       r"$os = Get-CimInstance Win32_OperatingSystem; "
       r"'memoria libera ' + [math]::Round($os.FreePhysicalMemory/1MB,1) + "
       r"' GB su ' + [math]::Round($os.TotalVisibleMemorySize/1MB,1) + ' GB'; "
+      // Suspended Store apps (Settings, vendor panels) report "not
+      // responding" while they only sleep: a program counts as frozen
+      // when some of its threads are awake and its window still hangs.
       r"Get-Process | Where-Object { $_.MainWindowTitle -and -not "
-      r"$_.Responding } | ForEach-Object { 'bloccato: ' + $_.ProcessName }";
+      r"$_.Responding -and ($_.Threads | Where-Object { "
+      r"$_.WaitReason -ne 'Suspended' }) } | "
+      r"ForEach-Object { 'bloccato: ' + $_.ProcessName }";
 
   Future<PcStatus> status() async => PcStatus.parse(await _ps(_statusScript));
 
@@ -337,6 +342,87 @@ class PcTools {
         .map((p) => '${(p as Map)['title']}: ${p['extract'] ?? ''}')
         .join('\n\n');
     return found == null || found.isEmpty ? 'nessun risultato' : found;
+  }
+
+  /// The latest headlines (Google News, Italian edition) on [topic], or
+  /// the main ones when it is empty: real news, never made up.
+  Future<String> news(String topic) async {
+    final t = topic.trim();
+    final general =
+        t.isEmpty ||
+        RegExp(
+          r'^(generali|principali|oggi|ultime|tutte|del giorno|italia)$',
+          caseSensitive: false,
+        ).hasMatch(t);
+    final uri = general
+        ? Uri.https('news.google.com', '/rss', _newsEdition)
+        : Uri.https('news.google.com', '/rss/search', {
+            'q': '${newsTopic(t)} when:3d',
+            ..._newsEdition,
+          });
+    final res = await _http
+        .get(uri, headers: _agent)
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return 'notizie non raggiungibili ora';
+    final items = parseNews(utf8.decode(res.bodyBytes));
+    if (items.isEmpty) return 'nessuna notizia recente su "$t"';
+    return 'Ultime notizie${general ? '' : ' su $t'} '
+        '(titolo, fonte, quando):\n${items.join('\n')}';
+  }
+
+  static const _newsEdition = {'hl': 'it', 'gl': 'IT', 'ceid': 'IT:it'};
+
+  /// Short English words people use for topics, as Italian searches.
+  static String newsTopic(String t) => switch (t.toLowerCase()) {
+    'tech' || 'technology' || 'tecnologiche' || 'tecnologico' => 'tecnologia',
+    'ai' || 'ia' => 'intelligenza artificiale',
+    'sportive' => 'sport',
+    'economiche' || 'finanza' => 'economia',
+    _ => t,
+  };
+
+  /// RSS items as "- title (source, when)" lines.
+  static List<String> parseNews(String xml, {int max = 6}) {
+    String clean(String s) => s
+        .replaceAll(RegExp(r'<!\[CDATA\[|\]\]>'), '')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+        .trim();
+    final out = <String>[];
+    for (final m in RegExp(r'<item>([\s\S]*?)</item>').allMatches(xml)) {
+      final item = m[1]!;
+      String? tag(String name) =>
+          RegExp('<$name[^>]*>([\\s\\S]*?)</$name>').firstMatch(item)?[1];
+      var title = clean(tag('title') ?? '');
+      final source = clean(tag('source') ?? '');
+      if (title.isEmpty) continue;
+      if (source.isNotEmpty && title.endsWith(' - $source')) {
+        title = title.substring(0, title.length - source.length - 3);
+      }
+      final when = newsAge(tag('pubDate'), DateTime.now());
+      final meta = [if (source.isNotEmpty) source, ?when].join(', ');
+      out.add(meta.isEmpty ? '- $title' : '- $title ($meta)');
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
+  /// "3 ore fa", or the day for older news.
+  static String? newsAge(String? rfc, DateTime now) {
+    if (rfc == null) return null;
+    try {
+      final d = HttpDate.parse(rfc.trim()).toLocal();
+      final ago = now.difference(d);
+      if (ago.inHours < 1) return 'meno di un\'ora fa';
+      if (ago.inHours < 24) return '${ago.inHours} ore fa';
+      return 'il ${d.day}/${d.month}';
+    } catch (_) {
+      return null;
+    }
   }
 
   /// The readable text of a web page, for a summary.
@@ -503,6 +589,26 @@ class PcTools {
           'fatti, persone, luoghi, definizioni; poi riassumi a voce.',
       inputSchema: _schema({'domanda': 'cosa cercare'}),
       run: (i) => _safe(() => searchWeb('${i['domanda'] ?? ''}')),
+    ),
+    FunctionTool(
+      name: 'notizie',
+      description:
+          'Le ultime notizie vere di oggi, da Google News. Usalo sempre per '
+          'news, notizie, novità o attualità, poi riassumi i titoli a voce '
+          'citando la fonte. Mai inventare notizie.',
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'argomento': {
+            'type': 'string',
+            'description':
+                'di cosa (es. tecnologia, sport, Milano); "principali" '
+                'per le notizie del giorno',
+          },
+        },
+        'required': ['argomento'],
+      },
+      run: (i) => _safe(() => news('${i['argomento'] ?? ''}')),
     ),
     FunctionTool(
       name: 'leggi_pagina',

@@ -69,7 +69,7 @@ void main() {
         'imposta_volume', 'cosa_suona', 'scrivi_testo', 'stato_pc',
         'guarda_schermo', 'cerca_web', 'leggi_pagina', 'crea_routine',
         'avvia_routine', 'non_disturbare', 'casa', 'agenda', 'nuovo_evento',
-        'email_non_lette', 'scrivi_email', 'meteo', 'calcola',
+        'email_non_lette', 'scrivi_email', 'meteo', 'calcola', 'notizie',
       ]),
     );
     // A PC speaks through its speakers.
@@ -128,6 +128,9 @@ void main() {
     expect(await run('cosa_suona'), isNotEmpty);
 
     // --- Web ---
+    final news = await run('notizie', {'argomento': 'tecnologia'});
+    expect(news, contains('Ultime notizie su tecnologia'));
+    expect('\n'.allMatches(news).length, greaterThanOrEqualTo(2));
     expect(
       await run('cerca_web', {'domanda': 'Torre di Pisa'}),
       contains('Pisa'),

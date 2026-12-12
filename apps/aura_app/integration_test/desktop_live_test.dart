@@ -54,6 +54,35 @@ void main() {
     expect(audio.samples.length, greaterThan(audio.sampleRate));
     k.close();
 
+    // 0.7.1: the neural voice (Supertonic 3), downloaded and spoken here.
+    const neural = SpeechModel.neuralVoice;
+    if (!await models.isReady(neural)) {
+      await models.install(neural).drain<void>();
+    }
+    final n = await KokoroWorker.spawn(
+      model: '',
+      voices: '',
+      tokens: '',
+      supertonicDir: File(await models.path(neural, 'tts.json')).parent.path,
+    );
+    final wav = '${Directory.systemTemp.path}/aura-neurale.wav';
+    w.reset();
+    expect(
+      await n.generateFile(
+        'Ciao, sono Aura: adesso parlo con la mia voce neurale.'.runes.toList(),
+        1.0,
+        wav,
+      ),
+      isTrue,
+    );
+    final secs = (await File(wav).length() - 44) / (44100 * 2);
+    print(
+      'Voce neurale sul PC: $secs s di audio in ${w.elapsedMilliseconds} ms',
+    );
+    expect(secs, greaterThan(2));
+    expect(w.elapsedMilliseconds, lessThan(secs * 1000), reason: 'tempo reale');
+    n.close();
+
     AuraServices.autoInstall = false; // the test installs what it needs
     final services = await AuraServices.forPlatform();
     final memory = services.memory;
@@ -184,7 +213,10 @@ void main() {
         if (Platform.isWindows) ...[
           ...Weather().tools.map(spy),
           ...PcTools().tools
-              .where((x) => {'guarda_schermo', 'stato_pc'}.contains(x.name))
+              .where(
+                (x) =>
+                    {'guarda_schermo', 'stato_pc', 'notizie'}.contains(x.name),
+              )
               .map(spy),
         ],
         FunctionTool(
@@ -235,6 +267,8 @@ void main() {
       for (final q in [
         'Che tempo fa oggi?',
         'Guarda lo schermo e dimmi in breve cosa vedi.',
+        // The user's own words from 0.7.0: real headlines, not invented.
+        'cerca le ultime news tech',
       ]) {
         w.reset();
         await brain.handleUtterance(q);
@@ -244,7 +278,13 @@ void main() {
         );
         expect(llm.lastError, isNull, reason: '${llm.lastError}');
       }
-      expect(used, containsAll(['meteo', 'guarda_schermo']));
+      expect(used, containsAll(['meteo', 'guarda_schermo', 'notizie']));
+      // Who she is and what she can do: straight, from her real actions.
+      await brain.handleUtterance('chi sei?');
+      expect(brain.history.last.text, startsWith('Sono Aura'));
+      await brain.handleUtterance('cosa sei in grado di fare?');
+      print('Cosa sai fare: ${brain.history.last.text}');
+      expect(brain.history.last.text, contains('notizie'));
       expect(llm.vision, isTrue);
       expect(
         brain.history.last.text.toLowerCase(),

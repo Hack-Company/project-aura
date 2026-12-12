@@ -48,6 +48,24 @@ class SpeechModel {
     approxMb: 330,
   );
 
+  /// Supertonic 3 int8 (code MIT, weights OpenRAIL-M, commercial use
+  /// allowed): neural voice, 31 languages with Italian, fast on a CPU.
+  static const neuralVoice = SpeechModel(
+    id: 'supertonic-3-int8',
+    title: 'Voce neurale di Aura',
+    url: '$_base/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2',
+    files: [
+      'duration_predictor.int8.onnx',
+      'text_encoder.int8.onnx',
+      'vector_estimator.int8.onnx',
+      'vocoder.int8.onnx',
+      'tts.json',
+      'unicode_indexer.bin',
+      'voice.bin',
+    ],
+    approxMb: 125,
+  );
+
   /// NVIDIA Parakeet TDT 0.6B v3 int8 (CC-BY-4.0), 25 European languages,
   /// plus Silero VAD (MIT) to find where a sentence ends.
   static const offlineListening = SpeechModel(
@@ -200,6 +218,15 @@ class ModelStore {
   /// Installs running now, shared so that settings and the automatic
   /// setup never download the same model twice at once.
   static final _running = <String, Stream<ModelProgress>>{};
+  static final _last = <String, ModelProgress>{};
+
+  /// The download of [m] running now, if any: a page opened again (or
+  /// another page) follows it from where it is instead of losing it.
+  Stream<ModelProgress>? running(SpeechModel m) => _running[m.id];
+
+  /// Where the running download of [m] is now.
+  ModelProgress? progressOf(SpeechModel m) =>
+      _running.containsKey(m.id) ? _last[m.id] : null;
 
   /// Downloads and unpacks [m]; safe to call again after a failure.
   Stream<ModelProgress> install(SpeechModel m) {
@@ -209,6 +236,10 @@ class ModelStore {
     shared = _install(m)
         .transform(
           StreamTransformer<ModelProgress, ModelProgress>.fromHandlers(
+            handleData: (p, sink) {
+              _last[m.id] = p;
+              sink.add(p);
+            },
             handleDone: (sink) {
               if (identical(_running[m.id], shared)) _running.remove(m.id);
               sink.close();
@@ -219,8 +250,13 @@ class ModelStore {
             },
           ),
         )
+        // Keeps downloading with nobody watching (the settings closed).
         .asBroadcastStream();
-    return _running[m.id] = shared;
+    _last[m.id] = const ModelProgress('Avvio', -1);
+    _running[m.id] = shared;
+    // Started now even if the page that asked is closed straight away.
+    shared.listen(null, onError: (_) {});
+    return shared;
   }
 
   Stream<ModelProgress> _install(SpeechModel m) async* {

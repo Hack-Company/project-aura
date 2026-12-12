@@ -42,6 +42,7 @@ class PcMonitor implements ContextSource {
     String? lastBusy;
     final diskWarned = <String, DateTime>{};
     final frozenSeen = <String>{};
+    final frozenTold = <String>{};
 
     Future<void> checkBusy() async {
       final why = await _busy().catchError((Object _) => null);
@@ -75,12 +76,20 @@ class PcMonitor implements ContextSource {
         diskWarned[d] = DateTime.now();
         c.add(_alert('Il disco $d è quasi pieno.', 0.6));
       }
+      // Said only when still hung at the next check (a few minutes: a
+      // program busy for a moment is not frozen), once per program.
       for (final p in s.frozen) {
-        if (frozenSeen.add(p)) {
-          c.add(_alert('$p non risponde più.', 0.6));
+        if (systemApps.contains(p.toLowerCase()) || frozenTold.contains(p)) {
+          continue;
+        }
+        if (frozenSeen.contains(p)) {
+          frozenTold.add(p);
+          c.add(_alert('$p è bloccato da qualche minuto.', 0.6));
         }
       }
-      frozenSeen.retainAll(s.frozen);
+      frozenSeen
+        ..clear()
+        ..addAll(s.frozen);
     }
 
     c = StreamController<ContextSignal>(
@@ -100,10 +109,33 @@ class PcMonitor implements ContextSource {
     return c.stream;
   }
 
+  /// Windows' own background windows: never worth an alert.
+  static const systemApps = {
+    'systemsettings',
+    'applicationframehost',
+    'armourycrate',
+    'armourycrate.uwpapp',
+    'textinputhost',
+    'shellexperiencehost',
+    'startmenuexperiencehost',
+    'searchhost',
+    'searchapp',
+    'lockapp',
+    'widgets',
+    'phoneexperiencehost',
+    'gamebar',
+    'xboxgamebarwidgets',
+    'nvidia share',
+    'microsoft.photos',
+    'windowsinternal.composableshell.experiences.textinput.inputapp',
+  };
+
   static ContextSignal _alert(String text, double urgency) => ContextSignal(
     kind: SignalKind.custom,
     at: DateTime.now(),
     summary: text,
+    // Told once, then not a topic for the following answers.
+    data: const {'alertOnly': true},
     urgency: urgency,
     sensitivity: Sensitivity.low,
     source: 'pc',

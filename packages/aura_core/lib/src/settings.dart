@@ -15,7 +15,8 @@ enum Chattiness { minimal, balanced, talkative }
 // models are found again after a reinstall even if settings are lost.
 
 /// Who speaks: the OS voice (no download) or Aura's own on-device voice.
-enum VoiceEngine { system, aura }
+/// [neural]: the more natural neural voice (PC).
+enum VoiceEngine { system, aura, neural }
 
 /// Who listens: the OS recognizer or Aura's offline model.
 enum ListenEngine { system, offline }

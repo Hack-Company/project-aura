@@ -4,12 +4,14 @@ Un solo numero di versione per tutte le piattaforme. All'inizio di ogni
 passaggio numero e codename vengono proposti e approvati, poi scritti in
 `apps/aura_app/lib/src/version.dart` e in `version:` di `pubspec.yaml`
 (il numero dopo `+` cresce di uno a ogni consegna). Codename: a tema luce
-ed energia.
+ed energia. Le correzioni (0.x.1, 0.x.2...) tengono il codename della
+loro versione.
 
 | Versione | Codename | Data | Contenuto |
 |---|---|---|---|
 | 0.5.0 | Nucleo | 2026-12-12 | Aura live: conversazione continua, azioni su telefono e PC, Claude, timer, promemoria, riepiloghi, nucleo 3D, Windows verificato |
 | 0.6.0 | Plasma | 2026-12-12 | Solo Windows: cervello locale scelto in base al PC (fino a 9B), sulla scheda video dedicata con ricaduta sicura sul processore |
 | 0.7.0 | Aurora | 2026-12-12 | Solo Windows: memoria automatica, riconoscimento della voce dell'utente, voce più fluida, azioni sul PC (file, finestre, web, email, calendario), visione dello schermo, più iniziativa |
+| 0.7.1 | Aurora | 2026-12-12 | Correzioni: impostazioni a colonne a tutto schermo, download dei modelli che continuano cambiando schermata, notizie vere (Google News), niente avvisi inutili su programmi di sistema, risposte sensate in chat, cervello davvero sulla scheda video (anche in parte), voce neurale Supertonic 3, opzione cervello più intelligente (9B) |
 
 Prima della 0.5.0 le build avevano solo data e commit.

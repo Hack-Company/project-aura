@@ -34,6 +34,8 @@ enum LocalIntent {
   remember,
   recall,
   agenda,
+  identity,
+  abilities,
 }
 
 class IntentRouter {
@@ -65,6 +67,10 @@ class IntentRouter {
       caseSensitive: false);
   static final _agenda = RegExp(
       r'(cosa|che cosa|che) (devo|ho da) fare|che impegni ho|cosa ho in programma|i miei impegni|cosa mi devi ricordare');
+  static final _identity = RegExp(
+      r'^(?:(?:ehi|ok)?\s*aura,?\s*)?(chi sei|tu chi sei|come ti chiami|presentati|chi sei tu)\s*\??$');
+  static final _abilities = RegExp(
+      r'(cosa|che cosa|che) (sai|puoi|riesci a|sei in grado di) fare|di cosa sei capace|cosa (puoi|sai) fare e cosa no|cosa non (puoi|sai) fare|a cosa servi|in cosa mi puoi aiutare');
   static final _recall =
       RegExp(r'\b(cosa (ricordi|sai) di me|cosa ti ricordi)');
 
@@ -75,6 +81,10 @@ class IntentRouter {
       return LocalRoute(LocalIntent.remember, {'fact': rem.group(1)!.trim()});
     }
     if (_recall.hasMatch(text)) return const LocalRoute(LocalIntent.recall);
+    if (_identity.hasMatch(text)) return const LocalRoute(LocalIntent.identity);
+    if (_abilities.hasMatch(text)) {
+      return const LocalRoute(LocalIntent.abilities);
+    }
     if (_agenda.hasMatch(text)) {
       final ahead = text.contains('dopodomani')
           ? 2
@@ -119,7 +129,9 @@ class IntentRouter {
       case LocalIntent.remember:
       case LocalIntent.recall:
       case LocalIntent.agenda:
-        return null; // handled by the brain (needs memory)
+      case LocalIntent.identity:
+      case LocalIntent.abilities:
+        return null; // handled by the brain (needs memory or tools)
     }
   }
 }

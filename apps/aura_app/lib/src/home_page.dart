@@ -123,6 +123,7 @@ class _HomePageState extends State<HomePage> {
     _newTurn = true;
     setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
     _followChat();
+    await widget.services.voice?.endConversation();
     await _brain.handleUtterance(text);
   }
 

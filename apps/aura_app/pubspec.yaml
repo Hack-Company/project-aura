@@ -1,7 +1,7 @@
 name: aura_app
 description: AuraOS by Hack Company. Single Flutter app for phone, tablet, and later desktop and web.
 publish_to: none
-version: 0.7.0+7
+version: 0.7.1+8
 resolution: workspace
 environment:
   sdk: ^3.10.0
