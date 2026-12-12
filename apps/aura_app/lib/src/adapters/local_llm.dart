@@ -299,10 +299,75 @@ class LocalLlmClient implements LlmClient {
             penalty: 1.05,
           ),
         );
+    // Runs the model's calls and adds them, with their results, to the
+    // conversation.
+    Future<void> runCalls(List<LlamaToolCallContent> reply) async {
+      messages.add(
+        LlamaChatMessage.withContent(
+          role: LlamaChatRole.assistant,
+          content: reply,
+        ),
+      );
+      for (final call in reply) {
+        final tool = byName[call.name];
+        voiceTrace.mark('azione ${call.name}');
+        String out;
+        try {
+          out = tool == null
+              ? 'strumento sconosciuto'
+              : await tool.run(Map<String, Object?>.from(call.arguments));
+        } catch (e) {
+          out = 'errore: ${_short(e)}';
+        }
+        final image = out.startsWith(toolImagePrefix);
+        messages.add(
+          LlamaChatMessage.withContent(
+            role: LlamaChatRole.tool,
+            content: [
+              LlamaToolResultContent(
+                id: call.id,
+                name: call.name,
+                result: !image
+                    ? out
+                    : vision
+                    ? 'ecco la schermata'
+                    : 'non posso vedere: la vista dello schermo non è '
+                          'ancora scaricata',
+                content: [
+                  if (image && vision)
+                    LlamaImageContent(
+                      bytes: base64.decode(
+                        out.substring(toolImagePrefix.length),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      }
+    }
+
     var said = false;
     var finished = false;
     try {
-      for (var round = 0; ; round++) {
+      // A clear command for an action with nothing to fill in ("che tempo
+      // fa", "guarda lo schermo"): done first, the model then only tells
+      // the result, so it cannot answer by guessing.
+      final c = clear;
+      var first = 0;
+      if (c != null && _nothingToFill(c, lastUser.text)) {
+        await runCalls([
+          LlamaToolCallContent(
+            id: 'aura-0',
+            name: c.name,
+            arguments: const {},
+            rawJson: '{}',
+          ),
+        ]);
+        first = 1;
+      }
+      for (var round = first; ; round++) {
         late List<LlamaToolCallContent> reply;
         for (var attempt = 0; ; attempt++) {
           final acc = _ToolCalls();
@@ -333,50 +398,7 @@ class LocalLlmClient implements LlmClient {
           }
         }
         if (reply.isEmpty || request.toolsDisabled) break;
-        messages.add(
-          LlamaChatMessage.withContent(
-            role: LlamaChatRole.assistant,
-            content: reply,
-          ),
-        );
-        for (final call in reply) {
-          final tool = byName[call.name];
-          voiceTrace.mark('azione ${call.name}');
-          String out;
-          try {
-            out = tool == null
-                ? 'strumento sconosciuto'
-                : await tool.run(Map<String, Object?>.from(call.arguments));
-          } catch (e) {
-            out = 'errore: ${_short(e)}';
-          }
-          final image = out.startsWith(toolImagePrefix);
-          messages.add(
-            LlamaChatMessage.withContent(
-              role: LlamaChatRole.tool,
-              content: [
-                LlamaToolResultContent(
-                  id: call.id,
-                  name: call.name,
-                  result: !image
-                      ? out
-                      : vision
-                      ? 'ecco la schermata'
-                      : 'non posso vedere: la vista dello schermo non è '
-                            'ancora scaricata',
-                  content: [
-                    if (image && vision)
-                      LlamaImageContent(
-                        bytes: base64.decode(
-                          out.substring(toolImagePrefix.length),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          );
-        }
+        await runCalls(reply);
       }
       finished = true;
     } finally {
@@ -545,6 +567,17 @@ const _toolHints = <String, List<String>>{
     'temperatura',
   ],
 };
+
+/// [tool] needs nothing from the sentence: no required value, and no place
+/// named ("che tempo fa a Roma" needs the town, "che tempo fa" does not).
+bool _nothingToFill(AuraTool tool, String text) {
+  if (((tool.inputSchema['required'] as List?) ?? const []).isNotEmpty) {
+    return false;
+  }
+  final props = (tool.inputSchema['properties'] as Map?) ?? const {};
+  return props.isEmpty ||
+      !RegExp(r'(^|\s)(a|ad|in|per|su)\s+\p{Lu}', unicode: true).hasMatch(text);
+}
 
 /// The tools [text] hints at, at most [max]; with no hint, none.
 List<AuraTool> pickTools(List<AuraTool> tools, String text, {int max = 6}) => [
