@@ -92,6 +92,7 @@ class VoiceController {
       voiceTrace.start('continuo ad ascoltare');
     }
     if (id != _conversation) return;
+    voiceTrace.mark('conversazione finita');
     if (_running) await wakeWord?.start();
     voiceTrace.mark('parola chiave di nuovo attiva');
   }

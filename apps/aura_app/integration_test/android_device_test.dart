@@ -341,7 +341,7 @@ void main() {
       lessThan(const Duration(milliseconds: 400)),
     );
     expect(
-      marks['parola chiave di nuovo attiva']! - marks['risposta finita']!,
+      marks['parola chiave di nuovo attiva']! - marks['conversazione finita']!,
       lessThan(const Duration(milliseconds: 300)),
     );
 
