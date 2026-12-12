@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:aura_app/src/adapters/calculator.dart';
 import 'package:aura_app/src/adapters/local_llm.dart';
 import 'package:aura_app/src/adapters/pc_monitor.dart';
 import 'package:aura_app/src/adapters/pc_tools.dart';
@@ -206,7 +207,15 @@ HKEY_CURRENT_USER\...\microphone\NonPackaged\C:#Apps#Teams.exe
     expect(pick('Cosa vedi sullo schermo?'), contains('guarda_schermo'));
     expect(pick('Attiva la modalità lavoro'), contains('avvia_routine'));
     expect(pick('Scrivi: ci vediamo domani'), contains('scrivi_testo'));
-    expect(pick('Quanto fa 17 per 23?'), isEmpty);
+    expect(
+      clearTool([...all, Calculator.tool], 'Quanto fa 17 per 23?')?.name,
+      'calcola',
+    );
+    expect(Calculator.spoken('17*23'), '391');
+    expect(Calculator.spoken('(120-15)/4'), '26,25');
+    expect(Calculator.spoken('2^10'), '1024');
+    expect(Calculator.spoken('17 x 23'), '391');
+    expect(Calculator.spoken('rm -rf'), contains('non riesco'));
     expect(
       clearTool(all, 'Guarda lo schermo e dimmi cosa vedi')?.name,
       'guarda_schermo',

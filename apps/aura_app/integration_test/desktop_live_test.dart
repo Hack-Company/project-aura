@@ -14,6 +14,7 @@ import 'package:aura_app/main.dart';
 import 'package:aura_app/src/adapters/kokoro_tts.dart';
 import 'package:aura_app/src/adapters/local_llm.dart';
 import 'package:aura_app/src/adapters/model_store.dart';
+import 'package:aura_app/src/adapters/calculator.dart';
 import 'package:aura_app/src/adapters/connections.dart';
 import 'package:aura_app/src/adapters/pc_hardware.dart';
 import 'package:aura_app/src/adapters/pc_tools.dart';
@@ -179,6 +180,7 @@ void main() {
       tts: RecordingTts(),
       memory: InMemoryStore(),
       tools: [
+        spy(Calculator.tool),
         if (Platform.isWindows) ...[
           ...Weather().tools.map(spy),
           ...PcTools().tools

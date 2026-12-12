@@ -518,6 +518,18 @@ const _toolHints = <String, List<String>>{
   ],
   'email_non_lette': ['email', 'mail', 'posta', 'messaggi'],
   'scrivi_email': ['email', 'mail', 'scrivi a', 'manda'],
+  'calcola': [
+    'quanto fa',
+    'quanto è',
+    'calcola',
+    ' per ',
+    ' più ',
+    ' meno ',
+    'diviso',
+    'radice',
+    'percent',
+    '%',
+  ],
   'meteo': [
     'meteo',
     'tempo fa',

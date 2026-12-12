@@ -69,7 +69,7 @@ void main() {
         'imposta_volume', 'cosa_suona', 'scrivi_testo', 'stato_pc',
         'guarda_schermo', 'cerca_web', 'leggi_pagina', 'crea_routine',
         'avvia_routine', 'non_disturbare', 'casa', 'agenda', 'nuovo_evento',
-        'email_non_lette', 'scrivi_email', 'meteo',
+        'email_non_lette', 'scrivi_email', 'meteo', 'calcola',
       ]),
     );
     // A PC speaks through its speakers.

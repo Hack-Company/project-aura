@@ -29,6 +29,7 @@ import 'adapters/ics_calendar.dart';
 import 'adapters/imap_mail.dart';
 import 'adapters/weather.dart';
 import 'adapters/autostart.dart';
+import 'adapters/calculator.dart';
 import 'adapters/connections.dart';
 import 'adapters/pc_hardware.dart';
 import 'adapters/phone_actions.dart';
@@ -157,6 +158,7 @@ class AuraServices {
       final stt = SwitchableSpeechToText(systemStt);
       final wake = AuraWakeWord();
       brain.tools.addAll(DesktopActions().tools);
+      brain.tools.add(Calculator.tool);
       // A PC talks through its speakers: Aura answers aloud by default
       // ("parla piano" / "solo testo" still turn it off).
       brain.estimator.set(brain.state.copyWith(speakerAllowed: true));
