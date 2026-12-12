@@ -43,8 +43,9 @@ Future<String> ensureBlendedVoices(String voicesPath) async {
   return out.path;
 }
 
-/// Supertonic 3 voice used for Aura (0-4 female, 5-9 male).
-const neuralVoiceSid = 0;
+/// Supertonic 3 voice used for Aura: F3, chosen by the user (0-4 female
+/// F1-F5, 5-9 male).
+const neuralVoiceSid = 2;
 
 class KokoroTextToSpeech implements PreparingTextToSpeech {
   KokoroTextToSpeech(
