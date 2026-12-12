@@ -1,7 +1,23 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// The raymarched core (shaders/aura_core.frag), loaded once. Null until
+/// loaded or where shaders are unavailable: the flat painter stands in.
+ui.FragmentProgram? _program;
+bool _programTried = false;
+Future<void> _loadProgram() async {
+  if (_programTried) return;
+  _programTried = true;
+  try {
+    _program = await ui.FragmentProgram.fromAsset('shaders/aura_core.frag');
+  } catch (_) {
+    _program = null;
+  }
+}
 
 /// Aura's visual identity: a luminous core inside tilted orbits and a
 /// rotating instrument ring, drawn in real 3D perspective. Original design:
@@ -26,23 +42,50 @@ class AuraOrb extends StatefulWidget {
 }
 
 class _AuraOrbState extends State<AuraOrb> with SingleTickerProviderStateMixin {
-  // One slow master clock; every element derives its own speed from it.
-  late final AnimationController _t = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 60),
-  );
+  // One master clock in seconds. It runs faster when Aura is engaged and
+  // slower at rest, without jumps when the pace changes.
+  final _t = _Clock();
+  late final _ticker = createTicker(_onTick);
+  Duration _last = Duration.zero;
+
+  double get _pace => switch (widget.phase) {
+    AuraPhase.idle => 0.4,
+    AuraPhase.listening => 1.0,
+    AuraPhase.thinking => 0.8,
+    AuraPhase.speaking => 0.9,
+  };
+
+  void _onTick(Duration elapsed) {
+    final dt = (elapsed - _last).inMicroseconds / 1e6;
+    _last = elapsed;
+    _t.advance(dt.clamp(0, 0.1) * _pace);
+  }
 
   @override
   void initState() {
     super.initState();
     _animate();
+    if (!_programTried) {
+      _loadProgram().then((_) {
+        if (mounted) setState(() {});
+      });
+    }
   }
 
+  /// On phones the core rests still while idle (battery and heat); on a PC
+  /// it keeps drifting, like something alive.
+  static bool get _alwaysLive =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
   void _animate() {
-    if (widget.phase == AuraPhase.idle) {
-      _t.stop();
-    } else if (!_t.isAnimating) {
-      _t.repeat();
+    if (widget.phase == AuraPhase.idle && !_alwaysLive) {
+      _ticker.stop();
+    } else if (!_ticker.isActive) {
+      _last = Duration.zero;
+      _ticker.start();
     }
   }
 
@@ -54,6 +97,7 @@ class _AuraOrbState extends State<AuraOrb> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    _ticker.dispose();
     _t.dispose();
     super.dispose();
   }
@@ -69,6 +113,19 @@ class _AuraOrbState extends State<AuraOrb> with SingleTickerProviderStateMixin {
         duration: const Duration(milliseconds: 450),
         builder: (context, color, _) {
           final c = color ?? target;
+          final program = _program;
+          if (program != null) {
+            return RepaintBoundary(
+              child: CustomPaint(
+                painter: _ShaderCorePainter(
+                  program: program,
+                  t: _t,
+                  color: c,
+                  phase: widget.phase,
+                ),
+              ),
+            );
+          }
           return Stack(
             fit: StackFit.expand,
             children: [
@@ -105,6 +162,65 @@ class _AuraOrbState extends State<AuraOrb> with SingleTickerProviderStateMixin {
   }
 }
 
+/// Real 3D core from the shader, with the HUD instrument ring around it.
+class _ShaderCorePainter extends CustomPainter {
+  _ShaderCorePainter({
+    required this.program,
+    required this.t,
+    required this.color,
+    required this.phase,
+  }) : _hud = _CorePainter(t: t, color: color, phase: phase, hudOnly: true),
+       super(repaint: t);
+
+  final ui.FragmentProgram program;
+  final _Clock t;
+  final Color color;
+  final AuraPhase phase;
+  final _CorePainter _hud;
+
+  double get _energy => switch (phase) {
+    AuraPhase.idle => 0.15,
+    AuraPhase.listening => 1,
+    AuraPhase.thinking => 0.7,
+    AuraPhase.speaking => 0.85,
+  };
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final inner = Rect.fromCenter(
+      center: size.center(Offset.zero),
+      width: size.width * 0.82,
+      height: size.height * 0.82,
+    );
+    final shader = program.fragmentShader()
+      ..setFloat(0, inner.width)
+      ..setFloat(1, inner.height)
+      ..setFloat(2, t.seconds)
+      ..setFloat(3, color.r)
+      ..setFloat(4, color.g)
+      ..setFloat(5, color.b)
+      ..setFloat(6, _energy);
+    // The core fills an inner square; the HUD ring sits around it.
+    canvas.save();
+    canvas.translate(inner.left, inner.top);
+    canvas.drawRect(Offset.zero & inner.size, Paint()..shader = shader);
+    canvas.restore();
+    _hud.paint(canvas, size);
+  }
+
+  @override
+  bool shouldRepaint(_ShaderCorePainter old) =>
+      old.color != color || old.phase != phase;
+}
+
+class _Clock extends ChangeNotifier {
+  double seconds = 0;
+  void advance(double dt) {
+    seconds += dt;
+    notifyListeners();
+  }
+}
+
 class _Orbit {
   const _Orbit(this.radius, this.tiltX, this.tiltZ, this.speed, this.dashes);
   final double radius; // fraction of half the size
@@ -114,10 +230,17 @@ class _Orbit {
 }
 
 class _CorePainter extends CustomPainter {
-  _CorePainter({required this.t, required this.color, required this.phase})
-    : super(repaint: t);
+  _CorePainter({
+    required this.t,
+    required this.color,
+    required this.phase,
+    this.hudOnly = false,
+  }) : super(repaint: t);
 
-  final Animation<double> t;
+  /// Only the instrument ring (the shader draws the core).
+  final bool hudOnly;
+
+  final _Clock t;
   final Color color;
   final AuraPhase phase;
 
@@ -138,12 +261,13 @@ class _CorePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final r = size.shortestSide / 2;
     final c = size.center(Offset.zero);
-    final time = t.value * 60; // seconds
+    final time = t.seconds;
     final pulse = phase == AuraPhase.idle
         ? 0.0
         : (math.sin(time * (phase == AuraPhase.speaking ? 9 : 5)) + 1) / 2;
 
     _instrumentRing(canvas, c, r, time);
+    if (hudOnly) return;
 
     // Orbits: the far half behind the core, the near half in front.
     final segments = [for (final o in _orbits) ..._orbit(c, r, o, time)];

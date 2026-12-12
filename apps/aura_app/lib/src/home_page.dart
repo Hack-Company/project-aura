@@ -19,6 +19,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
+  final _scroll = ScrollController();
   final _log = <AuraOutput>[];
   final _subs = <StreamSubscription<Object?>>[];
   AuraPhase _phase = AuraPhase.idle;
@@ -51,19 +52,25 @@ class _HomePageState extends State<HomePage> {
           }),
         ),
       )
-      ..add(_brain.outputs.listen((o) => setState(() => _addOutput(o))));
+      ..add(
+        _brain.outputs.listen((o) {
+          setState(() => _addOutput(o));
+          _followChat();
+        }),
+      );
     final voice = widget.services.voice;
     if (voice != null) {
       _subs
         ..add(voice.partials.listen((p) => setState(() => _partial = p)))
         // What was heard by voice shows up in the chat like typed text.
         ..add(
-          voice.heard.listen(
-            (t) => setState(() {
+          voice.heard.listen((t) {
+            setState(() {
               _newTurn = true;
               _log.add(AuraOutput('› $t', OutputChannel.silent));
-            }),
-          ),
+            });
+            _followChat();
+          }),
         );
     }
   }
@@ -75,7 +82,22 @@ class _HomePageState extends State<HomePage> {
     }
     _input.dispose();
     _inputFocus.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  /// Keeps the latest exchange in view, also while a reply grows.
+  void _followChat() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      final end = _scroll.position.maxScrollExtent;
+      if ((end - _scroll.offset).abs() < 1) return;
+      _scroll.animateTo(
+        end,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    });
   }
 
   void _addOutput(AuraOutput o) {
@@ -99,6 +121,7 @@ class _HomePageState extends State<HomePage> {
     if (text.trim().isEmpty) return;
     _newTurn = true;
     setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
+    _followChat();
     await _brain.handleUtterance(text);
   }
 
@@ -142,6 +165,7 @@ class _HomePageState extends State<HomePage> {
       children: [
         Expanded(
           child: ListView.builder(
+            controller: _scroll,
             padding: const EdgeInsets.all(16),
             itemCount: _log.length,
             itemBuilder: (_, i) {
