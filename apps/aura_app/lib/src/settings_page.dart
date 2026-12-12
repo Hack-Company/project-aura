@@ -9,6 +9,7 @@ import 'adapters/aura_wake_word.dart'
 import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
 import 'claude_key_tile.dart';
+import 'services.dart';
 import 'connections_page.dart';
 import 'diagnostics_page.dart';
 import 'voice_training_page.dart';
@@ -44,10 +45,32 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   AuraSettings? _s;
 
+  /// The cleverer (slower) brain is chosen on this PC.
+  bool _smart = false;
+
+  Future<void> _setSmart(bool on) async {
+    _smart = on;
+    if (on) {
+      await widget.store.remember(AuraServices.smartBrainKey, 'true');
+    } else {
+      await widget.store.forget(AuraServices.smartBrainKey);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    AuraSettings.load(widget.store).then((s) => setState(() => _s = s));
+    () async {
+      final s = await AuraSettings.load(widget.store);
+      final smart =
+          await widget.store.recall(AuraServices.smartBrainKey) == 'true';
+      if (mounted) {
+        setState(() {
+          _s = s;
+          _smart = smart;
+        });
+      }
+    }();
   }
 
   Future<void> _update(AuraSettings s) async {
@@ -125,7 +148,7 @@ class _SettingsPageState extends State<SettingsPage> {
             if (h == null) {
               return const ListTile(title: Text('Controllo il computer…'));
             }
-            return ModelTile(
+            final fast = ModelTile(
               key: const Key('model-brain'),
               store: models,
               model: h.recommendedBrain,
@@ -135,12 +158,47 @@ class _SettingsPageState extends State<SettingsPage> {
               description:
                   'Scelto per questo computer: ${h.summary}. Gratis, privato '
                   'e senza internet.',
-              enabled: s.brain == BrainEngine.device,
-              onEnabled: (on) => _update(
-                (_s ?? s).copyWith(
-                  brain: on ? BrainEngine.device : BrainEngine.cloud,
+              enabled: s.brain == BrainEngine.device && !_smart,
+              onEnabled: (on) async {
+                await _setSmart(false);
+                await _update(
+                  (_s ?? s).copyWith(
+                    brain: on ? BrainEngine.device : BrainEngine.cloud,
+                  ),
+                );
+              },
+            );
+            final smarter =
+                h.recommendedBrain == SpeechModel.offlineBrainPc4b &&
+                (h.usableGpu || h.ramGb >= 15);
+            if (!smarter) return fast;
+            return Column(
+              children: [
+                fast,
+                ModelTile(
+                  key: const Key('model-brain-smart'),
+                  store: models,
+                  model: SpeechModel.offlineBrainPc9b,
+                  companions: const [SpeechModel.visionPc9b],
+                  onCompanionReady: () async =>
+                      widget.onVoiceChanged?.call(_s ?? s),
+                  description:
+                      'Più intelligente: ragiona meglio e sbaglia meno, ma su '
+                      'questo computer risponde più lentamente (parte del '
+                      'lavoro passa al processore).',
+                  enabled: s.brain == BrainEngine.device && _smart,
+                  onEnabled: (on) async {
+                    await _setSmart(on);
+                    final cur = _s ?? s;
+                    if (on && cur.brain != BrainEngine.device) {
+                      await _update(cur.copyWith(brain: BrainEngine.device));
+                    } else {
+                      await widget.onVoiceChanged?.call(cur);
+                      if (mounted) setState(() {});
+                    }
+                  },
                 ),
-              ),
+              ],
             );
           },
         ),
@@ -153,11 +211,27 @@ class _SettingsPageState extends State<SettingsPage> {
     final title = Theme.of(context).textTheme.titleSmall;
     return [
       Text('Voce', style: title),
+      if (!_phone)
+        ModelTile(
+          key: const Key('model-voice-neural'),
+          store: models,
+          model: SpeechModel.neuralVoice,
+          description:
+              'La mia voce più naturale e fluida, neurale e senza internet.',
+          enabled: s.voice == VoiceEngine.neural,
+          onEnabled: (on) => _update(
+            (_s ?? s).copyWith(
+              voice: on ? VoiceEngine.neural : VoiceEngine.aura,
+            ),
+          ),
+        ),
       ModelTile(
         key: const Key('model-voice'),
         store: models,
         model: SpeechModel.auraVoice,
-        description: 'La voce tutta mia, generata sul telefono, anche offline.',
+        description: _phone
+            ? 'La voce tutta mia, generata sul telefono, anche offline.'
+            : 'La mia voce classica, più leggera, anche offline.',
         enabled: s.voice == VoiceEngine.aura,
         onEnabled: (on) => _update(
           (_s ?? s).copyWith(voice: on ? VoiceEngine.aura : VoiceEngine.system),

@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:llamadart/llamadart.dart';
@@ -75,33 +76,86 @@ class LocalLlmClient implements LlmClient {
   /// between 4 and 8, leaving the rest to voice and screen.
   static int get _pcThreads => (Platform.numberOfProcessors ~/ 2).clamp(4, 8);
 
+  /// Where the brain runs and why, for "Tempi e consumi".
+  static String status = 'cervello locale non caricato';
+
+  /// Video memory of the card, set by the app (0 = unknown: all layers).
+  int vramBytes = 0;
+
+  /// How many layers to try on the graphics card, best first: all of them
+  /// when the model fits with room for the screen's eyes and the working
+  /// memory, else the share that fits, then smaller shares.
+  static List<int> gpuLayerPlan(
+    int modelBytes,
+    int vramBytes, {
+    int layers = 40,
+  }) {
+    if (vramBytes <= 0) return const [-1, 24, 12];
+    // Kept free: Windows' own use of the card, the context, the eyes.
+    const reserve = 1100 * 1024 * 1024;
+    final room = vramBytes - reserve;
+    if (room >= modelBytes) return [-1, layers * 3 ~/ 4, layers ~/ 2];
+    final fit = (layers * room / modelBytes).floor();
+    if (fit < 4) return const [];
+    return [fit, fit * 2 ~/ 3, fit ~/ 3];
+  }
+
   Future<LlamaEngine> _loadModel() async {
     final file = await _models.path(model, model.files.first);
     if (gpu && !await _gpuCrashedBefore()) {
       // A GPU driver can take the whole app down instead of throwing: leave
       // a mark while trying, so a crash makes the next start use the CPU.
       final mark = await _gpuMark();
-      await mark.writeAsString('trying');
-      try {
-        final engine = await LlamaEngine.load(
-          LlamaModel(ModelSource.path(file)),
-          params: const ModelParams(
-            contextSize: 8192,
-            device: ComputeDevice.gpu,
-            numberOfThreads: 4,
-            numberOfThreadsBatch: 4,
-          ),
-        );
-        device = 'scheda video';
-        _gpuLoaded = true;
-        return engine;
-      } catch (e) {
-        // ignore: avoid_print
-        print('GPU non disponibile, uso il processore: $e');
-        await mark.delete().catchError((Object _) => mark);
+      final size = await File(file).length();
+      final count = await ggufBlockCount(file) ?? 40;
+      for (final layers in gpuLayerPlan(size, vramBytes, layers: count)) {
+        await mark.writeAsString('trying');
+        try {
+          final engine = await LlamaEngine.load(
+            LlamaModel(ModelSource.path(file)),
+            params: ModelParams(
+              contextSize: 8192,
+              device: ComputeDevice.gpu,
+              gpuLayers: layers,
+              numberOfThreads: _pcThreads,
+              numberOfThreadsBatch: _pcThreads,
+            ),
+          );
+          // One word written proves the driver holds: no crash mark left
+          // behind if the app is closed later in the middle of an answer.
+          await engine
+              .create(
+                [
+                  LlamaChatMessage.fromText(
+                    role: LlamaChatRole.user,
+                    text: 'ok',
+                  ),
+                ],
+                enableThinking: false,
+                params: const GenerationParams(maxTokens: 1),
+              )
+              .drain<void>();
+          await mark.delete().catchError((Object _) => mark);
+          // Partly on the processor: only the hinted actions, as there.
+          _gpuLoaded = layers < 0;
+          device = layers < 0
+              ? 'scheda video'
+              : 'scheda video ($layers livelli) e processore';
+          status = '${model.title} su $device';
+          return engine;
+        } catch (e) {
+          // ignore: avoid_print
+          print('GPU con $layers livelli non riuscita: $e');
+          status = 'scheda video non riuscita ($e)';
+          await mark.delete().catchError((Object _) => mark);
+        }
       }
     }
     device = 'processore';
+    status =
+        '${model.title} sul processore'
+        '${gpu ? '' : ' (nessuna scheda video dedicata adatta)'}'
+        '${status.startsWith('scheda video non') ? ': $status' : ''}';
     return LlamaEngine.load(
       LlamaModel(ModelSource.path(file)),
       // Phones: Aura only keeps the last turns of short spoken answers, so
@@ -125,27 +179,29 @@ class LocalLlmClient implements LlmClient {
   Future<File> _gpuMark() async =>
       File('${(await _models.dirOf(model)).parent.path}/gpu_attempt');
 
-  /// True when the last GPU attempt never finished (the app died in the
-  /// driver): from then on this PC uses the CPU, as a "gpu_off" file says.
+  /// True when a GPU load never finished (the app died in the driver): this
+  /// version then uses the CPU. A new version of the app tries again.
   Future<bool> _gpuCrashedBefore() async {
     final mark = await _gpuMark();
     final off = File('${mark.parent.path}/gpu_off');
-    if (await off.exists()) return true;
+    if (await off.exists()) {
+      if ((await off.readAsString()).contains(appVersion)) {
+        status = 'scheda video spenta: si era bloccata al caricamento';
+        return true;
+      }
+      await off.delete();
+    }
     if (await mark.exists()) {
-      await off.writeAsString('crash during a GPU load or answer');
+      await off.writeAsString('crash during a GPU load, version $appVersion');
       await mark.delete();
+      status = 'scheda video spenta: si era bloccata al caricamento';
       return true;
     }
     return false;
   }
 
-  /// The first full answer on the GPU proves it works: clear the mark.
-  Future<void> _gpuProven() async {
-    if (!_gpuLoaded) return;
-    _gpuLoaded = false;
-    final mark = await _gpuMark();
-    if (await mark.exists()) await mark.delete();
-  }
+  /// The app's version, so that an update tries the graphics card again.
+  static String appVersion = '';
 
   /// Never throws: a failure becomes a spoken explanation, so the user
   /// hears what went wrong instead of a generic line, and the next
@@ -238,8 +294,7 @@ class LocalLlmClient implements LlmClient {
               : LlamaChatRole.assistant,
           // Small models ignore facts far up in the system prompt: repeat
           // them right under the question being answered.
-          text:
-              i == request.turns.length - 1 && t.role == TurnRole.user
+          text: i == request.turns.length - 1 && t.role == TurnRole.user
               ? '${t.text}\n\n(Note per rispondere: '
                     '${[if (notes.isNotEmpty) notes, _answerRule].join('; ')}.)'
               : t.text,
@@ -256,9 +311,9 @@ class LocalLlmClient implements LlmClient {
     );
     final tools = mobile
         ? const <AuraTool>[]
-        : _gpuLoaded
-        ? request.tools
-        : pickTools(request.tools, lastUser.text);
+        // Even on the card every description costs time before the first
+        // word: only the hinted ones, a few more there.
+        : pickTools(request.tools, lastUser.text, max: _gpuLoaded ? 10 : 6);
     final byName = {for (final t in tools) t.name: t};
     final defs = [
       for (final t in tools)
@@ -404,7 +459,6 @@ class LocalLlmClient implements LlmClient {
       // Cut short (Aura interrupted): stop the model writing on its own.
       if (!finished) engine.cancelGeneration();
     }
-    await _gpuProven();
     yield const LlmDelta('', done: true);
   }
 
@@ -723,5 +777,71 @@ class _ToolCalls {
     } catch (_) {
       return {};
     }
+  }
+}
+
+/// The number of layers of a GGUF model (its `<arch>.block_count`), read
+/// from the file header; null when not found.
+Future<int?> ggufBlockCount(String path) async {
+  final f = await File(path).open();
+  try {
+    // The metadata sits at the start; the tokenizer lists come after.
+    final head = await f.read(8 * 1024 * 1024);
+    final b = ByteData.sublistView(head);
+    var at = 0;
+    int u32() => b.getUint32((at += 4) - 4, Endian.little);
+    int u64() => b.getUint64((at += 8) - 8, Endian.little);
+    String str() {
+      final n = u64();
+      final s = utf8.decode(head.sublist(at, at + n), allowMalformed: true);
+      at += n;
+      return s;
+    }
+
+    const sizes = {
+      0: 1,
+      1: 1,
+      2: 2,
+      3: 2,
+      4: 4,
+      5: 4,
+      6: 4,
+      7: 1,
+      10: 8,
+      11: 8,
+      12: 8,
+    };
+    void skip(int type) {
+      if (type == 8) {
+        str();
+      } else if (type == 9) {
+        final t = u32();
+        final n = u64();
+        for (var i = 0; i < n; i++) {
+          skip(t);
+        }
+      } else {
+        at += sizes[type] ?? (throw FormatException('tipo $type'));
+      }
+    }
+
+    if (String.fromCharCodes(head.sublist(0, 4)) != 'GGUF') return null;
+    at = 4;
+    u32(); // version
+    u64(); // tensors
+    final kvs = u64();
+    for (var i = 0; i < kvs; i++) {
+      final key = str();
+      final type = u32();
+      if (key.endsWith('.block_count') && (type == 4 || type == 5)) {
+        return u32();
+      }
+      skip(type);
+    }
+    return null;
+  } catch (_) {
+    return null;
+  } finally {
+    await f.close();
   }
 }

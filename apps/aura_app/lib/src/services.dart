@@ -20,6 +20,7 @@ import 'adapters/kokoro_tts.dart';
 import 'adapters/local_llm.dart';
 import 'adapters/claude_key.dart';
 import 'adapters/model_store.dart';
+import 'version.dart';
 import 'adapters/desktop_actions.dart';
 import 'adapters/pc_monitor.dart';
 import 'adapters/pc_tools.dart';
@@ -137,6 +138,7 @@ class AuraServices {
       }
     }
   }
+
   KokoroTextToSpeech? _auraTts;
   OfflineSpeechToText? _offlineStt;
   final _subs = <StreamSubscription<Object?>>[];
@@ -327,7 +329,8 @@ class AuraServices {
           mobile: _mobile,
           thermal: _mobile ? thermalStatus : null,
           gpu: _desktop && (await PcHardware.detect()).usableGpu,
-        );
+        )..vramBytes = (await PcHardware.detect()).vramBytes;
+        LocalLlmClient.appVersion = auraVersion;
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
         brainLlm.use(realCloud ? FallbackLlmClient(cloud, local) : local);
@@ -351,12 +354,22 @@ class AuraServices {
       }
     }
     if (tts != null && systemTts != null) {
-      if (s.voice == VoiceEngine.aura &&
-          await m.isReady(SpeechModel.auraVoice)) {
+      final neural =
+          s.voice == VoiceEngine.neural &&
+          await m.isReady(SpeechModel.neuralVoice);
+      if (neural ||
+          (s.voice != VoiceEngine.system &&
+              await m.isReady(SpeechModel.auraVoice))) {
+        if (_auraTts != null && _auraTts!.neural != neural) {
+          final old = _auraTts!;
+          _auraTts = null;
+          unawaited(old.dispose());
+        }
         final k = _auraTts ??= KokoroTextToSpeech(
           m,
+          neural: neural,
           // A touch quicker on a PC: Kokoro's Italian is a bit solemn.
-          speed: _desktop ? 1.06 : 1.0,
+          speed: neural ? 1.0 : (_desktop ? 1.06 : 1.0),
           // Whole sentences keep the intonation; phones split the first
           // one at a comma to start talking sooner.
           splitFirst: !_desktop,
@@ -438,10 +451,16 @@ class AuraServices {
 
   /// The on-device brain to use, or null for the cloud. The chosen one if
   /// downloaded, otherwise whichever brain is on the device.
-  static Future<SpeechModel?> _brainModel(AuraSettings s, ModelStore m) async {
+  /// Settings key: the user picked the cleverer (slower) brain on the PC.
+  static const smartBrainKey = 'setting:pcBrainSmart';
+
+  Future<SpeechModel?> _brainModel(AuraSettings s, ModelStore m) async {
     if (s.brain == BrainEngine.cloud) return null;
+    final smart = _desktop && await memory.recall(smartBrainKey) == 'true';
     final full = _mobile
         ? SpeechModel.offlineBrainPhone
+        : smart
+        ? SpeechModel.offlineBrainPc9b
         : _desktop
         ? (await PcHardware.detect()).recommendedBrain
         : SpeechModel.offlineBrain;
@@ -474,6 +493,7 @@ class AuraServices {
     if (m == null) return;
     final wanted = [
       if (s.voice == VoiceEngine.aura) SpeechModel.auraVoice,
+      if (s.voice == VoiceEngine.neural) SpeechModel.neuralVoice,
       if (s.listen == ListenEngine.offline) SpeechModel.offlineListening,
       if (s.brain == BrainEngine.device) ...[
         (await PcHardware.detect()).recommendedBrain,
@@ -559,6 +579,16 @@ class AuraServices {
       await _askAllPermissions();
       settings = settings.copyWith(permissionsAsked: true);
       await settings.save(memory);
+    }
+    // 0.7.1: the PC moves once to the neural voice (downloaded in the
+    // background, Kokoro speaks until it is ready). The user can go back.
+    if (_desktop &&
+        autoInstall &&
+        settings.voice == VoiceEngine.aura &&
+        await memory.recall('setting:neuralOffered') == null) {
+      settings = settings.copyWith(voice: VoiceEngine.neural);
+      await settings.save(memory);
+      await memory.remember('setting:neuralOffered', 'true');
     }
     await applyVoice(settings);
     if (_desktop && autoInstall) unawaited(_installMissing(settings));

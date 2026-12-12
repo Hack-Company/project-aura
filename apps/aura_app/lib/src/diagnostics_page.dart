@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:aura_core/aura_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'adapters/local_llm.dart';
+
 import 'services.dart' show thermalStatus;
 
 /// CPU time of this process and of its busiest threads, read from /proc
@@ -142,6 +144,10 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
             key: const Key('diag-cpu'),
           ),
           Text('Memoria: ${(ProcessInfo.currentRss / 1048576).round()} MB'),
+          Text(
+            'Cervello: ${LocalLlmClient.status}',
+            key: const Key('diag-brain'),
+          ),
           Text(
             'Temperatura secondo Android: ${switch (_heat) {
               null => '…',

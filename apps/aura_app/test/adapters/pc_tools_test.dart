@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:aura_app/src/adapters/calculator.dart';
 import 'package:aura_app/src/adapters/local_llm.dart';
@@ -112,6 +113,54 @@ void main() {
     expect(asked.path, '/rss');
     final tool = PcTools().tools.firstWhere((t) => t.name == 'notizie');
     expect(clearTool([tool], 'cerca le ultime news tech'), tool);
+  });
+
+  test('graphics card: as many layers as fit, then fewer', () async {
+    const gb = 1024 * 1024 * 1024;
+    // 4B (2.7 GB) on a 4 GB card: all of it, then three quarters, half.
+    expect(
+      LocalLlmClient.gpuLayerPlan((2.7 * gb).round(), 4 * gb, layers: 32),
+      [-1, 24, 16],
+    );
+    // 9B (5.6 GB) on 4 GB: the share that fits, then less.
+    final nine = LocalLlmClient.gpuLayerPlan(
+      (5.6 * gb).round(),
+      4 * gb,
+      layers: 32,
+    );
+    expect(nine.first, inInclusiveRange(14, 18));
+    expect(nine, orderedEquals([...nine]..sort((a, b) => b - a)));
+    expect(LocalLlmClient.gpuLayerPlan(6 * gb, gb, layers: 32), isEmpty);
+
+    // The layer count is read from the GGUF header.
+    final b = BytesBuilder();
+    void u32(int v) => b.add(
+      (ByteData(4)..setUint32(0, v, Endian.little)).buffer.asUint8List(),
+    );
+    void u64(int v) => b.add(
+      (ByteData(8)..setUint64(0, v, Endian.little)).buffer.asUint8List(),
+    );
+    void str(String s) {
+      u64(s.length);
+      b.add(utf8.encode(s));
+    }
+
+    b.add(utf8.encode('GGUF'));
+    u32(3);
+    u64(0);
+    u64(3);
+    str('general.architecture');
+    u32(8);
+    str('qwen35');
+    str('qwen35.context_length');
+    u32(4);
+    u32(262144);
+    str('qwen35.block_count');
+    u32(4);
+    u32(32);
+    final f = File('${Directory.systemTemp.path}/aura-test.gguf');
+    await f.writeAsBytes(b.takeBytes());
+    expect(await ggufBlockCount(f.path), 32);
   });
 
   test('PC status: full disks and frozen programs', () {

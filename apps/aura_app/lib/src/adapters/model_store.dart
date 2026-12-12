@@ -48,6 +48,24 @@ class SpeechModel {
     approxMb: 330,
   );
 
+  /// Supertonic 3 int8 (code MIT, weights OpenRAIL-M, commercial use
+  /// allowed): neural voice, 31 languages with Italian, fast on a CPU.
+  static const neuralVoice = SpeechModel(
+    id: 'supertonic-3-int8',
+    title: 'Voce neurale di Aura',
+    url: '$_base/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2',
+    files: [
+      'duration_predictor.int8.onnx',
+      'text_encoder.int8.onnx',
+      'vector_estimator.int8.onnx',
+      'vocoder.int8.onnx',
+      'tts.json',
+      'unicode_indexer.bin',
+      'voice.bin',
+    ],
+    approxMb: 125,
+  );
+
   /// NVIDIA Parakeet TDT 0.6B v3 int8 (CC-BY-4.0), 25 European languages,
   /// plus Silero VAD (MIT) to find where a sentence ends.
   static const offlineListening = SpeechModel(

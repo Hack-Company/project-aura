@@ -43,8 +43,19 @@ Future<String> ensureBlendedVoices(String voicesPath) async {
   return out.path;
 }
 
+/// Supertonic 3 voice used for Aura (0-4 female, 5-9 male).
+const neuralVoiceSid = 0;
+
 class KokoroTextToSpeech implements PreparingTextToSpeech {
-  KokoroTextToSpeech(this._store, {this.speed = 1.0, this.splitFirst = true});
+  KokoroTextToSpeech(
+    this._store, {
+    this.speed = 1.0,
+    this.splitFirst = true,
+    this.neural = false,
+  });
+
+  /// Supertonic 3 (reads Italian text itself) instead of Kokoro.
+  final bool neural;
 
   /// Split a long first sentence at a comma to start speaking sooner.
   final bool splitFirst;
@@ -62,11 +73,28 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
   /// Synthesis started ahead of time by [prepare], by text.
   final _ready = <String, Future<String?>>{};
 
-  Future<bool> get isReady => _store.isReady(SpeechModel.auraVoice);
+  SpeechModel get _model =>
+      neural ? SpeechModel.neuralVoice : SpeechModel.auraVoice;
+
+  Future<bool> get isReady => _store.isReady(_model);
 
   Future<KokoroWorker> _ensureWorker() async {
     if (_worker != null) return _worker!;
     return _starting ??= () async {
+      if (neural) {
+        const m = SpeechModel.neuralVoice;
+        final w = await KokoroWorker.spawn(
+          model: await _store.path(m, 'vocoder.int8.onnx'),
+          voices: '',
+          tokens: '',
+          supertonicDir: (await _store.path(
+            m,
+            'tts.json',
+          )).replaceFirst(RegExp(r'[\\/]tts\.json$'), ''),
+        );
+        _worker = w;
+        return w;
+      }
       const m = SpeechModel.auraVoice;
       final voices = await ensureBlendedVoices(
         await _store.path(m, 'voices.bin'),
@@ -87,13 +115,14 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
   /// Synthesizes [text] into a WAV file, written by the worker so the UI
   /// thread never handles the samples. Null when there is nothing to say.
   Future<String?> _synth(String text) async {
-    final ipa = _g2p.toIpa(text);
-    if (ipa.isEmpty) return null;
+    // Supertonic reads Italian itself; Kokoro needs it as IPA.
+    final input = neural ? cleanForSpeech(text) : _g2p.toIpa(text);
+    if (input.isEmpty) return null;
     final worker = await _ensureWorker();
     final dir = await getTemporaryDirectory();
     final file = '${dir.path}/aura-${_played++}.wav';
     final ok = await worker.generateFile(
-      ipa.runes.toList(),
+      input.runes.toList(),
       speed,
       file,
       pause: pauseAfter(text),
@@ -137,7 +166,11 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
       voiceTrace.mark('audio parte');
       // No audio device (or a driver that never reports the end): never
       // hang the conversation, move on once the sound would have ended.
-      final seconds = (await File(file).length() - 44) / (24000 * 2);
+      final head = await File(file).openRead(24, 28).first;
+      final rate = ByteData.sublistView(
+        Uint8List.fromList(head),
+      ).getUint32(0, Endian.little);
+      final seconds = (await File(file).length() - 44) / (rate * 2);
       await done.future.timeout(
         Duration(milliseconds: (seconds * 1000).round() + 3000),
         onTimeout: () {},
@@ -164,6 +197,12 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
     _worker?.close();
   }
 }
+
+/// Text as a voice should read it: no symbols it would spell out.
+String cleanForSpeech(String text) => text
+    .replaceAll(RegExp(r'[*_#`~<>\[\]{}|]'), ' ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
 
 /// Splits text into the pieces synthesized one by one: sentences, with a
 /// long first sentence cut at a comma so the voice starts sooner.
@@ -237,6 +276,7 @@ class KokoroWorker {
     required String voices,
     required String tokens,
     String? libPath,
+    String? supertonicDir,
   }) async {
     final fromWorker = ReceivePort();
     final isolate = await Isolate.spawn(_main, (
@@ -245,6 +285,7 @@ class KokoroWorker {
       voices,
       tokens,
       libPath,
+      supertonicDir,
     ), debugName: 'aura-tts');
     final responses = fromWorker.asBroadcastStream();
     final first = await responses.first;
@@ -284,18 +325,31 @@ class KokoroWorker {
 
   void close() => _isolate.kill(priority: Isolate.immediate);
 
-  static void _main((SendPort, String, String, String, String?) args) {
-    final (out, model, voices, tokens, libPath) = args;
+  static void _main((SendPort, String, String, String, String?, String?) args) {
+    final (out, model, voices, tokens, libPath, st) = args;
     try {
       so.initBindings(libPath);
       final tts = so.OfflineTts(
         so.OfflineTtsConfig(
           model: so.OfflineTtsModelConfig(
-            kokoro: so.OfflineTtsKokoroModelConfig(
-              model: model,
-              voices: voices,
-              tokens: tokens,
-            ),
+            kokoro: st != null
+                ? const so.OfflineTtsKokoroModelConfig()
+                : so.OfflineTtsKokoroModelConfig(
+                    model: model,
+                    voices: voices,
+                    tokens: tokens,
+                  ),
+            supertonic: st == null
+                ? const so.OfflineTtsSupertonicModelConfig()
+                : so.OfflineTtsSupertonicModelConfig(
+                    durationPredictor: '$st/duration_predictor.int8.onnx',
+                    textEncoder: '$st/text_encoder.int8.onnx',
+                    vectorEstimator: '$st/vector_estimator.int8.onnx',
+                    vocoder: '$st/vocoder.int8.onnx',
+                    ttsJson: '$st/tts.json',
+                    unicodeIndexer: '$st/unicode_indexer.bin',
+                    voiceStyle: '$st/voice.bin',
+                  ),
             // Phones with 8 cores have room next to the brain (3 threads);
             // on smaller ones more threads just fight with it.
             numThreads: Platform.isAndroid || Platform.isIOS
@@ -319,14 +373,24 @@ class KokoroWorker {
           _ => throw ArgumentError('$msg'),
         };
         try {
-          final a = tts.generateWithConfig(
-            text: '',
-            config: so.OfflineTtsGenerationConfig(
-              sid: 0,
-              speed: speed,
-              phonemeCodepoints: [cps],
-            ),
-          );
+          final a = st != null
+              // Supertonic: plain Italian text, Aura's voice, 5 steps.
+              ? tts.generateWithConfig(
+                  text: String.fromCharCodes(cps),
+                  config: so.OfflineTtsGenerationConfig(
+                    sid: neuralVoiceSid,
+                    speed: speed,
+                    extra: const {'lang': 'it'},
+                  ),
+                )
+              : tts.generateWithConfig(
+                  text: '',
+                  config: so.OfflineTtsGenerationConfig(
+                    sid: 0,
+                    speed: speed,
+                    phonemeCodepoints: [cps],
+                  ),
+                );
           if (path == null) {
             out.send((a.samples, a.sampleRate));
           } else if (a.samples.isEmpty) {

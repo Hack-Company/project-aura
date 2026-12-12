@@ -54,6 +54,35 @@ void main() {
     expect(audio.samples.length, greaterThan(audio.sampleRate));
     k.close();
 
+    // 0.7.1: the neural voice (Supertonic 3), downloaded and spoken here.
+    const neural = SpeechModel.neuralVoice;
+    if (!await models.isReady(neural)) {
+      await models.install(neural).drain<void>();
+    }
+    final n = await KokoroWorker.spawn(
+      model: '',
+      voices: '',
+      tokens: '',
+      supertonicDir: File(await models.path(neural, 'tts.json')).parent.path,
+    );
+    final wav = '${Directory.systemTemp.path}/aura-neurale.wav';
+    w.reset();
+    expect(
+      await n.generateFile(
+        'Ciao, sono Aura: adesso parlo con la mia voce neurale.'.runes.toList(),
+        1.0,
+        wav,
+      ),
+      isTrue,
+    );
+    final secs = (await File(wav).length() - 44) / (44100 * 2);
+    print(
+      'Voce neurale sul PC: $secs s di audio in ${w.elapsedMilliseconds} ms',
+    );
+    expect(secs, greaterThan(2));
+    expect(w.elapsedMilliseconds, lessThan(secs * 1000), reason: 'tempo reale');
+    n.close();
+
     AuraServices.autoInstall = false; // the test installs what it needs
     final services = await AuraServices.forPlatform();
     final memory = services.memory;
