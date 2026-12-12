@@ -13,6 +13,7 @@ import 'package:aura_core/aura_core.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as so;
 
+import 'crash_guard.dart';
 import 'model_store.dart';
 
 /// Aura's voice: Kokoro style ids and weights (if_sara 70%, bf_emma 30%).
@@ -58,6 +59,10 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
   /// Supertonic 3 (reads Italian text itself) instead of Kokoro.
   final bool neural;
 
+  /// The guarded step: a crash while the neural voice starts switches it
+  /// off, and the classic voice speaks from the next start.
+  static const neuralStep = 'voce neurale';
+
   /// Split a long first sentence at a comma to start speaking sooner.
   final bool splitFirst;
 
@@ -84,14 +89,17 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
     return _starting ??= () async {
       if (neural) {
         const m = SpeechModel.neuralVoice;
-        final w = await KokoroWorker.spawn(
-          model: await _store.path(m, 'vocoder.int8.onnx'),
-          voices: '',
-          tokens: '',
-          supertonicDir: (await _store.path(
-            m,
-            'tts.json',
-          )).replaceFirst(RegExp(r'[\\/]tts\.json$'), ''),
+        final w = await CrashGuard.guard(
+          neuralStep,
+          () async => KokoroWorker.spawn(
+            model: await _store.path(m, 'vocoder.int8.onnx'),
+            voices: '',
+            tokens: '',
+            supertonicDir: (await _store.path(
+              m,
+              'tts.json',
+            )).replaceFirst(RegExp(r'[\\/]tts\.json$'), ''),
+          ),
         );
         _worker = w;
         return w;

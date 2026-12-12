@@ -19,8 +19,8 @@ import 'adapters/encrypted_memory.dart';
 import 'adapters/kokoro_tts.dart';
 import 'adapters/local_llm.dart';
 import 'adapters/claude_key.dart';
+import 'adapters/crash_guard.dart';
 import 'adapters/model_store.dart';
-import 'version.dart';
 import 'adapters/desktop_actions.dart';
 import 'adapters/pc_monitor.dart';
 import 'adapters/pc_tools.dart';
@@ -330,7 +330,6 @@ class AuraServices {
           thermal: _mobile ? thermalStatus : null,
           gpu: _desktop && (await PcHardware.detect()).usableGpu,
         )..vramBytes = (await PcHardware.detect()).vramBytes;
-        LocalLlmClient.appVersion = auraVersion;
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
         brainLlm.use(realCloud ? FallbackLlmClient(cloud, local) : local);
@@ -356,7 +355,8 @@ class AuraServices {
     if (tts != null && systemTts != null) {
       final neural =
           s.voice == VoiceEngine.neural &&
-          await m.isReady(SpeechModel.neuralVoice);
+          await m.isReady(SpeechModel.neuralVoice) &&
+          !await CrashGuard.isOff(KokoroTextToSpeech.neuralStep);
       if (neural ||
           (s.voice != VoiceEngine.system &&
               await m.isReady(SpeechModel.auraVoice))) {
@@ -574,6 +574,15 @@ class AuraServices {
   /// Starts context sources and the hands-free loop.
   Future<void> start() async {
     await brain.init();
+    // What a crash at the last start switched off, said once on screen.
+    if (CrashGuard.crashedNow.isNotEmpty) {
+      brain.notice(
+        'L\'ultima volta mi sono chiusa durante: '
+        '${CrashGuard.crashedNow.join(', ')}. L\'ho spento e uso '
+        'l\'alternativa; il resto funziona. Registro: '
+        '${AuraLog.path ?? 'Documenti\\AuraOS\\aura-log.txt'}',
+      );
+    }
     var settings = await AuraSettings.load(memory);
     if (!settings.permissionsAsked && !kIsWeb) {
       await _askAllPermissions();

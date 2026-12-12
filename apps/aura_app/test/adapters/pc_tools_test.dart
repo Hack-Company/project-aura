@@ -131,6 +131,15 @@ void main() {
     expect(nine.first, inInclusiveRange(14, 18));
     expect(nine, orderedEquals([...nine]..sort((a, b) => b - a)));
     expect(LocalLlmClient.gpuLayerPlan(6 * gb, gb, layers: 32), isEmpty);
+    // 4B plus its eyes (0.7 GB + room to read) on 4 GB: fewer layers, so
+    // that everything fits on the card instead of running out of memory.
+    final withEyes = LocalLlmClient.gpuLayerPlan(
+      (3.9 * gb).round(),
+      4 * gb,
+      layers: 32,
+      weightBytes: (2.7 * gb).round(),
+    );
+    expect(withEyes.first, inInclusiveRange(16, 22));
 
     // Never the whole processor, on any PC.
     for (final cores in [4, 6, 8, 16, 32]) {
