@@ -118,7 +118,13 @@ class AuraServices {
       await brain.interrupt();
       await voice?.stop();
     } else {
-      await voice?.start();
+      try {
+        await voice?.start();
+      } catch (e) {
+        // No microphone (unplugged, or a PC without one): the switch still
+        // works, the typed chat too.
+        debugPrint('Microfono non disponibile: $e');
+      }
     }
   }
   KokoroTextToSpeech? _auraTts;
