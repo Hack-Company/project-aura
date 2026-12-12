@@ -132,6 +132,14 @@ void main() {
     expect(nine, orderedEquals([...nine]..sort((a, b) => b - a)));
     expect(LocalLlmClient.gpuLayerPlan(6 * gb, gb, layers: 32), isEmpty);
 
+    // Never the whole processor, on any PC.
+    for (final cores in [4, 6, 8, 16, 32]) {
+      expect(
+        LocalLlmClient.pcThreadsFor(cores) + (cores ~/ 4).clamp(1, 3),
+        lessThan(cores),
+      );
+    }
+
     // The layer count is read from the GGUF header.
     final b = BytesBuilder();
     void u32(int v) => b.add(

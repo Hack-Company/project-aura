@@ -72,9 +72,12 @@ class LocalLlmClient implements LlmClient {
   /// The model can see images (screenshots).
   bool vision = false;
 
-  /// Threads for the CPU: half the cores (the fast ones, on most PCs),
-  /// between 4 and 8, leaving the rest to voice and screen.
-  static int get _pcThreads => (Platform.numberOfProcessors ~/ 2).clamp(4, 8);
+  /// Threads for the CPU: half the cores at most (never all of them, on
+  /// any PC), at most 6, so voice, screen and the user's own
+  /// programs always have room.
+  static int get _pcThreads => pcThreadsFor(Platform.numberOfProcessors);
+
+  static int pcThreadsFor(int cores) => (cores ~/ 2).clamp(1, 6);
 
   /// Where the brain runs and why, for "Tempi e consumi".
   static String status = 'cervello locale non caricato';

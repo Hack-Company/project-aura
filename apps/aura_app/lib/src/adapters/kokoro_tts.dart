@@ -355,7 +355,9 @@ class KokoroWorker {
             // on smaller ones more threads just fight with it.
             numThreads: Platform.isAndroid || Platform.isIOS
                 ? (Platform.numberOfProcessors >= 8 ? 3 : 2)
-                : (Platform.numberOfProcessors >= 6 ? 4 : 2),
+                // PC: next to the brain's half of the cores, a quarter
+                // at most, so the two never fill the processor together.
+                : (Platform.numberOfProcessors ~/ 4).clamp(1, 3),
           ),
         ),
       );

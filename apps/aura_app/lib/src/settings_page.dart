@@ -170,7 +170,10 @@ class _SettingsPageState extends State<SettingsPage> {
             );
             final smarter =
                 h.recommendedBrain == SpeechModel.offlineBrainPc4b &&
-                (h.usableGpu || h.ramGb >= 15);
+                // Only with a card to share the work and 16 GB: on the processor
+                // alone, or with less memory, it would fill the PC.
+                h.usableGpu &&
+                h.ramGb >= 15;
             if (!smarter) return fast;
             return Column(
               children: [
