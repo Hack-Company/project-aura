@@ -14,7 +14,10 @@ import 'package:aura_app/main.dart';
 import 'package:aura_app/src/adapters/kokoro_tts.dart';
 import 'package:aura_app/src/adapters/local_llm.dart';
 import 'package:aura_app/src/adapters/model_store.dart';
+import 'package:aura_app/src/adapters/connections.dart';
 import 'package:aura_app/src/adapters/pc_hardware.dart';
+import 'package:aura_app/src/adapters/pc_tools.dart';
+import 'package:aura_app/src/adapters/weather.dart';
 import 'package:aura_app/src/adapters/speaker_id.dart';
 import 'package:aura_app/src/services.dart';
 import 'package:aura_app/src/voice_training_page.dart';
@@ -145,6 +148,14 @@ void main() {
       await models.install(m).drain<void>();
       print('${m.id}: scaricato in ${w.elapsed.inSeconds} s');
     }
+    // Its eyes too: the vision projector for screenshots.
+    final eyes = SpeechModel.visionFor(m);
+    if (eyes != null) {
+      final r = await http.head(Uri.parse(eyes.url));
+      print('${eyes.id}: HTTP ${r.statusCode}');
+      expect(r.statusCode, 200, reason: eyes.url);
+      if (!await models.isReady(eyes)) await models.install(eyes).drain<void>();
+    }
     final llm = LocalLlmClient(models, model: m, gpu: true);
     final w = Stopwatch()..start();
     await llm.warmUp();
@@ -152,10 +163,28 @@ void main() {
     expect(llm.device, isNotEmpty);
     // The local brain has the PC actions too, as in the app.
     final opened = <String>[];
+    final used = <String>[];
+    AuraTool spy(AuraTool x) => FunctionTool(
+      name: x.name,
+      description: x.description,
+      inputSchema: x.inputSchema,
+      run: (i) {
+        used.add(x.name);
+        return x.run(i);
+      },
+    );
+    if (Platform.isWindows) await Weather().setTown('Milano');
     final brain = AuraBrain(
       llm: llm,
       tts: RecordingTts(),
+      memory: InMemoryStore(),
       tools: [
+        if (Platform.isWindows) ...[
+          ...Weather().tools.map(spy),
+          ...PcTools().tools
+              .where((x) => {'guarda_schermo', 'stato_pc'}.contains(x.name))
+              .map(spy),
+        ],
         FunctionTool(
           name: 'apri_app',
           description:
@@ -198,11 +227,40 @@ void main() {
     );
     expect(llm.lastError, isNull, reason: '${llm.lastError}');
     expect(opened.join(' ').toLowerCase(), contains('calcolatrice'));
+    if (Platform.isWindows) {
+      // Real tools with no cloud: weather from the internet, eyes on the
+      // screen, a morning briefing made by the local model.
+      for (final q in [
+        'Che tempo fa oggi?',
+        'Guarda lo schermo e dimmi in breve cosa vedi.',
+      ]) {
+        w.reset();
+        await brain.handleUtterance(q);
+        print(
+          'D: $q\nR: ${brain.history.last.text} (${w.elapsedMilliseconds} ms, '
+          'strumenti $used)',
+        );
+        expect(llm.lastError, isNull, reason: '${llm.lastError}');
+      }
+      expect(used, containsAll(['meteo', 'guarda_schermo']));
+      expect(llm.vision, isTrue);
+      expect(brain.history.last.text.toLowerCase(), isNot(contains('non posso vedere')));
+      brain.estimator.set(brain.state.copyWith(speakerAllowed: true));
+      brain.briefings = true;
+      final spoken = <String>[];
+      final s = brain.outputs.listen((o) => spoken.add(o.text));
+      w.reset();
+      await brain.initiative(AuraBrain.morningTask);
+      await s.cancel();
+      print('Buongiorno: ${spoken.join(' ')} (${w.elapsedMilliseconds} ms)');
+      expect(spoken.join(' '), isNotEmpty);
+      await Connections.write(Weather.name, null);
+    }
     // No GPU mark left behind: the next start is not forced to the CPU.
     final mark = File('${(await models.dirOf(m)).parent.path}/gpu_attempt');
     expect(await mark.exists(), isFalse);
     await llm.dispose();
-  }, timeout: const Timeout(Duration(minutes: 30)));
+  }, timeout: const Timeout(Duration(minutes: 45)));
 
   // "Solo la mia voce": a voice print from three phrases recognises a new
   // phrase of the same voice and scores a different voice lower.
