@@ -246,16 +246,30 @@ void main() {
       }
       expect(used, containsAll(['meteo', 'guarda_schermo']));
       expect(llm.vision, isTrue);
-      expect(brain.history.last.text.toLowerCase(), isNot(contains('non posso vedere')));
+      expect(
+        brain.history.last.text.toLowerCase(),
+        isNot(contains('non posso vedere')),
+      );
       brain.estimator.set(brain.state.copyWith(speakerAllowed: true));
       brain.briefings = true;
       final spoken = <String>[];
       final s = brain.outputs.listen((o) => spoken.add(o.text));
+      brain.briefingFacts = () => Weather().forecast();
+      await brain.memory!.forget('briefing:mattina');
       w.reset();
-      await brain.initiative(AuraBrain.morningTask);
+      // As at PC start (any hour here): real data in, a summary out.
+      final facts = await brain.briefingFacts!();
+      await brain.initiative(
+        '${AuraBrain.morningTask}\nDati aggiornati da usare (non inventare '
+        'altro): meteo: $facts',
+      );
       await s.cancel();
       print('Buongiorno: ${spoken.join(' ')} (${w.elapsedMilliseconds} ms)');
       expect(spoken.join(' '), isNotEmpty);
+      expect(
+        spoken.join(' ').toLowerCase(),
+        anyOf(contains('milano'), contains('grad')),
+      );
       await Connections.write(Weather.name, null);
     }
     // No GPU mark left behind: the next start is not forced to the CPU.

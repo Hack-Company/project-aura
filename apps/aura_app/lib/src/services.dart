@@ -186,6 +186,27 @@ class AuraServices {
         );
         calendar = IcsCalendar();
         mail = ImapMail();
+        // Good morning with real data: weather, today's agenda, new email.
+        brain.briefingFacts = () async {
+          final byName = {for (final t in brain.tools) t.name: t};
+          final parts = <String>[];
+          for (final (name, input) in [
+            ('meteo', <String, Object?>{}),
+            ('agenda', <String, Object?>{'quando': 'oggi'}),
+            ('email_non_lette', <String, Object?>{}),
+          ]) {
+            final out = await byName[name]
+                ?.run(input)
+                .timeout(const Duration(seconds: 20), onTimeout: () => '');
+            if (out != null &&
+                out.isNotEmpty &&
+                !out.contains('non disponibil') &&
+                !out.contains('non so in che città')) {
+              parts.add('$name: $out');
+            }
+          }
+          return parts.join('; ');
+        };
         brain.tools.addAll([
           ...pc.tools,
           ...routines.tools,

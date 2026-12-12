@@ -252,7 +252,24 @@ class AuraBrain {
       return;
     }
     await mem.remember('briefing:mattina', day);
-    await initiative(morningTask);
+    await initiative(await _withFacts(morningTask));
+  }
+
+  /// Fresh data for the morning summary (weather, agenda, unread email),
+  /// fetched before the model writes it, so it reports instead of guessing.
+  Future<String> Function()? briefingFacts;
+
+  Future<String> _withFacts(String task) async {
+    final f = briefingFacts;
+    if (f == null) return task;
+    try {
+      final facts = (await f()).trim();
+      return facts.isEmpty
+          ? task
+          : '$task\nDati aggiornati da usare (non inventare altro): $facts';
+    } catch (_) {
+      return task;
+    }
   }
 
   static const morningTask =
@@ -287,7 +304,7 @@ class AuraBrain {
         continue; // retried at the next tick within the hour
       }
       await mem.remember(key, day);
-      await initiative(task);
+      await initiative(kind == 'mattina' ? await _withFacts(task) : task);
     }
   }
 
