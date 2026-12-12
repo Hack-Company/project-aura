@@ -44,7 +44,10 @@ Future<String> ensureBlendedVoices(String voicesPath) async {
 }
 
 class KokoroTextToSpeech implements PreparingTextToSpeech {
-  KokoroTextToSpeech(this._store, {this.speed = 1.0});
+  KokoroTextToSpeech(this._store, {this.speed = 1.0, this.splitFirst = true});
+
+  /// Split a long first sentence at a comma to start speaking sooner.
+  final bool splitFirst;
 
   final ModelStore _store;
   final double speed;
@@ -89,7 +92,12 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
     final worker = await _ensureWorker();
     final dir = await getTemporaryDirectory();
     final file = '${dir.path}/aura-${_played++}.wav';
-    final ok = await worker.generateFile(ipa.runes.toList(), speed, file);
+    final ok = await worker.generateFile(
+      ipa.runes.toList(),
+      speed,
+      file,
+      pause: pauseAfter(text),
+    );
     voiceTrace.mark('voce pronta: "${_short(text)}"');
     return ok ? file : null;
   }
@@ -101,7 +109,7 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
   /// time in the worker), so each plays right after the previous one.
   @override
   void prepare(String sentence) {
-    for (final part in splitForSpeech(sentence)) {
+    for (final part in splitForSpeech(sentence, splitFirst: splitFirst)) {
       _ready.putIfAbsent(part, () => _synth(part)..ignore());
     }
   }
@@ -111,7 +119,7 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
     if (channel == OutputChannel.silent) return;
     final gen = _generation;
     prepare(sentence);
-    for (final part in splitForSpeech(sentence)) {
+    for (final part in splitForSpeech(sentence, splitFirst: splitFirst)) {
       final file = await (_ready.remove(part) ?? _synth(part));
       // stop() was called while generating: drop the rest.
       if (gen != _generation) return;
@@ -153,14 +161,14 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
 
 /// Splits text into the pieces synthesized one by one: sentences, with a
 /// long first sentence cut at a comma so the voice starts sooner.
-List<String> splitForSpeech(String text) {
+List<String> splitForSpeech(String text, {bool splitFirst = true}) {
   final parts = [
     for (final m in RegExp(r'[^.!?…]+[.!?…]*').allMatches(text))
       if (m[0]!.trim().isNotEmpty) m[0]!.trim(),
   ];
   if (parts.isEmpty) return const [];
   final first = parts.first;
-  final comma = first.length > 70 ? first.indexOf(',', 20) : -1;
+  final comma = splitFirst && first.length > 70 ? first.indexOf(',', 20) : -1;
   if (comma > 0 && comma < first.length - 15) {
     parts
       ..removeAt(0)
@@ -170,6 +178,37 @@ List<String> splitForSpeech(String text) {
       ]);
   }
   return parts;
+}
+
+/// The pause a speaker leaves after [text]: short after a comma, longer at
+/// the end of a sentence. Kokoro's own silences vary from clip to clip,
+/// which is what made Aura sound choppy.
+double pauseAfter(String text) {
+  final t = text.trimRight();
+  if (t.endsWith(',') || t.endsWith(':') || t.endsWith(';')) return 0.09;
+  if (t.endsWith('?') || t.endsWith('!')) return 0.2;
+  if (t.endsWith('.') || t.endsWith('…')) return 0.18;
+  return 0.06;
+}
+
+/// Trims the clip's leading and trailing silence and ends it with exactly
+/// [pause] seconds of quiet, so clips join like one continuous voice.
+Float32List withNaturalPause(Float32List x, int rate, double pause) {
+  const quiet = 0.008;
+  var start = 0, end = x.length;
+  while (start < end && x[start].abs() < quiet) {
+    start++;
+  }
+  while (end > start && x[end - 1].abs() < quiet) {
+    end--;
+  }
+  // Keep a breath of the original edges: cut consonants sound clipped.
+  start = (start - rate * 0.02).floor().clamp(0, x.length);
+  end = (end + rate * 0.04).ceil().clamp(0, x.length);
+  final tail = (rate * pause).round();
+  final out = Float32List(end - start + tail)
+    ..setRange(0, end - start, x, start);
+  return out;
 }
 
 class KokoroAudio {
@@ -221,9 +260,14 @@ class KokoroWorker {
   /// Like [generate], but the worker writes a WAV file at [path] (pure
   /// Dart writer: sherpa's own needs bindings in the calling isolate).
   /// False when there was no audio.
-  Future<bool> generateFile(List<int> codepoints, double speed, String path) {
+  Future<bool> generateFile(
+    List<int> codepoints,
+    double speed,
+    String path, {
+    double pause = 0.12,
+  }) {
     final result = _queue.then((_) async {
-      _requests.send((codepoints, speed, path));
+      _requests.send((codepoints, speed, path, pause));
       final r = await _responses.first;
       if (r is bool) return r;
       throw StateError('Sintesi fallita: $r');
@@ -257,9 +301,15 @@ class KokoroWorker {
       final inbox = ReceivePort();
       out.send(inbox.sendPort);
       inbox.listen((msg) {
-        final (List<int> cps, double speed, String? path) = switch (msg) {
-          (List<int> c, double s, String p) => (c, s, p),
-          (List<int> c, double s) => (c, s, null),
+        final (
+          List<int> cps,
+          double speed,
+          String? path,
+          double pause,
+        ) = switch (msg) {
+          (List<int> c, double s, String p, double z) => (c, s, p, z),
+          (List<int> c, double s, String p) => (c, s, p, 0.12),
+          (List<int> c, double s) => (c, s, null, 0.0),
           _ => throw ArgumentError('$msg'),
         };
         try {
@@ -276,9 +326,10 @@ class KokoroWorker {
           } else if (a.samples.isEmpty) {
             out.send(false);
           } else {
+            final shaped = withNaturalPause(a.samples, a.sampleRate, pause);
             File(
               path,
-            ).writeAsBytesSync(wavBytes(a.samples, a.sampleRate), flush: true);
+            ).writeAsBytesSync(wavBytes(shaped, a.sampleRate), flush: true);
             out.send(true);
           }
         } catch (e) {

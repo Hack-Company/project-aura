@@ -50,6 +50,7 @@ void main() {
     expect(audio.samples.length, greaterThan(audio.sampleRate));
     k.close();
 
+    AuraServices.autoInstall = false; // the test installs what it needs
     final services = await AuraServices.forPlatform();
     final memory = services.memory;
     await memory.eraseAll();

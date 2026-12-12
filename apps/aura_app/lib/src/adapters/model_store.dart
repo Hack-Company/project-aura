@@ -169,8 +169,33 @@ class ModelStore {
     if (dir.existsSync()) await dir.delete(recursive: true);
   }
 
+  /// Installs running now, shared so that settings and the automatic
+  /// setup never download the same model twice at once.
+  static final _running = <String, Stream<ModelProgress>>{};
+
   /// Downloads and unpacks [m]; safe to call again after a failure.
-  Stream<ModelProgress> install(SpeechModel m) async* {
+  Stream<ModelProgress> install(SpeechModel m) {
+    final running = _running[m.id];
+    if (running != null) return running;
+    late final Stream<ModelProgress> shared;
+    shared = _install(m)
+        .transform(
+          StreamTransformer<ModelProgress, ModelProgress>.fromHandlers(
+            handleDone: (sink) {
+              if (identical(_running[m.id], shared)) _running.remove(m.id);
+              sink.close();
+            },
+            handleError: (e, st, sink) {
+              if (identical(_running[m.id], shared)) _running.remove(m.id);
+              sink.addError(e, st);
+            },
+          ),
+        )
+        .asBroadcastStream();
+    return _running[m.id] = shared;
+  }
+
+  Stream<ModelProgress> _install(SpeechModel m) async* {
     final dir = await dirOf(m);
     await dir.create(recursive: true);
     final archive = File(

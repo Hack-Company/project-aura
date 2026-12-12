@@ -275,7 +275,14 @@ class AuraServices {
     if (tts != null && systemTts != null) {
       if (s.voice == VoiceEngine.aura &&
           await m.isReady(SpeechModel.auraVoice)) {
-        final k = _auraTts ??= KokoroTextToSpeech(m);
+        final k = _auraTts ??= KokoroTextToSpeech(
+          m,
+          // A touch quicker on a PC: Kokoro's Italian is a bit solemn.
+          speed: _desktop ? 1.06 : 1.0,
+          // Whole sentences keep the intonation; phones split the first
+          // one at a comma to start talking sooner.
+          splitFirst: !_desktop,
+        );
         // If Aura's voice fails or stalls, the system voice says it instead
         // and the reason shows on screen: never silence.
         await tts!.use(
@@ -378,6 +385,32 @@ class AuraServices {
     return null;
   }
 
+  /// Off in tests that must not download models on their own.
+  static bool autoInstall = true;
+
+  /// Desktop: downloads in the background the voice, the listening and the
+  /// brain the settings ask for, so Aura works fully offline without a
+  /// trip to the settings. Each one is switched on as soon as it is ready.
+  Future<void> _installMissing(AuraSettings s) async {
+    final m = models;
+    if (m == null) return;
+    final wanted = [
+      if (s.voice == VoiceEngine.aura) SpeechModel.auraVoice,
+      if (s.listen == ListenEngine.offline) SpeechModel.offlineListening,
+      if (s.brain == BrainEngine.device)
+        (await PcHardware.detect()).recommendedBrain,
+    ];
+    for (final model in wanted) {
+      try {
+        if (await m.isReady(model)) continue;
+        await m.install(model).drain<void>();
+        await applyVoice(await AuraSettings.load(memory));
+      } catch (e) {
+        debugPrint('Download ${model.id} non riuscito: $e');
+      }
+    }
+  }
+
   /// First run: every OS permission Aura uses, asked once, one at a time.
   /// The notification access (Android) is a system page, so it comes last.
   Future<void> _askAllPermissions() async {
@@ -423,6 +456,7 @@ class AuraServices {
       await settings.save(memory);
     }
     await applyVoice(settings);
+    if (_desktop && autoInstall) unawaited(_installMissing(settings));
     // Sequential on purpose: one permission prompt at a time.
     for (final source in contextSources) {
       try {
