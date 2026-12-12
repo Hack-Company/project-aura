@@ -10,5 +10,6 @@ ed energia.
 |---|---|---|---|
 | 0.5.0 | Nucleo | 2026-12-12 | Aura live: conversazione continua, azioni su telefono e PC, Claude, timer, promemoria, riepiloghi, nucleo 3D, Windows verificato |
 | 0.6.0 | Plasma | 2026-12-12 | Solo Windows: cervello locale scelto in base al PC (fino a 9B), sulla scheda video dedicata con ricaduta sicura sul processore |
+| 0.7.0 | Aurora | in corso | Solo Windows: memoria automatica, riconoscimento della voce dell'utente, voce più fluida, azioni sul PC (file, finestre, web, email, calendario), visione dello schermo, più iniziativa |
 
 Prima della 0.5.0 le build avevano solo data e commit.

@@ -258,10 +258,14 @@ class AuraServices {
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
         brainLlm.use(realCloud ? FallbackLlmClient(cloud, local) : local);
+        // Claude saves facts with a tool; the on-device brain learns them in
+        // a quiet pass after each exchange.
+        brain.autoLearn = !realCloud;
         // A failed warm-up is retried on the first question, which then
         // explains the error aloud: never fall back to the demo silently.
         unawaited(local.warmUp().catchError((Object e) => local.lastError = e));
       } else {
+        brain.autoLearn = false;
         brainLlm.use(cloud);
         final local = _localLlm;
         _localLlm = null;

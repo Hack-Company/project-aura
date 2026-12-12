@@ -141,6 +141,74 @@ class AuraBrain {
         }
     }
     if (gen == _generation) _setPhase(AuraPhase.idle);
+    if (!lastIgnored && route is CloudRoute) _scheduleLearning();
+  }
+
+  /// Automatic memory for brains without tools (the on-device one): after
+  /// each exchange, once Aura is quiet, the model is asked what is worth
+  /// remembering about the user. Claude saves facts itself with a tool.
+  bool autoLearn = false;
+  Duration learnDelay = const Duration(seconds: 2);
+  Timer? _learnTimer;
+  Turn? _learnedUpTo;
+
+  void _scheduleLearning() {
+    if (!autoLearn || memory == null) return;
+    _learnTimer?.cancel();
+    _learnTimer = Timer(learnDelay, () => unawaited(learn()));
+  }
+
+  static const _learnPrompt =
+      'Sei il modulo memoria di un assistente personale. Dalle frasi '
+      "dell'utente estrai solo fatti duraturi e utili su di lui: come si "
+      'chiama, persone della sua vita con il loro ruolo, lavoro, luoghi, '
+      'gusti, abitudini, salute, impegni con la data. Una riga per fatto, in '
+      'terza persona, breve, con la data assoluta se serve. Niente opinioni, '
+      'domande, saluti o cose dette per caso. Se non c\'è nulla da '
+      'ricordare scrivi solo: NIENTE';
+
+  /// Extracts durable facts from what the user said since the last time
+  /// and saves them. Returns the new facts. Never runs while Aura talks.
+  Future<List<String>> learn() async {
+    if (memory == null || _current != AuraPhase.idle) return const [];
+    final start = _learnedUpTo == null ? 0 : _history.indexOf(_learnedUpTo!) + 1;
+    final said = [
+      for (final t in _history.skip(start < 0 ? 0 : start))
+        if (t.role == TurnRole.user) t.text,
+    ];
+    if (_history.isNotEmpty) _learnedUpTo = _history.last;
+    if (said.isEmpty) return const [];
+    final now = clock.now();
+    final gen = _generation;
+    final out = StringBuffer();
+    try {
+      await for (final d in llm.stream(LlmRequest(
+        system: '$_learnPrompt\nOggi è ${dayLabel(now)} ${now.year}.',
+        turns: [Turn(TurnRole.user, said.join('\n'), at: now)],
+        maxTokens: 120,
+      ))) {
+        // The user spoke again: drop it, the next pass covers it.
+        if (gen != _generation) return const [];
+        out.write(d.text);
+      }
+    } catch (_) {
+      return const [];
+    }
+    final facts = [
+      for (final raw in out.toString().split('\n')) ?_cleanFact(raw),
+    ];
+    for (final f in facts) {
+      await rememberFact(f);
+    }
+    return facts;
+  }
+
+  static String? _cleanFact(String raw) {
+    final f = raw.replaceFirst(RegExp(r'^\s*([-*•]|\d+[.)])\s*'), '').trim();
+    if (f.length < 8 || f.length > 160) return null;
+    if (RegExp(r'^niente\b', caseSensitive: false).hasMatch(f)) return null;
+    if (f.endsWith('?')) return null;
+    return f;
   }
 
   /// Timers and reminders Aura says herself when due (see [tick]).
