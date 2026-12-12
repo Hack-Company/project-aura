@@ -150,7 +150,31 @@ void main() {
     await llm.warmUp();
     print('Caricato in ${w.elapsedMilliseconds} ms su: ${llm.device}');
     expect(llm.device, isNotEmpty);
-    final brain = AuraBrain(llm: llm, tts: RecordingTts());
+    // The local brain has the PC actions too, as in the app.
+    final opened = <String>[];
+    final brain = AuraBrain(
+      llm: llm,
+      tts: RecordingTts(),
+      tools: [
+        FunctionTool(
+          name: 'apri_app',
+          description:
+              'Apre un programma installato sul computer, dal nome '
+              '(es. "Spotify", "Word", "Calcolatrice").',
+          inputSchema: const {
+            'type': 'object',
+            'properties': {
+              'nome': {'type': 'string'},
+            },
+            'required': ['nome'],
+          },
+          run: (i) async {
+            opened.add('${i['nome']}');
+            return 'apro ${i['nome']}';
+          },
+        ),
+      ],
+    );
     for (final q in ['Che giorno è oggi?', 'Quanto fa 17 per 23?']) {
       w.reset();
       await brain.handleUtterance(q);
@@ -165,6 +189,15 @@ void main() {
       contains(day),
     );
     expect(brain.history.last.text, contains('391'));
+    // Actions with no cloud: the on-device model calls the PC tool.
+    w.reset();
+    await brain.handleUtterance('Apri la calcolatrice');
+    print(
+      'Azione locale: $opened, R: ${brain.history.last.text} '
+      '(${w.elapsedMilliseconds} ms)',
+    );
+    expect(llm.lastError, isNull, reason: '${llm.lastError}');
+    expect(opened.join(' ').toLowerCase(), contains('calcolatrice'));
     // No GPU mark left behind: the next start is not forced to the CPU.
     final mark = File('${(await models.dirOf(m)).parent.path}/gpu_attempt');
     expect(await mark.exists(), isFalse);

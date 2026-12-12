@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
@@ -187,12 +188,15 @@ class LocalLlmClient implements LlmClient {
 
   Completer<void>? _running;
 
+  /// Tool rounds in one answer before the model must reply in words.
+  static const maxToolRounds = 4;
+
   Stream<LlmDelta> _answer(
     LlamaEngine engine,
     LlmRequest request,
     int heat,
   ) async* {
-    final messages = [
+    final messages = <LlamaChatMessage>[
       LlamaChatMessage.fromText(
         role: LlamaChatRole.system,
         text: request.system,
@@ -212,8 +216,22 @@ class LocalLlmClient implements LlmClient {
               : t.text,
         ),
     ];
-    Stream<LlamaCompletionChunk> chunks() => engine.create(
+    // PC: the same actions as the cloud brain (apps, files, web...), run
+    // by the model through its chat template's tool calls. Phones skip
+    // them: the longer prompt costs seconds there.
+    final tools = mobile ? const <AuraTool>[] : request.tools;
+    final byName = {for (final t in tools) t.name: t};
+    final defs = [
+      for (final t in tools)
+        ToolDefinition.fromJsonSchema(
+          name: t.name,
+          description: t.description,
+          schema: Map<String, dynamic>.from(t.inputSchema),
+        ),
+    ];
+    Stream<LlamaCompletionChunk> chunks(bool withTools) => engine.create(
       messages,
+      tools: withTools && defs.isNotEmpty ? defs : null,
       // Spoken answers: no hidden reasoning, it would only add delay.
       enableThinking: false,
       params: GenerationParams(
@@ -231,23 +249,63 @@ class LocalLlmClient implements LlmClient {
     var said = false;
     var finished = false;
     try {
-      for (var attempt = 0; ; attempt++) {
-        try {
-          await for (final c in chunks()) {
-            // Small models slip in emoji and markdown despite the prompt;
-            // the voice would read them out, so drop them.
-            final text = c.text.replaceAll(_unspeakable, '');
-            if (text.isNotEmpty) {
-              said = true;
-              yield LlmDelta(text);
+      for (var round = 0; ; round++) {
+        late List<LlamaToolCallContent> reply;
+        for (var attempt = 0; ; attempt++) {
+          final acc = _ToolCalls();
+          try {
+            // After a few tool rounds the model must answer in words.
+            await for (final c in chunks(round < maxToolRounds)) {
+              acc.add(c);
+              // Small models slip in emoji and markdown despite the prompt;
+              // the voice would read them out, so drop them.
+              final text = c.text.replaceAll(_unspeakable, '');
+              if (text.isNotEmpty) {
+                said = true;
+                yield LlmDelta(text);
+              }
             }
+            reply = acc.calls;
+            break;
+          } on LlamaException catch (e) {
+            // The answer just stopped is still winding down: wait for it.
+            if (said || attempt >= 50 || !'$e'.contains('in progress')) {
+              rethrow;
+            }
+            engine.cancelGeneration();
+            await Future<void>.delayed(const Duration(milliseconds: 100));
           }
-          break;
-        } on LlamaException catch (e) {
-          // The answer just stopped is still winding down: wait for it.
-          if (said || attempt >= 50 || !'$e'.contains('in progress')) rethrow;
-          engine.cancelGeneration();
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        if (reply.isEmpty) break;
+        messages.add(
+          LlamaChatMessage.withContent(
+            role: LlamaChatRole.assistant,
+            content: reply,
+          ),
+        );
+        for (final call in reply) {
+          final tool = byName[call.name];
+          voiceTrace.mark('azione ${call.name}');
+          String out;
+          try {
+            out = tool == null
+                ? 'strumento sconosciuto'
+                : await tool.run(Map<String, Object?>.from(call.arguments));
+          } catch (e) {
+            out = 'errore: ${_short(e)}';
+          }
+          messages.add(
+            LlamaChatMessage.withContent(
+              role: LlamaChatRole.tool,
+              content: [
+                LlamaToolResultContent(
+                  id: call.id,
+                  name: call.name,
+                  result: out,
+                ),
+              ],
+            ),
+          );
         }
       }
       finished = true;
@@ -270,5 +328,42 @@ class LocalLlmClient implements LlmClient {
     final e = _engine;
     _engine = null;
     if (e != null) await (await e).dispose();
+  }
+}
+
+/// Tool calls streamed in fragments, put back together by index.
+class _ToolCalls {
+  final _byIndex = <int, (String?, StringBuffer, StringBuffer)>{};
+
+  void add(LlamaCompletionChunk c) {
+    for (final f in c.toolCalls) {
+      final b = _byIndex.putIfAbsent(
+        f.index,
+        () => (f.id, StringBuffer(), StringBuffer()),
+      );
+      if (f.id != null && b.$1 == null) _byIndex[f.index] = (f.id, b.$2, b.$3);
+      b.$2.write(f.function?.name ?? '');
+      b.$3.write(f.function?.arguments ?? '');
+    }
+  }
+
+  List<LlamaToolCallContent> get calls => [
+    for (final (id, name, args) in _byIndex.values)
+      if (name.isNotEmpty)
+        LlamaToolCallContent(
+          id: id,
+          name: '$name',
+          arguments: _args('$args'),
+          rawJson: '$args',
+        ),
+  ];
+
+  static Map<String, dynamic> _args(String raw) {
+    try {
+      final v = jsonDecode(raw.isEmpty ? '{}' : raw);
+      return v is Map<String, dynamic> ? v : {};
+    } catch (_) {
+      return {};
+    }
   }
 }
