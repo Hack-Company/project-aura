@@ -194,4 +194,19 @@ HKEY_CURRENT_USER\...\microphone\NonPackaged\C:#Apps#Teams.exe
       );
     }
   });
+
+  test('on the processor only the hinted tools are described', () {
+    final all = [
+      ...PcTools().tools,
+      ...Routines(InMemoryStore(), () => []).tools,
+    ];
+    List<String> pick(String q) =>
+        pickTools(all, q).map((t) => t.name).toList();
+    expect(pick('Alza il volume al 30 per cento'), contains('imposta_volume'));
+    expect(pick('Cosa vedi sullo schermo?'), contains('guarda_schermo'));
+    expect(pick('Attiva la modalità lavoro'), contains('avvia_routine'));
+    expect(pick('Scrivi: ci vediamo domani'), contains('scrivi_testo'));
+    expect(pick('Quanto fa 17 per 23?'), isEmpty);
+    expect(pick('Metti in pausa la musica').length, lessThanOrEqualTo(6));
+  });
 }

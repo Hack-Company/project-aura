@@ -85,8 +85,8 @@ class PcMonitor implements ContextSource {
 
     c = StreamController<ContextSignal>(
       onListen: () {
-        unawaited(checkBusy());
-        unawaited(checkStatus());
+        // First checks a little later: starting PowerShell costs CPU, and
+        // the first seconds belong to the voice and the screen.
         timers
           ..add(Timer.periodic(busyEvery, (_) => unawaited(checkBusy())))
           ..add(Timer.periodic(statusEvery, (_) => unawaited(checkStatus())));

@@ -249,7 +249,17 @@ class LocalLlmClient implements LlmClient {
     // PC: the same actions as the cloud brain (apps, files, web...), run
     // by the model through its chat template's tool calls. Phones skip
     // them: the longer prompt costs seconds there.
-    final tools = mobile ? const <AuraTool>[] : request.tools;
+    // On the processor only the actions the sentence hints at: every tool
+    // described costs seconds there. A graphics card reads them all at once.
+    final lastUser = request.turns.lastWhere(
+      (t) => t.role == TurnRole.user,
+      orElse: () => Turn(TurnRole.user, '', at: DateTime.now()),
+    );
+    final tools = mobile
+        ? const <AuraTool>[]
+        : _gpuLoaded
+        ? request.tools
+        : pickTools(request.tools, lastUser.text);
     final byName = {for (final t in tools) t.name: t};
     final defs = [
       for (final t in tools)
@@ -379,6 +389,146 @@ class LocalLlmClient implements LlmClient {
     _engine = null;
     if (e != null) await (await e).dispose();
   }
+}
+
+/// Words that call for each action. On the processor every tool described
+/// costs seconds of reading, so only the ones the sentence hints at go in.
+const _toolHints = <String, List<String>>{
+  'apri_app': ['apri', 'avvia', 'lancia', 'programma', 'app'],
+  'apri_sito': ['sito', 'pagina', 'apri', 'www', '.com', '.it', 'youtube'],
+  'naviga': ['strada', 'percorso', 'portami', 'navig', 'arrivare', 'mappa'],
+  'timer': ['timer', 'minut', 'secondi', 'conto alla rovescia'],
+  'promemoria': ['ricordami', 'promemoria', 'sveglia', 'svegliami', 'avvisami'],
+  'elenca_promemoria': ['promemoria', 'sveglie', 'timer'],
+  'ricorda': ['ricorda', 'memorizza', 'tieni a mente', 'mi chiamo'],
+  'cerca_file': ['file', 'document', 'cartella', 'trova', 'cerca', 'foto'],
+  'apri_file': ['file', 'document', 'apri', 'foto'],
+  'leggi_file': ['file', 'document', 'leggi', 'riassum'],
+  'elenca_finestre': ['finestr', 'aperto', 'aperti', 'aperte'],
+  'mostra_finestra': ['finestr', 'passa a', 'torna a', 'mostra', 'primo piano'],
+  'media': [
+    'musica',
+    'canzone',
+    'brano',
+    'pausa',
+    'play',
+    'riprendi',
+    'avanti',
+    'indietro',
+    'volume',
+    'muto',
+    'alza',
+    'abbassa',
+    'stop',
+    'video',
+    'successiv',
+    'precedent',
+  ],
+  'imposta_volume': ['volume', 'alza', 'abbassa', 'per cento', '%'],
+  'cosa_suona': ['suona', 'canzone', 'brano', 'ascoltando', 'musica'],
+  'scrivi_testo': ['scrivi', 'detta', 'dettatura', 'digita'],
+  'guarda_schermo': [
+    'schermo',
+    'guarda',
+    'vedi',
+    'errore',
+    'finestra',
+    'leggimi',
+  ],
+  'stato_pc': [
+    'batteria',
+    'disco',
+    'spazio',
+    'memoria',
+    'computer',
+    'pc',
+    'bloccat',
+    'lento',
+  ],
+  'cerca_web': [
+    'chi è',
+    'chi era',
+    'cos\'è',
+    'cosa è',
+    'cerca',
+    'quando è',
+    'dove si trova',
+    'storia',
+    'spiegami',
+    'informazioni',
+  ],
+  'leggi_pagina': ['pagina', 'articolo', 'sito', 'link', 'http'],
+  'crea_routine': ['routine', 'modalità', 'quando dico'],
+  'avvia_routine': ['routine', 'modalità'],
+  'non_disturbare': ['disturbare', 'silenzio', 'concentr', 'notifiche'],
+  'casa': [
+    'luce',
+    'luci',
+    'lampad',
+    'presa',
+    'tapparell',
+    'termostat',
+    'riscaldamento',
+    'casa',
+    'accendi',
+    'spegni',
+    'scena',
+    'gradi in',
+  ],
+  'agenda': [
+    'agenda',
+    'impegn',
+    'calendario',
+    'appuntament',
+    'riunion',
+    'oggi',
+    'domani',
+    'settimana',
+    'cosa ho',
+  ],
+  'nuovo_evento': [
+    'appuntamento',
+    'evento',
+    'calendario',
+    'segna',
+    'fissa',
+    'aggiungi',
+  ],
+  'email_non_lette': ['email', 'mail', 'posta', 'messaggi'],
+  'scrivi_email': ['email', 'mail', 'scrivi a', 'manda'],
+  'meteo': [
+    'meteo',
+    'tempo fa',
+    'piove',
+    'pioggia',
+    'gradi',
+    'caldo',
+    'freddo',
+    'neve',
+    'sole',
+    'ombrello',
+    'temperatura',
+  ],
+};
+
+/// The tools [text] hints at, at most [max]; with no hint, none.
+List<AuraTool> pickTools(List<AuraTool> tools, String text, {int max = 6}) {
+  final t = text.toLowerCase();
+  final scored = <(int, AuraTool)>[];
+  for (final tool in tools) {
+    final hints =
+        _toolHints[tool.name] ??
+        tool.description
+            .toLowerCase()
+            .split(RegExp(r'[^\p{L}]+', unicode: true))
+            .where((w) => w.length >= 6)
+            .map((w) => w.substring(0, 5))
+            .toList();
+    final score = hints.where(t.contains).length;
+    if (score > 0) scored.add((score, tool));
+  }
+  scored.sort((a, b) => b.$1.compareTo(a.$1));
+  return [for (final s in scored.take(max)) s.$2];
 }
 
 /// A JSON Schema object as llamadart parameters (types used by Aura's
