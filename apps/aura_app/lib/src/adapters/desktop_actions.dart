@@ -103,7 +103,11 @@ class DesktopActions {
         }
         final builtIn = _windowsBuiltIns[n.toLowerCase()];
         if (builtIn != null) {
-          return await _launch_('explorer.exe', [builtIn])
+          // System programs start directly (found on PATH); URIs such as
+          // ms-settings: go through the shell.
+          return await (builtIn.endsWith('.exe')
+                  ? _launch_(builtIn, const [])
+                  : _launch_('explorer.exe', [builtIn]))
               ? 'apro $n'
               : 'non riesco ad aprire $n';
         }

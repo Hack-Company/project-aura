@@ -36,7 +36,7 @@ void main() {
       await actions('windows').openApp('Calcolatrice'),
       'apro Calcolatrice',
     );
-    expect(launched.single, ['explorer.exe', 'calc.exe']);
+    expect(launched.single, ['calc.exe']);
     expect(await actions('windows').openApp('Boh'), contains('non trovo'));
   });
 
