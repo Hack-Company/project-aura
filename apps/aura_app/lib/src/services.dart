@@ -602,12 +602,20 @@ class AuraServices {
   }
 
   Future<void> dispose() async {
+    // Closing must never hang: each part gets a few seconds at most.
+    Future<void> step(String what, Future<void>? Function() f) async {
+      await Future<void>.value(f()).timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => debugPrint('Chiusura: $what non risponde'),
+      );
+    }
+
     for (final s in _subs) {
-      await s.cancel();
+      await step('sorgente', s.cancel);
     }
     _ticker?.cancel();
-    await voice?.dispose();
-    await _localLlm?.dispose();
+    await step('voce', () => voice?.dispose());
+    await step('cervello', () => _localLlm?.dispose());
   }
 
   /// No real brain yet: no gateway and the on-device model is not in use.
