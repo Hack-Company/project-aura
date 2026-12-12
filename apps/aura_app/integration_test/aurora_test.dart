@@ -310,9 +310,11 @@ void main() {
       '${await PcMonitor.busyNow()}',
     );
     expect(state, inInclusiveRange(1, 7));
+    print('passo: stato del PC');
     final pcStatus = await PcTools().status();
     expect(pcStatus.text, contains('disco'));
 
+    print('passo: avvio con Windows');
     // --- Start with Windows ---
     expect(await Autostart.set(true), isTrue);
     expect(await Autostart.isOn(), isTrue);
@@ -327,10 +329,13 @@ void main() {
     ]) {
       await Connections.write(n, null);
     }
+    print('passo: pulizia');
     note.deleteSync();
     pad.deleteSync();
     await sub.cancel();
+    print('passo: chiusura servizi');
     await services.dispose();
+    print('passo: fine');
     await memory.eraseAll();
   }, timeout: const Timeout(Duration(minutes: 15)));
 }

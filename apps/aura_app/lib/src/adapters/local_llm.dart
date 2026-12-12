@@ -387,7 +387,19 @@ class LocalLlmClient implements LlmClient {
   Future<void> dispose() async {
     final e = _engine;
     _engine = null;
-    if (e != null) await (await e).dispose();
+    if (e == null) return;
+    final engine = await e;
+    // An answer still being written (a morning briefing, a learning pass):
+    // stop it first, or freeing the model waits for it.
+    engine.cancelGeneration();
+    await _running?.future.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () {},
+    );
+    await engine.dispose().timeout(
+      const Duration(seconds: 20),
+      onTimeout: () {},
+    );
   }
 }
 

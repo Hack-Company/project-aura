@@ -680,6 +680,11 @@ class AuraBrain {
         _outputs.add(AuraOutput(text, OutputChannel.silent, proactive: true));
       }
     }
+    // "Busy / free again" only changes the state: nothing to say about it.
+    if (signal.data.containsKey('busy')) {
+      return const InterventionDecision(
+          InterventionAction.drop, 0, 'stato utente');
+    }
     _recent.add(signal);
     if (_recent.length > 50) _recent.removeAt(0);
 
