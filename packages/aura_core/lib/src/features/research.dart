@@ -70,7 +70,10 @@ class DeepResearch {
       n++;
       out.writeln('\n[$n] ${picked[i].title} — ${picked[i].url}\n$p');
     }
-    return n == 0 ? 'non sono riuscita a leggere le pagine trovate' : '$out';
+    return n == 0
+        ? 'non sono riuscita a leggere le pagine trovate '
+              '(${picked.map((h) => h.url).join(', ')})'
+        : '$out';
   }
 
   AuraTool get tool => FunctionTool(

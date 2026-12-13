@@ -192,15 +192,21 @@ class PcFeatures {
         out.addAll(parseBing(r.body).where((h) => seen.add(h.url)));
       } catch (_) {}
     }
-    if (out.length < 3) {
-      // Wikipedia's full-text search, always reachable.
+    // Engine pages and redirects that could not be unwrapped are no source.
+    out.removeWhere(
+      (h) => RegExp(
+        r'(bing|duckduckgo|msn)\.com',
+      ).hasMatch(Uri.tryParse(h.url)?.host ?? ''),
+    );
+    {
+      // Wikipedia's full-text search, always reachable: one solid source.
       try {
         final r = await _http.get(
           Uri.https('it.wikipedia.org', '/w/api.php', {
             'action': 'query',
             'list': 'search',
             'srsearch': q,
-            'srlimit': '4',
+            'srlimit': '2',
             'format': 'json',
           }),
           headers: _agent,
@@ -208,7 +214,8 @@ class PcFeatures {
         final hits = (jsonDecode(r.body) as Map)['query']?['search'] as List?;
         for (final h in hits ?? const []) {
           final t = '${(h as Map)['title']}';
-          out.add((
+          // Second place: always among the pages read.
+          out.insert(out.isEmpty ? 0 : 1, (
             title: t,
             url:
                 'https://it.wikipedia.org/wiki/${Uri.encodeComponent(t.replaceAll(' ', '_'))}',
