@@ -83,6 +83,9 @@ class NativeTextToSpeech implements TextToSpeech {
   final String language;
   final _tts = FlutterTts();
   bool _ready = false;
+
+  /// Loudness of this voice, 0-1 (Aura's own volume setting).
+  double volume = 1.0;
   static const _googleTts = 'com.google.android.tts';
 
   Future<void> _init() async {
@@ -110,6 +113,9 @@ class NativeTextToSpeech implements TextToSpeech {
     // earbuds routing follows the OS (earbuds win when connected).
     if (channel == OutputChannel.silent) return;
     await _init();
+    try {
+      await _tts.setVolume(volume);
+    } catch (_) {}
     // Without an audio device the end is never reported: do not hang.
     await Future<void>.value(_tts.speak(sentence)).timeout(
       Duration(milliseconds: 5000 + sentence.length * 120),

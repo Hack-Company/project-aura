@@ -352,6 +352,18 @@ class AuraServices {
         await local?.dispose();
       }
     }
+    // Aura's own loudness, for every voice she may use.
+    final sys = systemTts;
+    if (sys is NativeTextToSpeech) sys.volume = s.voiceVolume;
+    _auraTts?.volume = s.voiceVolume;
+    brain.onVoiceVolume = (step) async {
+      final cur = await AuraSettings.load(memory);
+      final next = cur.copyWith(voiceVolume: cur.voiceVolume + step);
+      await next.save(memory);
+      _auraTts?.volume = next.voiceVolume;
+      if (sys is NativeTextToSpeech) sys.volume = next.voiceVolume;
+      return next.voiceVolume;
+    };
     if (tts != null && systemTts != null) {
       final neural =
           s.voice == VoiceEngine.neural &&
@@ -373,7 +385,7 @@ class AuraServices {
           // Whole sentences keep the intonation; phones split the first
           // one at a comma to start talking sooner.
           splitFirst: !_desktop,
-        );
+        )..volume = s.voiceVolume;
         // If Aura's voice fails or stalls, the system voice says it instead
         // and the reason shows on screen: never silence.
         await tts!.use(

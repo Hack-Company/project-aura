@@ -64,4 +64,31 @@ void main() {
     await brain.handleUtterance('come va');
     expect(llm.lastRequest!.system, isNot(contains('Teams')));
   });
+
+  test(
+    '"parla più piano" changes only Aura\'s own voice, and is saved',
+    () async {
+      final store = InMemoryStore();
+      final tts = RecordingTts();
+      final brain = AuraBrain(llm: FakeLlm(), tts: tts, memory: store);
+      await brain.init();
+      brain.estimator.set(brain.state.copyWith(earbudsConnected: true));
+      brain.onVoiceVolume = (step) async {
+        final s = await AuraSettings.load(store);
+        final next = s.copyWith(voiceVolume: s.voiceVolume + step);
+        await next.save(store);
+        return next.voiceVolume;
+      };
+      await brain.handleUtterance('parla più piano');
+      expect((await AuraSettings.load(store)).voiceVolume, closeTo(0.8, 0.01));
+      expect(tts.spoken.last.$1, contains('80 per cento'));
+      await brain.handleUtterance('alza la tua voce');
+      expect((await AuraSettings.load(store)).voiceVolume, closeTo(1.0, 0.01));
+      // The PC volume is another thing: that goes to the model and its tools.
+      expect(
+        const IntentRouter().route('abbassa il volume'),
+        isA<CloudRoute>(),
+      );
+    },
+  );
 }

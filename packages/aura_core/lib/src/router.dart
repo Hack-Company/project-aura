@@ -36,6 +36,8 @@ enum LocalIntent {
   agenda,
   identity,
   abilities,
+  voiceLouder,
+  voiceSofter,
 }
 
 class IntentRouter {
@@ -71,6 +73,12 @@ class IntentRouter {
       r'^(?:(?:ehi|ok)?\s*aura,?\s*)?(chi sei|tu chi sei|come ti chiami|presentati|chi sei tu)\s*\??$');
   static final _abilities = RegExp(
       r'(cosa|che cosa|che) (sai|puoi|riesci a|sei in grado di) fare|di cosa sei capace|cosa (puoi|sai) fare e cosa no|cosa non (puoi|sai) fare|a cosa servi|in cosa mi puoi aiutare');
+  // Aura's own voice, not the PC volume ("abbassa il volume" stays a PC
+  // action).
+  static final _louder = RegExp(
+      r'(parla|parli) (più forte|più alto|a voce più alta)|alza (la tua voce|il volume della tua voce|la voce)|non ti sento');
+  static final _softer = RegExp(
+      r'(parla|parli) (più piano|più basso|a voce più bassa|più sottovoce)|abbassa (la tua voce|il volume della tua voce|la voce)|(sei|parli) troppo forte');
   static final _recall =
       RegExp(r'\b(cosa (ricordi|sai) di me|cosa ti ricordi)');
 
@@ -82,6 +90,12 @@ class IntentRouter {
     }
     if (_recall.hasMatch(text)) return const LocalRoute(LocalIntent.recall);
     if (_identity.hasMatch(text)) return const LocalRoute(LocalIntent.identity);
+    if (_louder.hasMatch(text)) {
+      return const LocalRoute(LocalIntent.voiceLouder);
+    }
+    if (_softer.hasMatch(text)) {
+      return const LocalRoute(LocalIntent.voiceSofter);
+    }
     if (_abilities.hasMatch(text)) {
       return const LocalRoute(LocalIntent.abilities);
     }
@@ -131,6 +145,8 @@ class IntentRouter {
       case LocalIntent.agenda:
       case LocalIntent.identity:
       case LocalIntent.abilities:
+      case LocalIntent.voiceLouder:
+      case LocalIntent.voiceSofter:
         return null; // handled by the brain (needs memory or tools)
     }
   }

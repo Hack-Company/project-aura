@@ -68,6 +68,9 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
 
   final ModelStore _store;
   final double speed;
+
+  /// Loudness of Aura's voice, 0-1, apart from the system volume.
+  double volume = 1.0;
   final _g2p = const ItalianG2p();
   final _player = AudioPlayer();
   KokoroWorker? _worker;
@@ -171,7 +174,7 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
       if (!done.isCompleted) done.complete();
     });
     try {
-      await _player.play(DeviceFileSource(file));
+      await _player.play(DeviceFileSource(file), volume: volume);
       voiceTrace.mark('audio parte');
       // No audio device (or a driver that never reports the end): never
       // hang the conversation, move on once the sound would have ended.
