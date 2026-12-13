@@ -15,5 +15,6 @@ loro versione.
 | 0.7.1 | Aurora | 2026-12-12 | Correzioni: impostazioni a colonne a tutto schermo, download dei modelli che continuano cambiando schermata, notizie vere (Google News), niente avvisi inutili su programmi di sistema, risposte sensate in chat, cervello davvero sulla scheda video (anche in parte), voce neurale Supertonic 3, opzione cervello più intelligente (9B) |
 | 0.7.2 | Aurora | 2026-12-12 | Correzione: il cervello sulla scheda video da 4 GB chiudeva l'app all'avvio; ora parti a rischio protette (se si chiude, al riavvio ripiega da sola) e registro in Documenti\\AuraOS\\aura-log.txt |
 | 0.7.3 | Aurora | 2026-12-13 | Volume della voce di Aura (cursore nelle Impostazioni e a voce: "parla più piano", "alza la tua voce"), indipendente dal volume di Windows |
+| 0.8.0 | Prisma | 2026-12-13 | Grafica fotorealistica con 4 temi a colore regolabile (Nucleo prismatico, Plasma, Fuoco, Squarcio nello spazio) e pannelli live; auto-miglioramento a riposo (spegnibile); 13 nuove funzioni: domande sui documenti, appunti delle riunioni, traduzione dal vivo, cronologia appunti, promemoria di contesto, pomodoro, ricerca approfondita, riordino file, bozze nel tuo stile, lettura ad alta voce, diario serale, guardia del PC, finestre a voce |
 
 Prima della 0.5.0 le build avevano solo data e commit.

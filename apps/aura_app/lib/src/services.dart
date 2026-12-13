@@ -39,6 +39,7 @@ import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
 import 'adapters/sherpa_wake_word.dart';
 import 'adapters/watch_bridge.dart';
+import 'features/pc_features.dart';
 import 'improve/local_tuning.dart';
 import 'improve/model_upgrade.dart';
 import 'improve/pc_idle_gate.dart';
@@ -89,8 +90,12 @@ class AuraServices {
     this.wake,
     EarbudButtonSource? button,
     Dashboard? dashboard,
+    this.features,
   }) : _button = button,
        dashboard = dashboard ?? Dashboard();
+
+  /// The 0.8.0 PC functions (Windows only).
+  final PcFeatures? features;
 
   /// Live data for the home panels.
   final Dashboard dashboard;
@@ -189,6 +194,8 @@ class AuraServices {
       IcsCalendar? calendar;
       ImapMail? mail;
       Dashboard? dashboard;
+      PcFeatures? features;
+      VoiceController? voiceRef;
       if (windows) {
         final pc = PcTools();
         final routines = Routines(
@@ -238,7 +245,9 @@ class AuraServices {
           weather: weather,
           pc: pc,
         );
+        features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef);
         brain.tools.addAll([
+          ...features.tools,
           ...pc.tools,
           ...routines.tools,
           ...HomeAssistant().tools,
@@ -252,6 +261,7 @@ class AuraServices {
         stt: stt,
         wakeWord: FallbackWakeWord(wake, SherpaWakeWord()),
       );
+      voiceRef = voice;
       return AuraServices._(
         brain,
         voice,
@@ -270,6 +280,7 @@ class AuraServices {
         cloudLlm: cloudLlm,
         wake: wake,
         dashboard: dashboard,
+        features: features,
       );
     }
     if (kIsWeb) {
@@ -639,6 +650,7 @@ class AuraServices {
     look.value = (settings.look, settings.hue);
     dashboard.start();
     if (_desktop && autoInstall) await _startImprover();
+    await features?.start();
     if (!settings.permissionsAsked && !kIsWeb) {
       await _askAllPermissions();
       settings = settings.copyWith(permissionsAsked: true);
@@ -732,6 +744,7 @@ class AuraServices {
     }
     _ticker?.cancel();
     improver?.stop();
+    features?.stop();
     await _phaseSub?.cancel();
     await step('voce', () => voice?.dispose());
     await step('cervello', () => _localLlm?.dispose());
@@ -759,6 +772,7 @@ class AuraServices {
       jobs: [
         ReviewJob(log, memory, judge: _LocalJudge(() => _localLlm)),
         ConsolidateJob(memory),
+        ?features?.docs,
         DistillJob(log, memory),
         RoutineFinderJob(log, memory, propose: (t) async => brain.suggest(t)),
         TuneJob(

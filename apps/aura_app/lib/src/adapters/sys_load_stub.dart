@@ -18,6 +18,8 @@ class SysSample {
 class SysLoad {
   SysLoad._();
   static final SysLoad instance = SysLoad._();
+  String foregroundTitle() => '';
+  int clipboardSeq() => 0;
   SysSample sample() => const SysSample(
     cpu: 0,
     ramUsedGb: 0,

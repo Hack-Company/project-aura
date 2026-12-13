@@ -14,6 +14,7 @@ import 'persona.dart';
 import 'ports.dart';
 import 'proactivity.dart';
 import 'redactor.dart';
+import 'features/context_reminders.dart';
 import 'reminders.dart';
 import 'router.dart';
 import 'sentence_chunker.dart';
@@ -120,6 +121,13 @@ class AuraBrain {
     _overheard = overheard;
     final gen = _generation;
     _history.add(Turn(TurnRole.user, input, at: clock.now()));
+    onUserText?.call(input);
+
+    if (translateTo != null) {
+      await _translate(input, gen);
+      if (gen == _generation) _setPhase(AuraPhase.idle);
+      return;
+    }
 
     final route = router.route(input);
     switch (route) {
@@ -144,8 +152,102 @@ class AuraBrain {
           await _askCloud(tier, gen);
         }
     }
+    final reading = _toRead;
+    _toRead = null;
+    if (reading != null) await _readAll(reading, gen);
     if (gen == _generation) _setPhase(AuraPhase.idle);
     if (!lastIgnored && route is CloudRoute) _scheduleLearning();
+  }
+
+  /// Everything the user says or types, as said (style samples, diary).
+  void Function(String text)? onUserText;
+
+  // --- Live translation ----------------------------------------------------
+
+  /// While set (e.g. "inglese"), what is said is translated between Italian
+  /// and this language instead of answered. "Basta tradurre" ends it.
+  String? translateTo;
+
+  static final _stopTranslating = RegExp(
+    r'^(aura[, ]*)?(basta|stop|fine|smetti( di)?|ferma( la)?) ?(tradurre|traduzione|tradurre per me)?[.!]?$',
+    caseSensitive: false,
+  );
+
+  Future<void> _translate(String input, int gen) async {
+    final lang = translateTo!;
+    if (_stopTranslating.hasMatch(input.trim())) {
+      translateTo = null;
+      await _say('Fine della traduzione.', gen);
+      return;
+    }
+    _setPhase(AuraPhase.thinking);
+    final request = LlmRequest(
+      system: 'Sei un interprete. Se il testo è in italiano traducilo in '
+          '$lang; se è in $lang (o in un\'altra lingua) traducilo in italiano. '
+          'Rispondi SOLO con la traduzione, naturale e fedele, senza '
+          'commenti né virgolette.',
+      turns: [Turn(TurnRole.user, input, at: clock.now())],
+      maxTokens: 300,
+    );
+    try {
+      final out = StringBuffer();
+      await for (final d in llm.stream(request)) {
+        if (gen != _generation) return;
+        out.write(d.text);
+      }
+      final text = out.toString().trim();
+      if (text.isNotEmpty) await _say(text, gen);
+    } catch (e) {
+      notice('Traduzione non riuscita: $e');
+    }
+  }
+
+  // --- Reading aloud -------------------------------------------------------
+
+  String? _toRead;
+
+  /// Reads [text] aloud right after the current answer (an article, a
+  /// document). "Aura" or "stop" interrupts it like any answer.
+  void queueReading(String text) => _toRead = text;
+
+  Future<void> _readAll(String text, int gen) async {
+    final parts = <String>[];
+    final chunker = const SentenceChunker();
+    await for (final s in chunker.bind(Stream.value(text))) {
+      parts.add(s);
+    }
+    for (final s in parts) {
+      if (gen != _generation) return;
+      _prepare(s);
+      await _speakSentence(s, gen);
+    }
+  }
+
+  // --- Context ------------------------------------------------------------
+
+  /// Context reminders ("quando apro Excel ricordami..."), see
+  /// [ContextReminders]. Checked on each email and app change.
+  ContextReminders? contextReminders;
+
+  /// Something happened on the device (an app came to the front, an email
+  /// arrived): says the context reminders it triggers.
+  Future<void> contextEvent(String what) async {
+    final due = await contextReminders?.match(what) ?? const [];
+    for (final t in due) {
+      await speakUp('Ti ricordo: $t');
+    }
+  }
+
+  /// Says [text] on her own initiative now if she is free, otherwise shows
+  /// it on screen: never lost.
+  Future<void> speakUp(String text) async {
+    if (_current == AuraPhase.idle) {
+      _history.add(Turn(TurnRole.aura, text, at: clock.now()));
+      await _speakSentence(text, _generation, proactive: true);
+      if (_current == AuraPhase.speaking) _setPhase(AuraPhase.idle);
+    } else {
+      _outputs.add(AuraOutput(text, OutputChannel.silent, proactive: true));
+    }
   }
 
   /// Automatic memory for brains without tools (the on-device one): after
@@ -297,7 +399,9 @@ class AuraBrain {
         'sera',
         eveningHour,
         'È sera. Fai all\'utente un breve riepilogo: cosa resta in sospeso, '
-            'cosa lo aspetta domani. Massimo 2 frasi.',
+            'cosa lo aspetta domani. Poi chiedi com\'è andata la giornata, '
+            'per il diario (se risponde, salvalo con lo strumento diario). '
+            'Massimo 3 frasi.',
       ),
     ]) {
       if (now.hour != hour) continue;
@@ -848,6 +952,9 @@ class AuraBrain {
 
   /// Feed every context signal here. Returns the decision for logging/UI.
   Future<InterventionDecision> onSignal(ContextSignal signal) async {
+    if (signal.kind == SignalKind.email) {
+      unawaited(contextEvent(signal.summary));
+    }
     final wasBusy = estimator.state.focusMode || estimator.state.sleeping;
     estimator.update(signal);
     final nowFree = !estimator.state.focusMode && !estimator.state.sleeping;

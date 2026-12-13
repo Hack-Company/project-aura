@@ -90,6 +90,12 @@ typedef _TickN = Uint32 Function();
 typedef _Tick = int Function();
 typedef _PowerN = Int32 Function(Pointer<_Power>);
 typedef _PowerF = int Function(Pointer<_Power>);
+typedef _HwndN = IntPtr Function();
+typedef _Hwnd = int Function();
+typedef _TextN = Int32 Function(IntPtr, Pointer<Utf16>, Int32);
+typedef _Text = int Function(int, Pointer<Utf16>, int);
+typedef _SeqN = Uint32 Function();
+typedef _Seq = int Function();
 
 /// Samples CPU, RAM, user idle time and power. Windows through kernel32
 /// and user32; elsewhere a rough reading (tests, Linux) or nothing.
@@ -103,6 +109,9 @@ class SysLoad {
   _Input? _input;
   _Tick? _tick;
   _PowerF? _power;
+  _Hwnd? _fg;
+  _Text? _title;
+  _Seq? _clipSeq;
   bool _bound = false;
 
   void _bind() {
@@ -117,9 +126,32 @@ class SysLoad {
       _tick = k.lookupFunction<_TickN, _Tick>('GetTickCount');
       _power = k.lookupFunction<_PowerN, _PowerF>('GetSystemPowerStatus');
       _input = u.lookupFunction<_InputN, _Input>('GetLastInputInfo');
+      _fg = u.lookupFunction<_HwndN, _Hwnd>('GetForegroundWindow');
+      _title = u.lookupFunction<_TextN, _Text>('GetWindowTextW');
+      _clipSeq = u.lookupFunction<_SeqN, _Seq>('GetClipboardSequenceNumber');
     } catch (_) {
       _times = null;
     }
+  }
+
+  /// Title of the window in front ("budget.xlsx - Excel"), or ''.
+  String foregroundTitle() {
+    _bind();
+    final fg = _fg, title = _title;
+    if (fg == null || title == null) return '';
+    final h = fg();
+    if (h == 0) return '';
+    return using((arena) {
+      final buf = arena<Uint16>(512).cast<Utf16>();
+      final n = title(h, buf, 512);
+      return n <= 0 ? '' : buf.toDartString(length: n);
+    });
+  }
+
+  /// Changes each time something is copied; 0 where unknown.
+  int clipboardSeq() {
+    _bind();
+    return _clipSeq?.call() ?? 0;
   }
 
   SysSample sample() {

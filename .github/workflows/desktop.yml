@@ -38,6 +38,10 @@ jobs:
         working-directory: apps/aura_app
         shell: bash
         run: flutter test integration_test/aurora_test.dart -d windows --reporter expanded
+      - name: Every Prisma function and look inside the real Windows app
+        working-directory: apps/aura_app
+        shell: bash
+        run: flutter test integration_test/prisma_test.dart -d windows --reporter expanded
       - name: Build Windows desktop app
         working-directory: apps/aura_app
         shell: bash

@@ -1,0 +1,289 @@
+/// The 0.8.0 "Prisma" functions on the PC, wired to the brain: documents,
+/// meeting notes, translation, clipboard history, context reminders,
+/// pomodoro, deep research, tidy files, drafts in the user's style, read
+/// aloud, diary, PC guard and window commands.
+library;
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:aura_core/aura_core.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+
+import '../adapters/pc_tools.dart';
+import '../adapters/sys_load_stub.dart'
+    if (dart.library.ffi) '../adapters/sys_load.dart';
+import 'doc_index_job.dart';
+import 'doc_reader.dart';
+import 'pc_guard.dart';
+import 'tidy_files.dart';
+import 'window_commands.dart';
+
+class PcFeatures {
+  PcFeatures({
+    required this.brain,
+    required this.pc,
+    required this.voice,
+    http.Client? client,
+  }) : _http = client ?? http.Client();
+
+  final AuraBrain brain;
+  final PcTools pc;
+  final VoiceController? Function() voice;
+  final http.Client _http;
+
+  MemoryStore get _mem => brain.memory!;
+  late final docs = DocIndexJob(
+    folders: _userFolders(),
+    indexFile: () async {
+      final d = await getApplicationSupportDirectory();
+      return File('${d.path}${Platform.pathSeparator}doc-index.json');
+    },
+  );
+  late final contextReminders = ContextReminders(_mem);
+  late final clipboard = ClipboardHistory(
+    _mem,
+    copy: (t) => Clipboard.setData(ClipboardData(text: t)),
+  );
+  late final style = WritingStyle(_mem);
+  late final guard = PcGuard(_mem);
+  late final meeting = MeetingNotes(
+    voice: voice,
+    llm: brain.llm,
+    save: _saveNotes,
+  );
+
+  final _timers = <Timer>[];
+
+  static List<Directory> _userFolders() {
+    final home =
+        Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'];
+    if (home == null) return const [];
+    final s = Platform.pathSeparator;
+    return [
+      for (final n in ['Documents', 'Desktop', 'Downloads', 'OneDrive'])
+        Directory('$home$s$n'),
+    ];
+  }
+
+  List<AuraTool> get tools => [
+    DocIndex.tool(() => docs.index),
+    meeting.tool((done) => unawaited(brain.speakUp(done))),
+    translationTool(brain),
+    ...clipboard.tools,
+    ...contextReminders.tools,
+    if (brain.reminders != null) ...Pomodoro(brain.reminders!).tools,
+    DeepResearch(search: webSearch, read: _readUrl).tool,
+    ...TidyFiles().tools,
+    style.tool,
+    _readAloudTool,
+    ...Diary(_mem).tools,
+    ...guard.tools,
+    ...WindowCommands().tools,
+  ];
+
+  /// Starts the light watchers: clipboard, front window (only while some
+  /// context reminder waits), and the PC guard every 6 hours.
+  Future<void> start() async {
+    brain.contextReminders = contextReminders;
+    brain.onUserText = (t) => unawaited(style.observe(t));
+    unawaited(docs.load());
+    final sys = SysLoad.instance;
+    var seq = sys.clipboardSeq();
+    _timers.add(
+      Timer.periodic(const Duration(milliseconds: 1500), (_) async {
+        final now = sys.clipboardSeq();
+        if (now == seq || now == 0) return;
+        seq = now;
+        try {
+          final d = await Clipboard.getData(Clipboard.kTextPlain);
+          final t = d?.text;
+          if (t != null) await clipboard.add(t);
+        } catch (_) {}
+      }),
+    );
+    var waiting = await contextReminders.any;
+    var title = '';
+    _timers.add(
+      Timer.periodic(const Duration(minutes: 1), (_) async {
+        waiting = await contextReminders.any;
+      }),
+    );
+    _timers.add(
+      Timer.periodic(const Duration(seconds: 4), (_) async {
+        if (!waiting) return;
+        final t = sys.foregroundTitle();
+        if (t.isEmpty || t == title) return;
+        title = t;
+        await brain.contextEvent(t);
+      }),
+    );
+    Future<void> guardCheck() async {
+      try {
+        for (final n in await guard.news()) {
+          await brain.speakUp(n);
+        }
+      } catch (_) {}
+    }
+
+    _timers.add(
+      Timer(const Duration(minutes: 3), () => unawaited(guardCheck())),
+    );
+    _timers.add(
+      Timer.periodic(const Duration(hours: 6), (_) => unawaited(guardCheck())),
+    );
+  }
+
+  void stop() {
+    for (final t in _timers) {
+      t.cancel();
+    }
+    _timers.clear();
+  }
+
+  Future<String> _saveNotes(String title, String text) async {
+    final base = (await getApplicationDocumentsDirectory()).path;
+    final s = Platform.pathSeparator;
+    final dir = Directory('$base${s}AuraOS${s}Riunioni');
+    await dir.create(recursive: true);
+    final f = File('${dir.path}$s$title.md');
+    await f.writeAsString(text);
+    return 'Documenti\\AuraOS\\Riunioni';
+  }
+
+  // --- Web -----------------------------------------------------------------
+
+  static const _agent = {
+    'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+  };
+
+  /// Web results from DuckDuckGo's plain page, Wikipedia as a fallback.
+  Future<List<WebHit>> webSearch(String q) async {
+    final out = <WebHit>[];
+    try {
+      final r = await _http
+          .post(
+            Uri.https('html.duckduckgo.com', '/html/'),
+            headers: _agent,
+            body: {'q': q, 'kl': 'it-it'},
+          )
+          .timeout(const Duration(seconds: 15));
+      out.addAll(parseDuckDuckGo(r.body));
+    } catch (_) {}
+    if (out.length < 3) {
+      try {
+        final r = await _http.get(
+          Uri.https('it.wikipedia.org', '/w/api.php', {
+            'action': 'opensearch',
+            'search': q,
+            'limit': '3',
+            'format': 'json',
+          }),
+          headers: _agent,
+        );
+        final j = RegExp(
+          r'"(https://it\.wikipedia\.org/wiki/[^"]+)"',
+        ).allMatches(r.body).map((m) => m.group(1)!);
+        for (final u in j) {
+          out.add((title: Uri.decodeComponent(u.split('/').last), url: u));
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  static List<WebHit> parseDuckDuckGo(String html) {
+    final out = <WebHit>[];
+    for (final m in RegExp(
+      r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+      dotAll: true,
+    ).allMatches(html)) {
+      var url = m.group(1)!.replaceAll('&amp;', '&');
+      final uddg = RegExp(r'uddg=([^&]+)').firstMatch(url);
+      if (uddg != null) url = Uri.decodeComponent(uddg.group(1)!);
+      if (url.startsWith('//')) url = 'https:$url';
+      if (!url.startsWith('http') || url.contains('duckduckgo.com/y.js')) {
+        continue;
+      }
+      final title = PcTools.htmlToText(m.group(2)!);
+      out.add((title: title, url: url));
+      if (out.length >= 8) break;
+    }
+    return out;
+  }
+
+  Future<String> _readUrl(String url, {int max = 20000}) async {
+    final res = await _http
+        .get(Uri.parse(url), headers: _agent)
+        .timeout(const Duration(seconds: 15));
+    final body = res.body;
+    final main = RegExp(
+      r'<(article|main)[^>]*>(.*?)</\1>',
+      dotAll: true,
+      caseSensitive: false,
+    ).firstMatch(body);
+    final text = PcTools.htmlToText(main?.group(2) ?? body);
+    return text.length > max ? text.substring(0, max) : text;
+  }
+
+  // --- Read aloud --------------------------------------------------------
+
+  AuraTool get _readAloudTool => FunctionTool(
+    name: 'leggi_ad_alta_voce',
+    description:
+        'Legge ad alta voce, per intero, un articolo (indirizzo web), un '
+        'documento dell\'utente (nome o percorso del file) o il testo '
+        'copiato ("appunti"). Dopo lo strumento di\' solo una frase breve: '
+        'la lettura parte subito dopo. "Aura" o "stop" la interrompono.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'fonte': {
+          'type': 'string',
+          'description': 'URL, nome del file, oppure "appunti"',
+        },
+      },
+      'required': ['fonte'],
+    },
+    run: (i) async {
+      final src = '${i['fonte'] ?? ''}'.trim();
+      if (src.isEmpty) return 'manca cosa leggere';
+      try {
+        String text;
+        String what;
+        if (RegExp(r'^(https?://|www\.)').hasMatch(src)) {
+          text = await _readUrl(src.startsWith('www.') ? 'https://$src' : src);
+          what = Uri.tryParse(src)?.host ?? src;
+        } else if (RegExp(
+          r'appunti|copiato|clipboard',
+          caseSensitive: false,
+        ).hasMatch(src)) {
+          text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+          what = 'il testo copiato';
+        } else {
+          File? f = File(src);
+          if (!await f.exists() || !pc.allowed(f.path)) {
+            final found = await pc.findFiles(src, limit: 20);
+            f = found.where((x) => DocReader.supported(x.path)).firstOrNull;
+          }
+          if (f == null) return 'non trovo il file "$src"';
+          text = await DocReader.read(f);
+          what = f.uri.pathSegments.last;
+        }
+        text = text.trim();
+        if (text.isEmpty) return 'non c\'è testo da leggere in $what';
+        if (text.length > 30000) text = text.substring(0, 30000);
+        brain.queueReading(text);
+        final minutes = (text.split(RegExp(r'\s+')).length / 150).ceil();
+        return 'pronto: leggo $what (circa $minutes minuti) appena finisci '
+            'la frase. Di\' solo qualcosa come "Ecco".';
+      } catch (e) {
+        return 'non riuscito: ${'$e'.split('\n').first}';
+      }
+    },
+  );
+}
