@@ -52,7 +52,10 @@ void main() {
     await tester.pumpWidget(AuraApp(services: services));
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.takeException(), isNull);
-    expect(find.byKey(const Key('home-widget-ora')), findsOneWidget);
+    // Every widget of the strip is built, also those past the screen edge.
+    for (final id in ['ora', 'meteo', 'oggi', 'email', 'riposo']) {
+      expect(find.byKey(Key('home-widget-$id')), findsOneWidget, reason: id);
+    }
     expect(find.byKey(const Key('widgets')), findsOneWidget);
     expect(find.byKey(const Key('home-widget-computer')), findsNothing);
   });

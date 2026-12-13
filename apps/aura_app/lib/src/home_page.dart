@@ -57,22 +57,27 @@ class _HomePageState extends State<HomePage> {
         height: 170,
         child: AnimatedBuilder(
           animation: widget.services.dashboard,
-          builder: (context, _) => ListView(
+          // A Row, not a lazy list: at most a handful of widgets, and all of
+          // them stay built (their timers and data keep running).
+          builder: (context, _) => SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            children: [
-              for (final w in shown)
-                SizedBox(
-                  key: Key('home-widget-${w.id}'),
-                  width: 260,
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: SingleChildScrollView(
-                      child: w.build(context, widget.services.dashboard, p),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final w in shown)
+                  SizedBox(
+                    key: Key('home-widget-${w.id}'),
+                    width: 260,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: SingleChildScrollView(
+                        child: w.build(context, widget.services.dashboard, p),
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       );
