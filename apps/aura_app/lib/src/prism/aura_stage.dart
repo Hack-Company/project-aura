@@ -56,12 +56,18 @@ class _AuraStageState extends State<AuraStage>
   /// Render scale (share of the physical pixels), adapted to raster time.
   double _res = 0.6;
 
+  /// Weak graphics (no card, software drawing): fewer frames, so the
+  /// app and the PC stay responsive.
+  bool _slow = false;
+
   int get _fps => switch (widget.phase) {
-    AuraPhase.idle => 20,
+    AuraPhase.idle => _slow ? 8 : 20,
     // The local brain shares the graphics card: leave it room.
-    AuraPhase.thinking => 15,
-    AuraPhase.listening || AuraPhase.speaking => 30,
+    AuraPhase.thinking => _slow ? 8 : 15,
+    AuraPhase.listening || AuraPhase.speaking => _slow ? 12 : 30,
   };
+
+  static const _minRes = 0.2;
 
   double get _targetEnergy => switch (widget.phase) {
     AuraPhase.idle => 0,
@@ -103,10 +109,14 @@ class _AuraStageState extends State<AuraStage>
             .reduce((a, b) => a > b ? a : b) /
         1000;
     final budget = 1000 / _fps;
-    if (ms > budget * 0.6 && _res > 0.35) {
-      _res = (_res - 0.05).clamp(0.35, 1.0);
+    if (ms > budget * 1.5) {
+      // Far too slow: a big step down, and fewer frames once at the floor.
+      if (_res <= _minRes) _slow = true;
+      _res = (_res * 0.7).clamp(_minRes, 1.0);
+    } else if (ms > budget * 0.6 && _res > _minRes) {
+      _res = (_res - 0.05).clamp(_minRes, 1.0);
     } else if (ms < budget * 0.25 && _res < 1) {
-      _res = (_res + 0.05).clamp(0.35, 1.0);
+      _res = (_res + 0.05).clamp(_minRes, 1.0);
     }
   }
 
