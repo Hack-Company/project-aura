@@ -105,6 +105,7 @@ class PcFeatures {
       }),
     );
     var waiting = await contextReminders.any;
+    contextReminders.onAdd = () => waiting = true;
     var title = '';
     _timers.add(
       Timer.periodic(const Duration(minutes: 1), (_) async {

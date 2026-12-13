@@ -11,9 +11,13 @@ class ContextReminders {
   static const prefix = 'ctxrem:';
   int _seq = 0;
 
+  /// Called after a reminder is added (watchers can wake up).
+  void Function()? onAdd;
+
   Future<void> add(String when, String text) async {
     final key = '$prefix${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
     await store.remember(key, jsonEncode({'when': when, 'text': text}));
+    onAdd?.call();
   }
 
   Future<List<({String key, String when, String text})>> pending() async {
