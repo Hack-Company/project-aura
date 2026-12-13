@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
@@ -177,22 +178,69 @@ class PcFeatures {
     } catch (_) {}
     if (out.length < 3) {
       try {
+        final r = await _http
+            .get(
+              Uri.https('www.bing.com', '/search', {
+                'q': q,
+                'setlang': 'it',
+                'cc': 'IT',
+              }),
+              headers: _agent,
+            )
+            .timeout(const Duration(seconds: 15));
+        final seen = {for (final h in out) h.url};
+        out.addAll(parseBing(r.body).where((h) => seen.add(h.url)));
+      } catch (_) {}
+    }
+    if (out.length < 3) {
+      // Wikipedia's full-text search, always reachable.
+      try {
         final r = await _http.get(
           Uri.https('it.wikipedia.org', '/w/api.php', {
-            'action': 'opensearch',
-            'search': q,
-            'limit': '3',
+            'action': 'query',
+            'list': 'search',
+            'srsearch': q,
+            'srlimit': '4',
             'format': 'json',
           }),
           headers: _agent,
         );
-        final j = RegExp(
-          r'"(https://it\.wikipedia\.org/wiki/[^"]+)"',
-        ).allMatches(r.body).map((m) => m.group(1)!);
-        for (final u in j) {
-          out.add((title: Uri.decodeComponent(u.split('/').last), url: u));
+        final hits = (jsonDecode(r.body) as Map)['query']?['search'] as List?;
+        for (final h in hits ?? const []) {
+          final t = '${(h as Map)['title']}';
+          out.add((
+            title: t,
+            url:
+                'https://it.wikipedia.org/wiki/${Uri.encodeComponent(t.replaceAll(' ', '_'))}',
+          ));
         }
       } catch (_) {}
+    }
+    return out;
+  }
+
+  static List<WebHit> parseBing(String html) {
+    final out = <WebHit>[];
+    for (final m in RegExp(
+      r'<li class="b_algo"[^>]*>.*?<h2[^>]*>\s*<a[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>',
+      dotAll: true,
+    ).allMatches(html)) {
+      var url = m.group(1)!.replaceAll('&amp;', '&');
+      // Bing's own redirect: the target is base64 in "u=a1...".
+      final u = RegExp(r'[?&]u=a1([^&]+)').firstMatch(url);
+      if (url.contains('bing.com/ck/') && u != null) {
+        try {
+          var b = u.group(1)!.replaceAll('-', '+').replaceAll('_', '/');
+          while (b.length % 4 != 0) {
+            b += '=';
+          }
+          url = utf8.decode(base64.decode(b));
+        } catch (_) {
+          continue;
+        }
+      }
+      out.add((title: PcTools.htmlToText(m.group(2)!), url: url));
+      if (out.length >= 8) break;
     }
     return out;
   }

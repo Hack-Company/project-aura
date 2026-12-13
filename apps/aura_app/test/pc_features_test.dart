@@ -157,4 +157,17 @@ void main() {
     expect(hits.single.url, 'https://www.esempio.it/batterie');
     expect(hits.single.title, 'Batterie al sodio');
   });
+
+  test('web results from the Bing page, redirects unwrapped', () {
+    final target = base64Url
+        .encode(utf8.encode('https://www.esempio.it/sodio'))
+        .replaceAll('=', '');
+    final html =
+        '<li class="b_algo" data-id=""><div><h2 class="x"><a target="_blank" '
+        'href="https://www.bing.com/ck/a?!&amp;&amp;p=abc&amp;u=a1$target&amp;ntb=1">'
+        'Batterie al <strong>sodio</strong></a></h2></div></li>';
+    final hits = PcFeatures.parseBing(html);
+    expect(hits.single.url, 'https://www.esempio.it/sodio');
+    expect(hits.single.title, 'Batterie al sodio');
+  });
 }
