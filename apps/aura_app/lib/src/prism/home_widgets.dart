@@ -114,6 +114,78 @@ String _hm(DateTime t) =>
 
 const _muted = TextStyle(color: Colors.white60, height: 1.4);
 
+const _wd = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
+
+/// "domani", or "mar 15/12".
+String _day(DateTime t) {
+  final now = DateTime.now();
+  final d = DateTime(t.year, t.month, t.day);
+  final today = DateTime(now.year, now.month, now.day);
+  if (d.difference(today).inDays == 1) return 'domani';
+  return '${_wd[t.weekday - 1]} ${t.day}/${t.month}';
+}
+
+/// Asks the user's town and saves it for the weather.
+Future<void> askTown(BuildContext context, Dashboard d) async {
+  final field = TextEditingController(text: d.town ?? '');
+  String? error;
+  var busy = false;
+  await showDialog<void>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) {
+        Future<void> save() async {
+          final name = field.text.trim();
+          if (name.isEmpty || busy) return;
+          setState(() => busy = true);
+          String? out;
+          try {
+            out = await d.setTown(name);
+          } catch (_) {
+            out = 'Non riesco a cercare la città ora: controlla la rete.';
+          }
+          if (!context.mounted) return;
+          if (out == null) {
+            Navigator.pop(context);
+          } else {
+            setState(() {
+              busy = false;
+              error = out;
+            });
+          }
+        }
+
+        return AlertDialog(
+          title: const Text('La tua città'),
+          content: TextField(
+            key: const Key('weather-town-field'),
+            controller: field,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            decoration: InputDecoration(
+              hintText: 'Per esempio Riccione',
+              errorText: error,
+            ),
+            onSubmitted: (_) => save(),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Annulla'),
+            ),
+            FilledButton(
+              key: const Key('weather-town-save'),
+              onPressed: busy ? null : save,
+              child: Text(busy ? 'Cerco…' : 'Salva'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  field.dispose();
+}
+
 /// The built-in widgets, in their default order.
 List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
   AuraWidgetSpec(
@@ -131,15 +203,33 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
     description: 'Tempo di oggi e di domani nella tua città.',
     icon: Icons.wb_sunny_outlined,
     side: WidgetSide.left,
-    build: (c, d, p) => GlassPanel(
-      palette: p,
-      label: d.town == null ? 'Meteo' : 'Meteo · ${d.town}',
-      child: d.weatherText == null
-          ? const Text(
-              'Dimmi in che città sei, o impostala in Collegamenti.',
-              style: _muted,
-            )
-          : Text(d.weatherText!, style: const TextStyle(height: 1.4)),
+    build: (c, d, p) => Tooltip(
+      message: 'Cambia città',
+      child: InkWell(
+        key: const Key('weather-town'),
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => askTown(c, d),
+        child: GlassPanel(
+          palette: p,
+          label: d.town == null ? 'Meteo' : 'Meteo · ${d.town}',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (d.weatherText != null)
+                Text(d.weatherText!, style: const TextStyle(height: 1.4)),
+              if (d.weatherError != null)
+                Text(d.weatherError!, style: _muted)
+              else if (d.weatherText == null)
+                Text(
+                  d.town == null
+                      ? 'Tocca qui per scegliere la tua città.'
+                      : 'Carico il meteo…',
+                  style: _muted,
+                ),
+            ],
+          ),
+        ),
+      ),
     ),
   ),
   AuraWidgetSpec(
@@ -152,12 +242,26 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
       palette: p,
       label: 'Oggi',
       child: d.agenda.isEmpty
-          ? Text(
-              d.calendar == null
-                  ? 'Calendario non disponibile qui.'
-                  : 'Nessun impegno oggi (o calendario da collegare in '
-                        'Impostazioni › Collegamenti).',
-              style: _muted,
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  d.calendar == null
+                      ? 'Calendario non disponibile qui.'
+                      : d.nextEvent != null
+                      ? 'Nessun impegno oggi. Il prossimo:'
+                      : 'Nessun impegno oggi (o calendario da collegare in '
+                            'Impostazioni › Collegamenti).',
+                  style: _muted,
+                ),
+                if (d.nextEvent case final e?)
+                  PanelRow(
+                    e.allDay
+                        ? _day(e.start)
+                        : '${_day(e.start)} ${_hm(e.start)}',
+                    e.title,
+                  ),
+              ],
             )
           : Column(
               children: [

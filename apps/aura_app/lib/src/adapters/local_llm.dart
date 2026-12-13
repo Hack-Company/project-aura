@@ -489,13 +489,14 @@ class LocalLlmClient implements LlmClient {
       // the result, so it cannot answer by guessing.
       final c = clear;
       var first = 0;
-      if (c != null && _nothingToFill(c, lastUser.text)) {
+      final args = c == null ? null : directArgs(c, lastUser.text);
+      if (c != null && args != null) {
         await runCalls([
           LlamaToolCallContent(
             id: 'aura-0',
             name: c.name,
-            arguments: const {},
-            rawJson: '{}',
+            arguments: args,
+            rawJson: jsonEncode(args),
           ),
         ]);
         first = 1;
@@ -719,15 +720,59 @@ const _toolHints = <String, List<String>>{
   ],
 };
 
-/// [tool] needs nothing from the sentence: no required value, and no place
-/// named ("che tempo fa a Roma" needs the town, "che tempo fa" does not).
-bool _nothingToFill(AuraTool tool, String text) {
+/// The input of [tool] when the sentence holds all of it, so the action
+/// runs without the model filling it in (small models mangle names:
+/// "Riccione" came out as "Ricci"). Null when the model must fill it.
+/// "che tempo fa" -> {}, "meteo per riccione" -> {citta: Riccione}.
+Map<String, Object?>? directArgs(AuraTool tool, String text) {
   if (((tool.inputSchema['required'] as List?) ?? const []).isNotEmpty) {
-    return false;
+    return null;
   }
   final props = (tool.inputSchema['properties'] as Map?) ?? const {};
-  return props.isEmpty ||
-      !RegExp(r'(^|\s)(a|ad|in|per|su)\s+\p{Lu}', unicode: true).hasMatch(text);
+  if (props.isEmpty) return const {};
+  final place = placeIn(text);
+  if (place == null) return const {};
+  if (props.length == 1 && props.containsKey('citta')) {
+    return {'citta': place};
+  }
+  return null;
+}
+
+const _preps = {'a', 'ad', 'in', 'per', 'su', 'di', 'da'};
+
+const _notPlaces = {
+  'oggi', 'domani', 'dopodomani', 'stasera', 'stanotte', 'stamattina', //
+  'adesso', 'ora', 'subito', 'il', 'lo', 'la', 'questo', 'questa',
+  'weekend', 'fine', 'settimana', 'prossima', 'prossimo', 'pomeriggio',
+  'sera', 'mattina', 'favore', 'piacere', 'me', 'te', 'noi', 'casa',
+};
+
+/// The place named after "a/ad/in/per/su/di" ("meteo per riccione domani"
+/// -> "Riccione"), any case; null when there is none.
+String? placeIn(String text) {
+  final m = RegExp(
+    r"(?:^|\s)(?:a|ad|in|per|su|di|da)\s+([\p{L}'][\p{L}' -]*)",
+    caseSensitive: false,
+    unicode: true,
+  ).allMatches(text.trim().replaceAll(RegExp(r'[?!.,;]+$'), ''));
+  for (final x in m.toList().reversed) {
+    var words = x.group(1)!.trim().split(RegExp(r'\s+'));
+    // "di oggi a roma": the place follows the last preposition.
+    final cut = words.lastIndexWhere(_preps.contains);
+    if (cut >= 0) words = words.sublist(cut + 1);
+    while (words.isNotEmpty && _notPlaces.contains(words.last.toLowerCase())) {
+      words.removeLast();
+    }
+    if (words.isEmpty || _notPlaces.contains(words.first.toLowerCase())) {
+      continue;
+    }
+    if (words.length > 3) continue;
+    return [
+      for (final w in words)
+        w.isEmpty ? w : w[0].toUpperCase() + w.substring(1),
+    ].join(' ');
+  }
+  return null;
 }
 
 /// The tools [text] hints at, at most [max]; with no hint, none.
@@ -740,9 +785,7 @@ List<AuraTool> withPreferred(
   int max,
 ) {
   if (preferred.isEmpty) return picked;
-  final first = [
-    for (final n in preferred) ...all.where((t) => t.name == n),
-  ];
+  final first = [for (final n in preferred) ...all.where((t) => t.name == n)];
   return [
     ...first,
     ...picked.where((t) => !preferred.contains(t.name)),
@@ -775,7 +818,10 @@ List<(int, AuraTool)> scoreTools(List<AuraTool> tools, String text) {
             .where((w) => w.length >= 6)
             .map((w) => w.substring(0, 5))
             .toList();
-    final score = hints.where(t.contains).length;
+    // The action named outright ("il meteo di Riccione") weighs more than
+    // a generic hint ("cerca").
+    final named = !tool.name.contains('_') && t.contains(tool.name) ? 2 : 0;
+    final score = hints.where(t.contains).length + named;
     if (score > 0) scored.add((score, tool));
   }
   scored.sort((a, b) => b.$1.compareTo(a.$1));

@@ -3,6 +3,7 @@
 /// once. No key, no account.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:aura_core/aura_core.dart';
@@ -15,9 +16,12 @@ class Weather {
 
   final http.Client _http;
 
+  /// Fires when the user's town changes, so the home widget updates now.
+  static final townChanged = StreamController<void>.broadcast();
+
   static const name = 'meteo';
   static const _agent = {
-    'User-Agent': 'AuraOS/0.8 github.com/Hack-Company/project-aura',
+    'User-Agent': 'AuraOS/0.9 github.com/Hack-Company/project-aura',
   };
 
   Future<Map<String, String>?> _find(String town) async {
@@ -45,6 +49,7 @@ class Weather {
     final place = await _find(town);
     if (place == null) return 'Non trovo "$town".';
     await Connections.write(name, place);
+    townChanged.add(null);
     return 'Meteo per ${place['citta']}.';
   }
 
@@ -83,7 +88,7 @@ class Weather {
     final c = asked.isEmpty ? await Connections.read(name) : await _find(asked);
     if (c == null) {
       return asked.isEmpty
-          ? 'non so in che città sei: dimmelo in Impostazioni › Collegamenti'
+          ? 'non so in che città sei: sceglila toccando il widget Meteo o in Impostazioni › Collegamenti'
           : 'non trovo "$asked"';
     }
     final r = await _http.get(
@@ -108,8 +113,9 @@ class Weather {
       if (at.isAfter(endOfDay)) break;
       final data = s['data'] as Map;
       temps.add(
-        ((data['instant'] as Map)['details'] as Map)['air_temperature']
-            as double,
+        // Whole degrees come as JSON integers ("2", not "2.0").
+        (((data['instant'] as Map)['details'] as Map)['air_temperature'] as num)
+            .toDouble(),
       );
       final code =
           ((data['next_1_hours'] ?? data['next_6_hours'])
