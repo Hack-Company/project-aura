@@ -5,14 +5,17 @@ import 'package:aura_core/aura_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'adapters/local_llm.dart';
+import 'adapters/sys_load_stub.dart'
+    if (dart.library.ffi) 'adapters/sys_load.dart';
 
 import 'services.dart' show thermalStatus;
 
 /// CPU time of this process and of its busiest threads, read from /proc
-/// (Linux and Android only).
+/// (Linux and Android); on Windows the process total from the system.
 class CpuSampler {
   ({int total, Map<String, int> threads})? _last;
   DateTime? _at;
+  double? _lastWin;
 
   static int _ticks(String stat) {
     // Fields after "(name)": utime and stime are the 12th and 13th.
@@ -37,8 +40,18 @@ class CpuSampler {
   /// Percent of one core used since the previous call (100 = one full
   /// core), and the five busiest threads. Null the first time.
   ({double total, List<(String, double)> top})? sample() {
-    if (!Platform.isAndroid && !Platform.isLinux) return null;
     final now = DateTime.now();
+    if (Platform.isWindows) {
+      final cur = SysLoad.instance.processCpuSeconds();
+      final last = _lastWin, at = _at;
+      _lastWin = cur;
+      _at = now;
+      if (cur == null || last == null || at == null) return null;
+      final secs = now.difference(at).inMilliseconds / 1000;
+      if (secs <= 0) return null;
+      return (total: (cur - last) / secs * 100, top: const []);
+    }
+    if (!Platform.isAndroid && !Platform.isLinux) return null;
     final cur = _read();
     final last = _last;
     final at = _at;
@@ -71,6 +84,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   Timer? _timer;
   ({double total, List<(String, double)> top})? _usage;
   int? _heat;
+  SysSample? _sys;
 
   @override
   void initState() {
@@ -81,11 +95,13 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
 
   Future<void> _tick() async {
     final u = _cpu.sample();
-    final h = await thermalStatus();
+    final h = Platform.isAndroid ? await thermalStatus() : null;
+    final sys = Platform.isWindows ? SysLoad.instance.sample() : null;
     if (mounted) {
       setState(() {
         _usage = u ?? _usage;
         _heat = h;
+        _sys = sys ?? _sys;
       });
     }
   }
@@ -111,7 +127,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           Text('Ultima domanda', style: title),
           const SizedBox(height: 8),
           if (marks.isEmpty)
-            const Text('Ancora nessuna: chiamami e fammi una domanda.'),
+            const Text('Ancora nessuna: chiamami o scrivimi una domanda.'),
           for (var i = 0; i < marks.length; i++)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 2),
@@ -148,16 +164,25 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
             'Cervello: ${LocalLlmClient.status}',
             key: const Key('diag-brain'),
           ),
-          Text(
-            'Temperatura secondo Android: ${switch (_heat) {
-              null => '…',
-              0 => 'normale',
-              1 => 'tiepido',
-              2 => 'caldo',
-              3 => 'molto caldo',
-              _ => 'critico',
-            }}${_heat == null ? '' : ' ($_heat)'}',
-          ),
+          if (Platform.isWindows && _sys != null)
+            Text(
+              'Processore del PC (tutte le app): '
+              '${_sys!.cpu.toStringAsFixed(0)}%, memoria '
+              '${_sys!.ramUsedGb.toStringAsFixed(1)} / '
+              '${_sys!.ramTotalGb.toStringAsFixed(0)} GB',
+              key: const Key('diag-pc'),
+            ),
+          if (Platform.isAndroid)
+            Text(
+              'Temperatura secondo Android: ${switch (_heat) {
+                null => '…',
+                0 => 'normale',
+                1 => 'tiepido',
+                2 => 'caldo',
+                3 => 'molto caldo',
+                _ => 'critico',
+              }}${_heat == null ? '' : ' ($_heat)'}',
+            ),
           if (u != null && u.top.isNotEmpty) ...[
             const SizedBox(height: 12),
             const Text('Parti più impegnate:'),

@@ -94,6 +94,24 @@ typedef _HwndN = IntPtr Function();
 typedef _Hwnd = int Function();
 typedef _TextN = Int32 Function(IntPtr, Pointer<Utf16>, Int32);
 typedef _Text = int Function(int, Pointer<Utf16>, int);
+typedef _ProcTimesN =
+    Int32 Function(
+      IntPtr,
+      Pointer<_FileTime>,
+      Pointer<_FileTime>,
+      Pointer<_FileTime>,
+      Pointer<_FileTime>,
+    );
+typedef _ProcTimes =
+    int Function(
+      int,
+      Pointer<_FileTime>,
+      Pointer<_FileTime>,
+      Pointer<_FileTime>,
+      Pointer<_FileTime>,
+    );
+typedef _CurProcN = IntPtr Function();
+typedef _CurProc = int Function();
 typedef _SeqN = Uint32 Function();
 typedef _Seq = int Function();
 
@@ -112,6 +130,8 @@ class SysLoad {
   _Hwnd? _fg;
   _Text? _title;
   _Seq? _clipSeq;
+  _ProcTimes? _procTimes;
+  _CurProc? _curProc;
   bool _bound = false;
 
   void _bind() {
@@ -129,6 +149,8 @@ class SysLoad {
       _fg = u.lookupFunction<_HwndN, _Hwnd>('GetForegroundWindow');
       _title = u.lookupFunction<_TextN, _Text>('GetWindowTextW');
       _clipSeq = u.lookupFunction<_SeqN, _Seq>('GetClipboardSequenceNumber');
+      _procTimes = k.lookupFunction<_ProcTimesN, _ProcTimes>('GetProcessTimes');
+      _curProc = k.lookupFunction<_CurProcN, _CurProc>('GetCurrentProcess');
     } catch (_) {
       _times = null;
     }
@@ -145,6 +167,21 @@ class SysLoad {
       final buf = arena<Uint16>(512).cast<Utf16>();
       final n = title(h, buf, 512);
       return n <= 0 ? '' : buf.toDartString(length: n);
+    });
+  }
+
+  /// CPU time this app has used so far (all its threads), in seconds;
+  /// null where unknown (then read /proc on Linux and Android).
+  double? processCpuSeconds() {
+    _bind();
+    final times = _procTimes, cur = _curProc;
+    if (times == null || cur == null) return null;
+    return using((arena) {
+      final c = arena<_FileTime>(), e = arena<_FileTime>();
+      final k = arena<_FileTime>(), u = arena<_FileTime>();
+      if (times(cur(), c, e, k, u) == 0) return null;
+      int v(_FileTime f) => (f.high << 32) | f.low;
+      return (v(k.ref) + v(u.ref)) / 1e7; // 100 ns units
     });
   }
 

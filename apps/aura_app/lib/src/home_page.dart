@@ -121,6 +121,7 @@ class _HomePageState extends State<HomePage> {
       )
       ..add(
         _brain.outputs.listen((o) {
+          if (_newTurn && !o.proactive) voiceTrace.mark('prima frase');
           setState(() => _addOutput(o));
           _followChat();
         }),
@@ -191,7 +192,10 @@ class _HomePageState extends State<HomePage> {
     setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
     _followChat();
     await widget.services.voice?.endConversation();
+    // Typed questions are timed too ("Tempi e consumi").
+    voiceTrace.start('domanda scritta');
     await _brain.handleUtterance(text);
+    voiceTrace.mark('risposta completa');
   }
 
   @override

@@ -706,6 +706,7 @@ const _toolHints = <String, List<String>>{
   ],
   'meteo': [
     'meteo',
+    'previsioni',
     'tempo fa',
     'che tempo',
     'piove',

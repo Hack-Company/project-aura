@@ -98,7 +98,9 @@ class Weather {
       }),
       headers: _agent,
     );
-    if (r.statusCode != 200) return 'meteo non disponibile ora';
+    if (r.statusCode != 200) {
+      return 'meteo non disponibile ora (servizio meteo: errore ${r.statusCode})';
+    }
     return summarize(c['citta']!, jsonDecode(r.body) as Map);
   }
 

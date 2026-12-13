@@ -85,12 +85,17 @@ class Dashboard extends ChangeNotifier {
       text = await weather!.forecast().timeout(const Duration(seconds: 20));
     } catch (e) {
       debugPrint('Meteo: $e');
-      text = 'meteo non disponibile ora';
+      text = 'meteo non disponibile ora ($e)';
     }
     if (text.startsWith('meteo non disponibile') ||
         text.contains('previsioni non disponibili')) {
       // Keep the last good forecast; try again soon instead of in 30 min.
-      weatherError = 'Meteo non raggiungibile ora, riprovo tra poco.';
+      // The reason stays visible: it tells what to fix.
+      final why = RegExp(r'\((.+)\)$').firstMatch(text)?.group(1);
+      weatherError =
+          'Meteo non raggiungibile ora, riprovo tra poco.'
+          '${why == null ? '' : '\n$why'}';
+      debugPrint('Meteo: $text');
       _weatherRetry = Timer(const Duration(minutes: 2), () => _safe(_weather));
     } else {
       weatherText = text;
