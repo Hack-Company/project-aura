@@ -1,0 +1,119 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'look_palette.dart';
+
+/// A glass panel of the home dashboard: no blur (it would be redone at
+/// every frame of the scene behind), just a tinted fill and a lit edge.
+class GlassPanel extends StatelessWidget {
+  const GlassPanel({
+    super.key,
+    required this.palette,
+    required this.label,
+    required this.child,
+  });
+
+  final LookPalette palette;
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
+      decoration: BoxDecoration(
+        color: palette.panel,
+        border: Border.all(color: palette.edge),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label.toUpperCase(),
+            style: const TextStyle(
+              fontSize: 11,
+              letterSpacing: 3,
+              color: Colors.white54,
+            ),
+          ),
+          const SizedBox(height: 10),
+          DefaultTextStyle.merge(
+            style: const TextStyle(fontSize: 14),
+            child: child,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class PanelRow extends StatelessWidget {
+  const PanelRow(this.left, this.right, {super.key});
+  final String left, right;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0x14FFFFFF))),
+      ),
+      child: Row(
+        children: [
+          Flexible(child: Text(left, overflow: TextOverflow.ellipsis)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              right,
+              textAlign: TextAlign.right,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class PanelBar extends StatelessWidget {
+  const PanelBar(this.label, this.value, {super.key, required this.palette});
+  final String label;
+  final double value;
+  final LookPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 13)),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: SizedBox(
+              height: 6,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  const ColoredBox(color: Color(0x14FFFFFF)),
+                  FractionallySizedBox(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: value.clamp(0.0, 1.0),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(gradient: palette.gradient),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

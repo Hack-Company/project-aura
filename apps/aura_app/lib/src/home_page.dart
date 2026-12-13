@@ -5,8 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'prism/aura_stage.dart';
-import 'prism/dashboard.dart';
+import 'prism/home_widgets.dart';
 import 'prism/look_palette.dart';
+import 'prism/widgets_page.dart';
 import 'privacy_page.dart';
 import 'settings_page.dart';
 import 'services.dart';
@@ -20,6 +21,63 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  late final List<AuraWidgetSpec> _specs = builtInWidgets(
+    desktop: widget.services.dashboard.pc != null,
+  );
+  late final _layout = ValueNotifier(WidgetLayout.defaults(_specs));
+
+  Future<void> _loadWidgets() async {
+    _layout.value = await WidgetLayout.load(widget.services.memory, _specs);
+  }
+
+  Widget _widgetColumn(WidgetSide side, LookPalette p) =>
+      ValueListenableBuilder<WidgetLayout>(
+        valueListenable: _layout,
+        builder: (context, layout, _) => AnimatedBuilder(
+          animation: widget.services.dashboard,
+          builder: (context, _) => Column(
+            children: [
+              for (final w in layout.shown(_specs, side))
+                KeyedSubtree(
+                  key: Key('home-widget-${w.id}'),
+                  child: w.build(context, widget.services.dashboard, p),
+                ),
+            ],
+          ),
+        ),
+      );
+
+  /// Narrow screens (phone, small window): the widgets in a strip.
+  Widget _widgetStrip(LookPalette p) => ValueListenableBuilder<WidgetLayout>(
+    valueListenable: _layout,
+    builder: (context, layout, _) {
+      final shown = layout.shown(_specs, null);
+      if (shown.isEmpty) return const SizedBox.shrink();
+      return SizedBox(
+        height: 170,
+        child: AnimatedBuilder(
+          animation: widget.services.dashboard,
+          builder: (context, _) => ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            children: [
+              for (final w in shown)
+                SizedBox(
+                  key: Key('home-widget-${w.id}'),
+                  width: 260,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: SingleChildScrollView(
+                      child: w.build(context, widget.services.dashboard, p),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
   final _scroll = ScrollController();
@@ -44,6 +102,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    _loadWidgets();
     _subs
       ..add(
         _brain.phases.listen(
@@ -80,6 +139,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _layout.dispose();
     for (final s in _subs) {
       s.cancel();
     }
@@ -198,12 +258,7 @@ class _HomePageState extends State<HomePage> {
           width: side,
           bottom: 24,
           child: SingleChildScrollView(
-            child: AnimatedBuilder(
-              animation: widget.services.dashboard,
-              builder: (context, _) => Column(
-                children: _leftPanels(widget.services.dashboard, palette),
-              ),
-            ),
+            child: _widgetColumn(WidgetSide.left, palette),
           ),
         ),
         Positioned(
@@ -212,12 +267,7 @@ class _HomePageState extends State<HomePage> {
           width: side,
           bottom: 24,
           child: SingleChildScrollView(
-            child: AnimatedBuilder(
-              animation: widget.services.dashboard,
-              builder: (context, _) => Column(
-                children: _rightPanels(widget.services.dashboard, palette),
-              ),
-            ),
+            child: _widgetColumn(WidgetSide.right, palette),
           ),
         ),
         Positioned(
@@ -241,6 +291,7 @@ class _HomePageState extends State<HomePage> {
         children: [
           _header(context, palette, look),
           SizedBox(height: box.maxHeight * 0.30),
+          if (box.maxHeight >= 560) _widgetStrip(palette),
           Expanded(child: _chat(palette)),
         ],
       ),
@@ -251,7 +302,7 @@ class _HomePageState extends State<HomePage> {
     final services = widget.services;
     return Row(
       children: [
-        const SizedBox(width: 160),
+        const SizedBox(width: 200),
         Expanded(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -298,7 +349,7 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         SizedBox(
-          width: 160,
+          width: 200,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
@@ -317,6 +368,20 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
+              IconButton(
+                key: const Key('widgets'),
+                tooltip: 'Widget',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => WidgetsPage(
+                      store: services.memory,
+                      specs: _specs,
+                      layout: _layout,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.dashboard_customize_outlined),
+              ),
               IconButton(
                 key: const Key('settings'),
                 tooltip: 'Impostazioni',
@@ -358,86 +423,6 @@ class _HomePageState extends State<HomePage> {
         ),
       ],
     );
-  }
-
-  static String _hm(DateTime t) =>
-      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-
-  List<Widget> _leftPanels(Dashboard d, LookPalette p) => [
-    if (d.weatherText != null)
-      GlassPanel(
-        palette: p,
-        label: d.town == null ? 'Meteo' : 'Meteo · ${d.town}',
-        child: Text(d.weatherText!, style: const TextStyle(height: 1.4)),
-      ),
-    if (d.agenda.isNotEmpty)
-      GlassPanel(
-        palette: p,
-        label: 'Oggi',
-        child: Column(
-          children: [
-            for (final e in d.agenda.take(5))
-              PanelRow(e.allDay ? 'tutto il giorno' : _hm(e.start), e.title),
-          ],
-        ),
-      ),
-    if (d.unread.isNotEmpty)
-      GlassPanel(
-        palette: p,
-        label: 'Email',
-        child: Column(
-          children: [
-            for (final m in d.unread.take(4)) PanelRow(m.from, m.subject),
-          ],
-        ),
-      ),
-  ];
-
-  List<Widget> _rightPanels(Dashboard d, LookPalette p) {
-    final s = d.sys;
-    return [
-      GlassPanel(
-        palette: p,
-        label: 'Computer',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (s != null) ...[
-              PanelBar('Processore ${s.cpu.round()}%', s.cpu / 100, palette: p),
-              if (s.ramTotalGb > 0)
-                PanelBar(
-                  'Memoria ${s.ramUsedGb.toStringAsFixed(1).replaceAll('.', ',')} / ${s.ramTotalGb.round()} GB',
-                  s.ramPercent / 100,
-                  palette: p,
-                ),
-            ],
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                d.brainLine,
-                style: const TextStyle(fontSize: 12, color: Colors.white60),
-              ),
-            ),
-          ],
-        ),
-      ),
-      GlassPanel(
-        palette: p,
-        label: 'Mentre riposavo',
-        child: d.rested.isEmpty
-            ? const Text(
-                'Ancora niente: lavoro su me stessa quando il PC è libero.',
-                style: TextStyle(color: Colors.white60, height: 1.4),
-              )
-            : Column(children: [for (final (a, b) in d.rested) PanelRow(a, b)]),
-      ),
-      if (d.playing != null)
-        GlassPanel(
-          palette: p,
-          label: 'In riproduzione',
-          child: Text(d.playing!, maxLines: 3, overflow: TextOverflow.ellipsis),
-        ),
-    ];
   }
 
   Widget _chat(LookPalette palette) {
@@ -558,122 +543,6 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// A glass panel of the home dashboard: no blur (it would be redone at
-/// every frame of the scene behind), just a tinted fill and a lit edge.
-class GlassPanel extends StatelessWidget {
-  const GlassPanel({
-    super.key,
-    required this.palette,
-    required this.label,
-    required this.child,
-  });
-
-  final LookPalette palette;
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 18),
-      padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
-      decoration: BoxDecoration(
-        color: palette.panel,
-        border: Border.all(color: palette.edge),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label.toUpperCase(),
-            style: const TextStyle(
-              fontSize: 11,
-              letterSpacing: 3,
-              color: Colors.white54,
-            ),
-          ),
-          const SizedBox(height: 10),
-          DefaultTextStyle.merge(
-            style: const TextStyle(fontSize: 14),
-            child: child,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class PanelRow extends StatelessWidget {
-  const PanelRow(this.left, this.right, {super.key});
-  final String left, right;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0x14FFFFFF))),
-      ),
-      child: Row(
-        children: [
-          Flexible(child: Text(left, overflow: TextOverflow.ellipsis)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              right,
-              textAlign: TextAlign.right,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white70),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class PanelBar extends StatelessWidget {
-  const PanelBar(this.label, this.value, {super.key, required this.palette});
-  final String label;
-  final double value;
-  final LookPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 13)),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: SizedBox(
-              height: 6,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  const ColoredBox(color: Color(0x14FFFFFF)),
-                  FractionallySizedBox(
-                    alignment: Alignment.centerLeft,
-                    widthFactor: value.clamp(0.0, 1.0),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(gradient: palette.gradient),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

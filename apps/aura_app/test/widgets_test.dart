@@ -1,0 +1,46 @@
+import 'package:aura_app/main.dart';
+import 'package:aura_app/src/prism/home_widgets.dart';
+import 'package:aura_app/src/services.dart';
+import 'package:aura_core/aura_core.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  testWidgets('home widgets: on, off, side, remembered', (tester) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final services = AuraServices.create(llm: FakeLlm(delay: Duration.zero));
+    await tester.pumpWidget(AuraApp(services: services));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const Key('home-widget-ora')), findsOneWidget);
+    expect(find.byKey(const Key('home-widget-meteo')), findsOneWidget);
+    expect(
+      find.text('Dimmi in che città sei, o impostala in Collegamenti.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('widgets')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('widget-ora')));
+    await tester.pump();
+    await tester.tap(find.text('Dx').at(1)); // meteo to the right
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const Key('home-widget-ora')), findsNothing);
+
+    final saved = await WidgetLayout.load(
+      services.memory,
+      builtInWidgets(desktop: false),
+    );
+    expect(saved.isOn('ora'), isFalse);
+    expect(saved.side['meteo'], WidgetSide.right);
+    expect(
+      saved
+          .shown(builtInWidgets(desktop: false), WidgetSide.right)
+          .map((w) => w.id),
+      containsAllInOrder(['meteo', 'riposo']),
+    );
+  });
+}

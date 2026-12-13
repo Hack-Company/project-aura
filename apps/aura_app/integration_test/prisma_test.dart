@@ -15,6 +15,7 @@ import 'package:aura_app/src/improve/pc_idle_gate.dart';
 import 'package:aura_app/src/services.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -55,6 +56,11 @@ void main() {
         'leggi_ad_alta_voce', 'diario', 'controllo_pc', 'gestisci_finestre',
       ]),
     );
+
+    // --- Home widgets (0.8.1): all on by default, the PC ones included ---
+    for (final id in ['ora', 'meteo', 'oggi', 'email', 'computer', 'riposo']) {
+      expect(find.byKey(Key('home-widget-$id')), findsOneWidget, reason: id);
+    }
 
     // --- The four looks, with their color turned ---
     for (final look in AuraLook.values) {

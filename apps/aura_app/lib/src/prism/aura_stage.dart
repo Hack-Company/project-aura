@@ -201,16 +201,15 @@ class _StagePainter extends CustomPainter {
   // One shader object for the life of the painter: no allocation per frame.
   late final ui.FragmentShader _frag = program.fragmentShader();
 
-  ui.FragmentShader _shader(Size s, Offset c, double scale) =>
-      _frag
-        ..setFloat(0, s.width)
-        ..setFloat(1, s.height)
-        ..setFloat(2, clock.seconds)
-        ..setFloat(3, hue)
-        ..setFloat(4, clock.energy)
-        ..setFloat(5, c.dx)
-        ..setFloat(6, c.dy)
-        ..setFloat(7, scale);
+  ui.FragmentShader _shader(Size s, Offset c, double scale) => _frag
+    ..setFloat(0, s.width)
+    ..setFloat(1, s.height)
+    ..setFloat(2, clock.seconds)
+    ..setFloat(3, hue)
+    ..setFloat(4, clock.energy)
+    ..setFloat(5, c.dx)
+    ..setFloat(6, c.dy)
+    ..setFloat(7, scale);
 
   @override
   void paint(Canvas canvas, Size size) {
