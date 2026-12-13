@@ -105,17 +105,17 @@ class TidyFiles {
       ? '${(b / (1 << 30)).toStringAsFixed(1)} GB'
       : '${(b / (1 << 20)).toStringAsFixed(0)} MB';
 
-  /// Fingerprint of the whole content (FNV-1a 64), streamed.
-  static Future<int> _hash(File f) async {
-    // 64-bit wrap-around multiplication (native ints).
-    var h = -3750763034362895579; // 0xcbf29ce484222325
+  /// Fingerprint of the whole content: two 32-bit FNV-1a hashes with
+  /// different seeds (64 bits in all; literals stay web-safe).
+  static Future<String> _hash(File f) async {
+    var a = 0x811c9dc5, b = 0x01000193;
     await for (final chunk in f.openRead()) {
-      for (final b in chunk) {
-        h ^= b;
-        h *= 0x100000001b3;
+      for (final x in chunk) {
+        a = ((a ^ x) * 0x01000193) & 0xFFFFFFFF;
+        b = ((b ^ x) * 0x01000193) & 0xFFFFFFFF;
       }
     }
-    return h;
+    return '$a-$b';
   }
 
   /// Groups of identical files (same size and content), oldest first.
@@ -128,7 +128,7 @@ class TidyFiles {
     }
     final groups = <List<File>>[];
     for (final same in bySize.values.where((l) => l.length > 1)) {
-      final byHash = <int, List<File>>{};
+      final byHash = <String, List<File>>{};
       for (final f in same) {
         byHash.putIfAbsent(await _hash(f), () => []).add(f);
       }
