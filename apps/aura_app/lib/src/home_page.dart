@@ -300,128 +300,138 @@ class _HomePageState extends State<HomePage> {
 
   Widget _header(BuildContext context, LookPalette palette, AuraLook look) {
     final services = widget.services;
-    return Row(
+    final title = Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        const SizedBox(width: 200),
-        Expanded(
-          child: Column(
+        ShaderMask(
+          shaderCallback: (r) => palette.gradient.createShader(r),
+          child: const Text(
+            'AURA',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 28,
+              letterSpacing: 16,
+              fontWeight: FontWeight.w300,
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${look.label} · ${_phaseLabels[_phase]}'.toUpperCase(),
+          style: const TextStyle(
+            color: Colors.white54,
+            fontSize: 11,
+            letterSpacing: 4,
+          ),
+        ),
+        if (_phase == AuraPhase.listening && _partial.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              '“$_partial”',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ),
+        if (services.demoMode)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text(
+              'modalità demo',
+              style: TextStyle(color: Colors.white54),
+            ),
+          ),
+      ],
+    );
+    final buttons = Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        if (services.voice != null)
+          ValueListenableBuilder<bool>(
+            valueListenable: services.micMuted,
+            builder: (context, muted, _) => IconButton(
+              key: const Key('mute'),
+              tooltip: muted ? 'Riattiva il microfono' : 'Muta il microfono',
+              onPressed: () => services.setMicMuted(!muted),
+              icon: Icon(
+                muted ? Icons.mic_off : Icons.mic_none,
+                color: muted ? Colors.redAccent : null,
+              ),
+            ),
+          ),
+        IconButton(
+          key: const Key('widgets'),
+          tooltip: 'Widget',
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => WidgetsPage(
+                store: services.memory,
+                specs: _specs,
+                layout: _layout,
+              ),
+            ),
+          ),
+          icon: const Icon(Icons.dashboard_customize_outlined),
+        ),
+        IconButton(
+          key: const Key('settings'),
+          tooltip: 'Impostazioni',
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => SettingsPage(
+                brain: _brain,
+                store: services.memory,
+                models: services.models,
+                onVoiceChanged: services.applyVoice,
+                wake: services.wake,
+                onLookChanged: services.setLook,
+                improver: services.improver,
+                homeLink: services.homeLink,
+                idleReason: () => services.idleGate?.lastReason,
+                onConnectionsChanged:
+                    defaultTargetPlatform == TargetPlatform.windows
+                    ? services.restartSources
+                    : null,
+              ),
+            ),
+          ),
+          icon: const Icon(Icons.tune),
+        ),
+        IconButton(
+          key: const Key('privacy'),
+          tooltip: 'I miei dati',
+          onPressed: () => Navigator.of(context)
+              .push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PrivacyPage(store: services.memory),
+                ),
+              )
+              .then((_) => _brain.init()),
+          icon: const Icon(Icons.shield_outlined),
+        ),
+        const SizedBox(width: 8),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        // A phone: the buttons on their own line, so nothing is squeezed.
+        if (box.maxWidth < 600) {
+          return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ShaderMask(
-                shaderCallback: (r) => palette.gradient.createShader(r),
-                child: const Text(
-                  'AURA',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    letterSpacing: 16,
-                    fontWeight: FontWeight.w300,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${look.label} · ${_phaseLabels[_phase]}'.toUpperCase(),
-                style: const TextStyle(
-                  color: Colors.white54,
-                  fontSize: 11,
-                  letterSpacing: 4,
-                ),
-              ),
-              if (_phase == AuraPhase.listening && _partial.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    '“$_partial”',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white70),
-                  ),
-                ),
-              if (services.demoMode)
-                const Padding(
-                  padding: EdgeInsets.only(top: 4),
-                  child: Text(
-                    'modalità demo',
-                    style: TextStyle(color: Colors.white54),
-                  ),
-                ),
+              Align(alignment: Alignment.centerRight, child: buttons),
+              title,
             ],
-          ),
-        ),
-        SizedBox(
-          width: 200,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              if (services.voice != null)
-                ValueListenableBuilder<bool>(
-                  valueListenable: services.micMuted,
-                  builder: (context, muted, _) => IconButton(
-                    key: const Key('mute'),
-                    tooltip: muted
-                        ? 'Riattiva il microfono'
-                        : 'Muta il microfono',
-                    onPressed: () => services.setMicMuted(!muted),
-                    icon: Icon(
-                      muted ? Icons.mic_off : Icons.mic_none,
-                      color: muted ? Colors.redAccent : null,
-                    ),
-                  ),
-                ),
-              IconButton(
-                key: const Key('widgets'),
-                tooltip: 'Widget',
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => WidgetsPage(
-                      store: services.memory,
-                      specs: _specs,
-                      layout: _layout,
-                    ),
-                  ),
-                ),
-                icon: const Icon(Icons.dashboard_customize_outlined),
-              ),
-              IconButton(
-                key: const Key('settings'),
-                tooltip: 'Impostazioni',
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SettingsPage(
-                      brain: _brain,
-                      store: services.memory,
-                      models: services.models,
-                      onVoiceChanged: services.applyVoice,
-                      wake: services.wake,
-                      onLookChanged: services.setLook,
-                      improver: services.improver,
-                      idleReason: () => services.idleGate?.lastReason,
-                      onConnectionsChanged:
-                          defaultTargetPlatform == TargetPlatform.windows
-                          ? services.restartSources
-                          : null,
-                    ),
-                  ),
-                ),
-                icon: const Icon(Icons.tune),
-              ),
-              IconButton(
-                key: const Key('privacy'),
-                tooltip: 'I miei dati',
-                onPressed: () => Navigator.of(context)
-                    .push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => PrivacyPage(store: services.memory),
-                      ),
-                    )
-                    .then((_) => _brain.init()),
-                icon: const Icon(Icons.shield_outlined),
-              ),
-              const SizedBox(width: 8),
-            ],
-          ),
-        ),
-      ],
+          );
+        }
+        return Row(
+          children: [
+            const SizedBox(width: 200),
+            Expanded(child: title),
+            SizedBox(width: 200, child: buttons),
+          ],
+        );
+      },
     );
   }
 

@@ -1,3 +1,5 @@
+import 'adapters/home_link_net.dart';
+import 'home_link_tile.dart';
 import 'dart:async';
 
 import 'package:aura_core/aura_core.dart';
@@ -28,7 +30,11 @@ class SettingsPage extends StatefulWidget {
     this.onLookChanged,
     this.improver,
     this.idleReason,
+    this.homeLink,
   });
+
+  /// PC lends its brain to the phone / phone pairs with the PC.
+  final HomeLinkControl? homeLink;
 
   /// Self-improvement at rest (PC); null hides its switch.
   final SelfImprover? improver;
@@ -218,6 +224,10 @@ class _SettingsPageState extends State<SettingsPage> {
             style: const TextStyle(color: Colors.white60, fontSize: 12),
           ),
         const SizedBox(height: 12),
+      ],
+      if (widget.homeLink != null) ...[
+        HomeLinkTile(control: widget.homeLink!),
+        const SizedBox(height: 16),
       ],
       Text('Cloud (Claude)', style: title),
       const SizedBox(height: 8),

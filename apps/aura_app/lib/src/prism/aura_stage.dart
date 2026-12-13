@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -54,17 +55,25 @@ class _AuraStageState extends State<AuraStage>
   bool _visible = true;
 
   /// Render scale (share of the physical pixels), adapted to raster time.
-  double _res = 0.6;
+  double _res = _phone ? 0.4 : 0.6;
+
+  /// Phones and tablets: smaller GPUs, battery and heat. The scene is
+  /// soft light, so fewer pixels and frames are not visible.
+  static bool get _phone =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   /// Weak graphics (no card, software drawing): fewer frames, so the
   /// app and the PC stay responsive.
   bool _slow = false;
 
   int get _fps => switch (widget.phase) {
-    AuraPhase.idle => _slow ? 8 : 20,
+    AuraPhase.idle => _slow ? 8 : (_phone ? 15 : 20),
     // The local brain shares the graphics card: leave it room.
-    AuraPhase.thinking => _slow ? 8 : 15,
-    AuraPhase.listening || AuraPhase.speaking => _slow ? 12 : 30,
+    AuraPhase.thinking => _slow ? 8 : (_phone ? 12 : 15),
+    AuraPhase.listening ||
+    AuraPhase.speaking => _slow ? 12 : (_phone ? 24 : 30),
   };
 
   static const _minRes = 0.2;

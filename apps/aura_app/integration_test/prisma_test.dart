@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:aura_app/main.dart';
+import 'package:aura_app/src/adapters/home_link_net.dart';
 import 'package:aura_app/src/adapters/sys_load.dart';
 import 'package:aura_app/src/improve/pc_idle_gate.dart';
 import 'package:aura_app/src/services.dart';
@@ -208,6 +209,19 @@ void main() {
     final free = await gate.free();
     print('PC libero per migliorarsi: $free (${gate.lastReason})');
     expect(free || gate.lastReason != null, isTrue);
+
+    // --- Lumen: this PC as the phone's brain (a client on loopback) ---
+    final code = await services.homeLink!.enable!(true);
+    expect(code, isNotNull);
+    final phone = HomeLinkClient(
+      connect: HomeLinkConnector(
+        load: () async => {'code': code!, 'host': '127.0.0.1'},
+        store: (_) async {},
+      ).connect,
+      code: () async => code,
+    );
+    print('Telefono collegato a: ${await phone.probe()}');
+    await services.homeLink!.enable!(false);
 
     await sub.cancel();
     docs.deleteSync(recursive: true);

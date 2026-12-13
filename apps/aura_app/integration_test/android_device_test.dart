@@ -17,6 +17,7 @@ import 'dart:math';
 
 import 'package:aura_app/main.dart';
 import 'package:aura_app/src/adapters/aura_wake_word.dart';
+import 'package:aura_app/src/adapters/home_link_net.dart';
 import 'package:aura_app/src/adapters/kokoro_tts.dart';
 import 'package:aura_app/src/adapters/local_llm.dart';
 import 'package:aura_app/src/adapters/model_store.dart';
@@ -26,6 +27,7 @@ import 'package:aura_app/src/diagnostics_page.dart';
 import 'package:aura_app/src/services.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -275,6 +277,76 @@ void main() {
   // The whole app as the user runs it: real services, light brain, Aura's
   // voice, encrypted memory. Answers must be real (no error lines), the
   // memory must be used, and the UI thread must stay responsive.
+  testWidgets('Lumen: widgets, smooth scene, brain of the PC at home', (
+    t,
+  ) async {
+    final services = await AuraServices.forPlatform();
+    final memory = services.memory;
+    await memory.eraseAll();
+    final settings = (await AuraSettings.load(
+      memory,
+    )).copyWith(onboarded: true, permissionsAsked: true, batteryAsked: true);
+    await settings.save(memory);
+    settings.applyTo(services.brain);
+    await services.brain.init();
+    await t.pumpWidget(AuraApp(services: services));
+    await t.pump(const Duration(seconds: 1));
+    // The widgets, in a strip under the core on a phone.
+    for (final id in ['ora', 'meteo', 'oggi']) {
+      expect(find.byKey(Key('home-widget-$id')), findsOneWidget, reason: id);
+    }
+
+    // The photoreal scene while listening: longest gap between frames.
+    services.brain.setListening(true);
+    var last = DateTime.now();
+    var worst = Duration.zero;
+    final probe = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final now = DateTime.now();
+      if (now.difference(last) > worst) worst = now.difference(last);
+      last = now;
+    });
+    for (var i = 0; i < 180; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    probe.cancel();
+    services.brain.setListening(false);
+    print('Scena sul telefono: pausa più lunga ${worst.inMilliseconds} ms');
+    expect(worst, lessThan(const Duration(milliseconds: 250)));
+
+    // The PC at home (here a server inside the same phone, on loopback):
+    // paired with the code, the phone's brain answers through it, and the
+    // phone's own actions still run on the phone.
+    final code = LinkCipher.newCode();
+    var timerRan = false;
+    final server = HomeLinkServer(
+      HomeLinkHost(
+        brain: () => _HomeBrain(() => timerRan = true),
+        name: 'PC-DI-PROVA',
+      ),
+    );
+    await server.start(code);
+    await HomeLinkNet.save({'code': code, 'host': '127.0.0.1'});
+    final control = services.homeLink!;
+    expect(control.isPc, isFalse);
+    expect(await control.probe!(), 'PC-DI-PROVA');
+    await services.applyVoice(await AuraSettings.load(memory));
+    final said = <String>[];
+    final sub = services.brain.outputs.listen((o) => said.add(o.text));
+    final turn = services.brain.handleUtterance('metti un timer di un minuto');
+    while (!(await turn
+        .then((_) => true)
+        .timeout(const Duration(milliseconds: 50), onTimeout: () => false))) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    print('Risposta via PC di casa: ${said.join(' ')}');
+    expect(said.join(' '), contains('Ci penso io dal PC'));
+    expect(timerRan, isTrue, reason: 'il timer deve partire sul telefono');
+    await sub.cancel();
+    await control.pair!(null);
+    await server.stop();
+    await memory.eraseAll();
+  });
+
   testWidgets('the real app: memory, offline answers, smooth UI', (t) async {
     await _ensure(models, voice);
     await _ensure(models, SpeechModel.offlineBrainLite);
@@ -395,7 +467,10 @@ void main() {
     expect(idle.total, lessThan(35));
     // A timer set as the model would: Aura says it when due.
     final timer = brain.reminders!.tools.firstWhere((x) => x.name == 'timer');
-    expect(await timer.run({'secondi': 1, 'etichetta': 'di prova'}), 'timer avviato');
+    expect(
+      await timer.run({'secondi': 1, 'etichetta': 'di prova'}),
+      'timer avviato',
+    );
     await Future<void>.delayed(const Duration(seconds: 2));
     final before = said.length;
     await brain.tick();
@@ -412,4 +487,20 @@ void main() {
     await sub.cancel();
     await memory.eraseAll();
   }, timeout: const Timeout(Duration(minutes: 20)));
+}
+
+/// The PC's brain in the home-link test: starts the phone's timer through
+/// the link, then answers.
+class _HomeBrain implements LlmClient {
+  _HomeBrain(this.onTimer);
+  final void Function() onTimer;
+  @override
+  Stream<LlmDelta> stream(LlmRequest r) async* {
+    final timer = r.tools.where((t) => t.name == 'timer').firstOrNull;
+    if (timer != null) {
+      final out = await timer.run({'secondi': 60, 'etichetta': 'prova'});
+      if (out == 'timer avviato') onTimer();
+    }
+    yield const LlmDelta('Ci penso io dal PC: timer avviato. ');
+  }
 }

@@ -43,4 +43,33 @@ void main() {
       containsAllInOrder(['meteo', 'riposo']),
     );
   });
+
+  testWidgets('phone: widgets in a strip, header fits', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final services = AuraServices.create(llm: FakeLlm(delay: Duration.zero));
+    await tester.pumpWidget(AuraApp(services: services));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('home-widget-ora')), findsOneWidget);
+    expect(find.byKey(const Key('widgets')), findsOneWidget);
+    expect(find.byKey(const Key('home-widget-computer')), findsNothing);
+  });
+
+  testWidgets('tablet: widgets on the sides', (tester) async {
+    tester.view.physicalSize = const Size(2560, 1600);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    final services = AuraServices.create(llm: FakeLlm(delay: Duration.zero));
+    await tester.pumpWidget(AuraApp(services: services));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    final ora = tester.getCenter(find.byKey(const Key('home-widget-ora')));
+    final riposo = tester.getCenter(
+      find.byKey(const Key('home-widget-riposo')),
+    );
+    expect(ora.dx, lessThan(400));
+    expect(riposo.dx, greaterThan(880));
+  });
 }
