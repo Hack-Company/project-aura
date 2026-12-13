@@ -98,8 +98,8 @@ void main(){vec2 frag=FlutterFragCoord().xy;vec2 uv=sceneUv(frag);
   col+=vec3(1.,.45,.15)*.4*flick/(1.+d*d*3.)*exp(-max(d-1.,0.));}
  vec3 acc=vec3(0.);float tr=1.;
  vec3 oc=ro-vec3(0.,.25,0.);float b=dot(oc,rd),c=dot(oc,oc)-1.75*1.75;float dsc=b*b-c;
- if(dsc>0.){float t0=max(-b-sqrt(dsc),0.),t1=-b+sqrt(dsc);float dt=(t1-t0)/72.;float j=hash(frag);
-  for(int i=0;i<72;i++){vec3 q=ro+rd*(t0+dt*(float(i)+j));float temp,blue;float d=flameD(q,temp,blue);
+ if(dsc>0.){float t0=max(-b-sqrt(dsc),0.),t1=-b+sqrt(dsc);float dt=(t1-t0)/48.;float j=hash(frag);
+  for(int i=0;i<48;i++){vec3 q=ro+rd*(t0+dt*(float(i)+j));float temp,blue;float d=flameD(q,temp,blue);
    vec3 e=bbody(temp)*d+vec3(.15,.35,1.)*blue*1.6;
    acc+=e*tr*dt*4.*flick;tr*=exp(-d*dt*2.5);}}
  col=col*tr+acc;
