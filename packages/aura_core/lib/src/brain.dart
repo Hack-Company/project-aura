@@ -391,6 +391,19 @@ class AuraBrain {
             'Il resto lo scopri usandomi.';
       case LocalIntent.abilities:
         return abilitiesLine();
+      case LocalIntent.voiceLouder || LocalIntent.voiceSofter:
+        final change = onVoiceVolume;
+        if (change == null) return 'Il volume della mia voce si regola dal telefono.';
+        final louder = route.intent == LocalIntent.voiceLouder;
+        final pct = ((await change(louder ? 0.2 : -0.2)) * 100).round();
+        if (louder) {
+          return pct >= 100
+              ? 'Sono già al massimo: più di così urlo.'
+              : 'Alzo la voce, $pct per cento.';
+        }
+        return pct <= 10
+            ? 'Più piano di così sussurro e basta.'
+            : 'Abbasso la voce, $pct per cento.';
       case LocalIntent.recall:
         final facts = await _loadFacts();
         if (facts.isEmpty) return 'Di te so solo che mi parli. Dimmi tu cosa ricordare.';
@@ -402,6 +415,10 @@ class AuraBrain {
         return null;
     }
   }
+
+  /// Changes the loudness of Aura's own voice by a step and returns the
+  /// new level (0.1-1); set by the app, which saves it.
+  Future<double> Function(double step)? onVoiceVolume;
 
   /// What Aura can really do here, from the actions she has: small models
   /// asked "cosa sai fare" list things they cannot do.

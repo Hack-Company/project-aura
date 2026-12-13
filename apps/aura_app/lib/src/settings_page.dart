@@ -45,6 +45,9 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   AuraSettings? _s;
 
+  /// The volume slider while it is being dragged.
+  double? _volumeDraft;
+
   /// The cleverer (slower) brain is chosen on this PC.
   bool _smart = false;
 
@@ -75,7 +78,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _update(AuraSettings s) async {
     final voiceChanged =
-        s.voice != _s?.voice || s.listen != _s?.listen || s.brain != _s?.brain;
+        s.voice != _s?.voice ||
+        s.listen != _s?.listen ||
+        s.brain != _s?.brain ||
+        s.voiceVolume != _s?.voiceVolume;
     // Also after the page is closed (a download that ended later).
     if (mounted) {
       setState(() => _s = s);
@@ -213,6 +219,21 @@ class _SettingsPageState extends State<SettingsPage> {
     if (models == null) return const [];
     final title = Theme.of(context).textTheme.titleSmall;
     return [
+      Text('Volume della mia voce', style: title),
+      Slider(
+        key: const Key('voice-volume'),
+        value: _volumeDraft ?? s.voiceVolume,
+        min: 0.1,
+        divisions: 9,
+        label: '${((_volumeDraft ?? s.voiceVolume) * 100).round()}%',
+        // Applied when the finger lifts: no voice reload at every step.
+        onChanged: (v) => setState(() => _volumeDraft = v),
+        onChangeEnd: (v) async {
+          _volumeDraft = null;
+          await _update((_s ?? s).copyWith(voiceVolume: v));
+        },
+      ),
+      const SizedBox(height: 12),
       Text('Voce', style: title),
       if (!_phone)
         ModelTile(

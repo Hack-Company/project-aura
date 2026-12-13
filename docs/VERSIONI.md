@@ -14,5 +14,6 @@ loro versione.
 | 0.7.0 | Aurora | 2026-12-12 | Solo Windows: memoria automatica, riconoscimento della voce dell'utente, voce più fluida, azioni sul PC (file, finestre, web, email, calendario), visione dello schermo, più iniziativa |
 | 0.7.1 | Aurora | 2026-12-12 | Correzioni: impostazioni a colonne a tutto schermo, download dei modelli che continuano cambiando schermata, notizie vere (Google News), niente avvisi inutili su programmi di sistema, risposte sensate in chat, cervello davvero sulla scheda video (anche in parte), voce neurale Supertonic 3, opzione cervello più intelligente (9B) |
 | 0.7.2 | Aurora | 2026-12-12 | Correzione: il cervello sulla scheda video da 4 GB chiudeva l'app all'avvio; ora parti a rischio protette (se si chiude, al riavvio ripiega da sola) e registro in Documenti\\AuraOS\\aura-log.txt |
+| 0.7.3 | Aurora | 2026-12-13 | Volume della voce di Aura (cursore nelle Impostazioni e a voce: "parla più piano", "alza la tua voce"), indipendente dal volume di Windows |
 
 Prima della 0.5.0 le build avevano solo data e commit.

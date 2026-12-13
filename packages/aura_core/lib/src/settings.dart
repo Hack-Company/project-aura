@@ -68,7 +68,11 @@ class AuraSettings {
     this.muted = const {},
     this.permissionsAsked = false,
     this.batteryAsked = false,
+    this.voiceVolume = 1.0,
   });
+
+  /// Loudness of Aura's own voice, 0.1-1, apart from the system volume.
+  final double voiceVolume;
 
   /// 0 = neutral assistant, 1 = maximum sarcasm.
   final double irony;
@@ -99,6 +103,7 @@ class AuraSettings {
     Set<NotifyCategory>? muted,
     bool? permissionsAsked,
     bool? batteryAsked,
+    double? voiceVolume,
   }) => AuraSettings(
     irony: irony ?? this.irony,
     chattiness: chattiness ?? this.chattiness,
@@ -109,6 +114,7 @@ class AuraSettings {
     muted: muted ?? this.muted,
     permissionsAsked: permissionsAsked ?? this.permissionsAsked,
     batteryAsked: batteryAsked ?? this.batteryAsked,
+    voiceVolume: (voiceVolume ?? this.voiceVolume).clamp(0.1, 1.0),
   );
 
   InterventionPolicy get policy => switch (chattiness) {
@@ -155,6 +161,8 @@ class AuraSettings {
       },
       permissionsAsked: all['${_prefix}permissionsAsked'] == 'true',
       batteryAsked: all['${_prefix}batteryAsked'] == 'true',
+      voiceVolume: (double.tryParse(all['${_prefix}voiceVolume'] ?? '') ?? 1.0)
+          .clamp(0.1, 1.0),
     );
   }
 
@@ -168,5 +176,9 @@ class AuraSettings {
     await store.remember('${_prefix}muted', muted.map((c) => c.name).join(','));
     await store.remember('${_prefix}permissionsAsked', '$permissionsAsked');
     await store.remember('${_prefix}batteryAsked', '$batteryAsked');
+    await store.remember(
+      '${_prefix}voiceVolume',
+      voiceVolume.toStringAsFixed(2),
+    );
   }
 }
