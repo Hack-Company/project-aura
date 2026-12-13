@@ -9,6 +9,7 @@ import 'adapters/aura_wake_word.dart'
 import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
 import 'claude_key_tile.dart';
+import 'prism/look_palette.dart';
 import 'services.dart';
 import 'connections_page.dart';
 import 'diagnostics_page.dart';
@@ -24,7 +25,19 @@ class SettingsPage extends StatefulWidget {
     this.onVoiceChanged,
     this.wake,
     this.onConnectionsChanged,
+    this.onLookChanged,
+    this.improver,
+    this.idleReason,
   });
+
+  /// Self-improvement at rest (PC); null hides its switch.
+  final SelfImprover? improver;
+
+  /// Why the PC is not free for it right now, or null.
+  final String? Function()? idleReason;
+
+  /// Called when the home look or its color changes.
+  final Future<void> Function(AuraLook look, double hue)? onLookChanged;
 
   /// Windows: shows Settings › Collegamenti; called after each change.
   final VoidCallback? onConnectionsChanged;
@@ -48,6 +61,72 @@ class _SettingsPageState extends State<SettingsPage> {
   /// The volume slider while it is being dragged.
   double? _volumeDraft;
 
+  bool? _improveOn;
+  Map<String, int> _improveStats = const {};
+
+  /// The hue slider while it is being dragged.
+  double? _hueDraft;
+
+  Future<void> _setLook(AuraSettings s) async {
+    await _update(s);
+    await widget.onLookChanged?.call(s.look, s.hue);
+  }
+
+  List<Widget> _lookSection(BuildContext context, AuraSettings s) {
+    final title = Theme.of(context).textTheme.titleSmall;
+    final hue = _hueDraft ?? s.hue;
+    final p = LookPalette.of(s.look, hue);
+    return [
+      Text('Tema', style: title),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final l in AuraLook.values)
+            ChoiceChip(
+              key: Key('look-${l.name}'),
+              label: Text(l.label),
+              selected: s.look == l,
+              onSelected: (_) => _setLook((_s ?? s).copyWith(look: l, hue: 0)),
+            ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      Row(
+        children: [
+          Text('Colore', style: title),
+          const Spacer(),
+          Container(
+            width: 64,
+            height: 14,
+            decoration: BoxDecoration(
+              gradient: p.gradient,
+              borderRadius: BorderRadius.circular(7),
+            ),
+          ),
+        ],
+      ),
+      Slider(
+        key: const Key('look-hue'),
+        value: hue,
+        // The scene follows while dragging; saved when the finger lifts.
+        onChanged: (v) {
+          setState(() => _hueDraft = v);
+          widget.onLookChanged?.call(s.look, v);
+        },
+        onChangeEnd: (v) async {
+          _hueDraft = null;
+          await _setLook((_s ?? s).copyWith(hue: v));
+        },
+      ),
+      TextButton(
+        onPressed: () => _setLook((_s ?? s).copyWith(hue: 0)),
+        child: const Text('Colori originali'),
+      ),
+    ];
+  }
+
   /// The cleverer (slower) brain is chosen on this PC.
   bool _smart = false;
 
@@ -67,10 +146,15 @@ class _SettingsPageState extends State<SettingsPage> {
       final s = await AuraSettings.load(widget.store);
       final smart =
           await widget.store.recall(AuraServices.smartBrainKey) == 'true';
+      final imp = widget.improver;
+      final improveOn = imp == null ? null : await imp.enabled;
+      final stats = imp == null ? const <String, int>{} : await imp.stats();
       if (mounted) {
         setState(() {
           _s = s;
           _smart = smart;
+          _improveOn = improveOn;
+          _improveStats = stats;
         });
       }
     }();
@@ -101,7 +185,40 @@ class _SettingsPageState extends State<SettingsPage> {
     final models = widget.models;
     if (models == null) return const [];
     final title = Theme.of(context).textTheme.titleSmall;
+    final imp = widget.improver;
+    final on = _improveOn;
+    final reason = widget.idleReason?.call();
     return [
+      if (imp != null && on != null) ...[
+        SwitchListTile(
+          key: const Key('improve-switch'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Migliorarsi a riposo'),
+          subtitle: Text(
+            on
+                ? 'Quando non usi il PC, Aura rilegge le risposte date, impara '
+                      'quale azione serve per ogni frase, riordina i ricordi e '
+                      'prova regolazioni e cervelli migliori. Si ferma appena '
+                      'torni.${reason == null ? '' : ' Ora in pausa: $reason.'}'
+                : 'Spento: Aura non usa il PC quando è fermo.',
+            style: const TextStyle(color: Colors.white60),
+          ),
+          value: on,
+          onChanged: (v) async {
+            await imp.setEnabled(v);
+            if (mounted) setState(() => _improveOn = v);
+          },
+        ),
+        if (on && _improveStats.isNotEmpty)
+          Text(
+            [
+              for (final e in _improveStats.entries)
+                if (e.value > 0) '${e.key}: ${e.value}',
+            ].join(' · '),
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
+          ),
+        const SizedBox(height: 12),
+      ],
       Text('Cloud (Claude)', style: title),
       const SizedBox(height: 8),
       ClaudeKeyTile(
@@ -404,6 +521,13 @@ class _SettingsPageState extends State<SettingsPage> {
                     title: 'Carattere',
                     weight: 4,
                     children: _characterSection(context, s),
+                  ),
+                  SettingsSection(
+                    key: const Key('section-look'),
+                    icon: Icons.auto_awesome,
+                    title: 'Aspetto',
+                    weight: 3,
+                    children: _lookSection(context, s),
                   ),
                   if (brain.isNotEmpty)
                     SettingsSection(

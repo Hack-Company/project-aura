@@ -24,6 +24,7 @@ import 'package:aura_app/src/services.dart';
 import 'package:aura_app/src/voice_training_page.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/widgets.dart' show Key;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:integration_test/integration_test.dart';
@@ -139,17 +140,30 @@ void main() {
     brain.setListening(true);
     var last = DateTime.now();
     var worst = Duration.zero;
+    var worstAt = 0;
+    final started = DateTime.now();
+    final raster = <int>[];
+    void timings(List<FrameTiming> f) =>
+        raster.addAll(f.map((x) => x.rasterDuration.inMilliseconds));
+    SchedulerBinding.instance.addTimingsCallback(timings);
     final probe = Timer.periodic(const Duration(milliseconds: 16), (_) {
       final now = DateTime.now();
-      if (now.difference(last) > worst) worst = now.difference(last);
+      if (now.difference(last) > worst) {
+        worst = now.difference(last);
+        worstAt = now.difference(started).inMilliseconds;
+      }
       last = now;
     });
     for (var i = 0; i < 180; i++) {
       await t.pump(const Duration(milliseconds: 16));
     }
     probe.cancel();
+    SchedulerBinding.instance.removeTimingsCallback(timings);
     brain.setListening(false);
-    print('Pausa più lunga con il nucleo animato: ${worst.inMilliseconds} ms');
+    print(
+      'Pausa più lunga con il nucleo animato: ${worst.inMilliseconds} ms '
+      '(a $worstAt ms); disegno dei fotogrammi in ms: $raster',
+    );
     expect(worst, lessThan(const Duration(milliseconds: 150)));
 
     await sub.cancel();

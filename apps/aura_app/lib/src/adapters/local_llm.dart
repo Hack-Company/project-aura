@@ -42,6 +42,65 @@ class LocalLlmClient implements LlmClient {
   /// Why the model could not start or answer, for the settings page.
   Object? lastError;
 
+  /// Brain tuning chosen by the self-improvement at rest (see [variants]).
+  String variant = 'base';
+
+  /// Tunings the self-improvement compares on the user's real requests.
+  static const variants = ['base', 'focus', 'wide', 'calm'];
+
+  int get _toolsMax => switch (variant) {
+    'focus' => _gpuLoaded ? 8 : 5,
+    'wide' => _gpuLoaded ? 12 : 8,
+    _ => _gpuLoaded ? 10 : 6,
+  };
+
+  double get _temp => switch (variant) {
+    'focus' => 0.4,
+    'calm' => 0.3,
+    'wide' => 0.6,
+    _ => 0.7,
+  };
+
+  /// Which action the model picks for [question] among [tools], without
+  /// doing it, and how long it took (ms): the bench of the self-tuning.
+  Future<(String?, int)> probeTool(
+    String question,
+    List<AuraTool> tools, {
+    String? withVariant,
+  }) async {
+    final keep = variant;
+    if (withVariant != null) variant = withVariant;
+    String? picked;
+    final watch = Stopwatch()..start();
+    try {
+      final stubs = [
+        for (final t in tools)
+          FunctionTool(
+            name: t.name,
+            description: t.description,
+            inputSchema: t.inputSchema,
+            run: (_) async {
+              picked ??= t.name;
+              return 'fatto';
+            },
+          ),
+      ];
+      await for (final _ in stream(
+        LlmRequest(
+          system: 'Sei Aura, assistente. Usa un\'azione se serve.',
+          turns: [Turn(TurnRole.user, question, at: DateTime.now())],
+          tools: stubs,
+          maxTokens: 24,
+        ),
+      )) {
+        if (picked != null) break;
+      }
+    } finally {
+      variant = keep;
+    }
+    return (picked, watch.elapsedMilliseconds);
+  }
+
   /// Loads the model in advance so the first answer is not slow.
   Future<void> warmUp() async {
     try {
@@ -328,7 +387,12 @@ class LocalLlmClient implements LlmClient {
         ? const <AuraTool>[]
         // Even on the card every description costs time before the first
         // word: only the hinted ones, a few more there.
-        : pickTools(request.tools, lastUser.text, max: _gpuLoaded ? 10 : 6);
+        : withPreferred(
+            request.tools,
+            pickTools(request.tools, lastUser.text, max: _toolsMax),
+            request.preferredTools,
+            _toolsMax,
+          );
     final byName = {for (final t in tools) t.name: t};
     final defs = [
       for (final t in tools)
@@ -362,7 +426,7 @@ class LocalLlmClient implements LlmClient {
                 : heat >= 3
                 ? 60
                 : (request.maxTokens > 120 ? 120 : request.maxTokens),
-            temp: 0.7,
+            temp: _temp,
             topP: 0.8,
             topK: 20,
             penalty: 1.05,
@@ -667,6 +731,24 @@ bool _nothingToFill(AuraTool tool, String text) {
 }
 
 /// The tools [text] hints at, at most [max]; with no hint, none.
+/// [picked] with the actions learned for this kind of request first (they
+/// may have no keyword in the sentence at all), at most [max].
+List<AuraTool> withPreferred(
+  List<AuraTool> all,
+  List<AuraTool> picked,
+  List<String> preferred,
+  int max,
+) {
+  if (preferred.isEmpty) return picked;
+  final first = [
+    for (final n in preferred) ...all.where((t) => t.name == n),
+  ];
+  return [
+    ...first,
+    ...picked.where((t) => !preferred.contains(t.name)),
+  ].take(max).toList();
+}
+
 List<AuraTool> pickTools(List<AuraTool> tools, String text, {int max = 6}) => [
   for (final s in scoreTools(tools, text).take(max)) s.$2,
 ];

@@ -98,6 +98,40 @@ class VoiceController {
     voiceTrace.mark('parola chiave di nuovo attiva');
   }
 
+  /// Meeting notes: while [keepGoing], everything heard is transcribed to
+  /// [onText] and not answered (no wake word: the microphone is busy).
+  /// Ends the current conversation first and waits for Aura to be quiet.
+  Future<void> transcribe({
+    required bool Function() keepGoing,
+    required void Function(String text) onText,
+  }) async {
+    final id = ++_conversation;
+    while (brain.phase == AuraPhase.speaking ||
+        brain.phase == AuraPhase.thinking) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    _transcribing = true;
+    try {
+      while (keepGoing() && id == _conversation) {
+        final text = await _listenOnce(ActivationSource.screen, true);
+        if (id != _conversation) break;
+        if (text != null) {
+          _heard.add(text);
+          onText(text);
+        } else {
+          // Silence: a short rest so a broken microphone never spins.
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+      }
+    } finally {
+      _transcribing = false;
+      if (_running && id == _conversation) await wakeWord?.start();
+    }
+  }
+
+  bool _transcribing = false;
+  bool get isTranscribing => _transcribing;
+
   /// The user typed instead: the voice conversation is over, so that no
   /// sound picked up meanwhile interrupts the typed question's answer.
   Future<void> endConversation() async {

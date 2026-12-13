@@ -14,6 +14,10 @@ import 'package:http/http.dart' as http;
 /// Runs a PowerShell [script]; [arg] is readable there as `$env:AURA_ARG`.
 typedef PowerShell = Future<String> Function(String script, {String arg});
 
+/// PowerShell for other Windows adapters (same safe argument passing).
+Future<String> runPowerShell(String script, {String arg = ''}) =>
+    _powerShell(script, arg: arg);
+
 Future<String> _powerShell(String script, {String arg = ''}) async {
   final r = await Process.run(
     'powershell.exe',
@@ -110,6 +114,8 @@ class PcTools {
   }
 
   /// Only files inside the user's folders may be opened or read.
+  bool allowed(String path) => _allowed(path);
+
   bool _allowed(String path) {
     final p = File(path).absolute.path.toLowerCase();
     return _folders.any(
@@ -305,7 +311,7 @@ class PcTools {
 
   // --- Web -----------------------------------------------------------------
 
-  static const _agent = {'User-Agent': 'AuraOS/0.7 (assistente vocale)'};
+  static const _agent = {'User-Agent': 'AuraOS/0.8 (assistente vocale)'};
 
   /// The opening paragraphs of the Italian Wikipedia pages that best match
   /// [query]: free, no key, and the text stays short for a spoken answer.

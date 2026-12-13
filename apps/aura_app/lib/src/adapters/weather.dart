@@ -17,7 +17,7 @@ class Weather {
 
   static const name = 'meteo';
   static const _agent = {
-    'User-Agent': 'AuraOS/0.7 github.com/Hack-Company/project-aura',
+    'User-Agent': 'AuraOS/0.8 github.com/Hack-Company/project-aura',
   };
 
   Future<Map<String, String>?> _find(String town) async {
