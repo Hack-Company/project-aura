@@ -10,11 +10,13 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:aura_app/main.dart';
+import 'package:aura_app/src/adapters/home_link_net.dart';
 import 'package:aura_app/src/adapters/sys_load.dart';
 import 'package:aura_app/src/improve/pc_idle_gate.dart';
 import 'package:aura_app/src/services.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -55,6 +57,11 @@ void main() {
         'leggi_ad_alta_voce', 'diario', 'controllo_pc', 'gestisci_finestre',
       ]),
     );
+
+    // --- Home widgets (0.8.1): all on by default, the PC ones included ---
+    for (final id in ['ora', 'meteo', 'oggi', 'email', 'computer', 'riposo']) {
+      expect(find.byKey(Key('home-widget-$id')), findsOneWidget, reason: id);
+    }
 
     // --- The four looks, with their color turned ---
     for (final look in AuraLook.values) {
@@ -202,6 +209,19 @@ void main() {
     final free = await gate.free();
     print('PC libero per migliorarsi: $free (${gate.lastReason})');
     expect(free || gate.lastReason != null, isTrue);
+
+    // --- Lumen: this PC as the phone's brain (a client on loopback) ---
+    final code = await services.homeLink!.enable!(true);
+    expect(code, isNotNull);
+    final phone = HomeLinkClient(
+      connect: HomeLinkConnector(
+        load: () async => {'code': code!, 'host': '127.0.0.1'},
+        store: (_) async {},
+      ).connect,
+      code: () async => code,
+    );
+    print('Telefono collegato a: ${await phone.probe()}');
+    await services.homeLink!.enable!(false);
 
     await sub.cancel();
     docs.deleteSync(recursive: true);

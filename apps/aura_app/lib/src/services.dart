@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:aura_cloud/aura_cloud.dart';
 import 'package:aura_core/aura_core.dart';
@@ -39,6 +40,7 @@ import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
 import 'adapters/sherpa_wake_word.dart';
 import 'adapters/watch_bridge.dart';
+import 'adapters/home_link_net.dart';
 import 'features/pc_features.dart';
 import 'improve/local_tuning.dart';
 import 'improve/model_upgrade.dart';
@@ -93,6 +95,56 @@ class AuraServices {
     this.features,
   }) : _button = button,
        dashboard = dashboard ?? Dashboard();
+
+  // --- Home link: the phone thinks with the PC at home --------------------
+
+  HomeLinkServer? _homeServer;
+  final _homeConnector = HomeLinkConnector();
+  late final HomeLinkClient _homeClient = HomeLinkClient(
+    connect: _homeConnector.connect,
+    code: () async => (await HomeLinkNet.saved())?['code'],
+  );
+
+  /// For the settings: PC side on desktop, phone side on phones.
+  HomeLinkControl? get homeLink => _desktop && !kIsWeb
+      ? HomeLinkControl.pc(enable: _setHomeServer)
+      : _mobile
+      ? HomeLinkControl.phone(
+          pair: (code) async {
+            await HomeLinkNet.save(
+              code == null ? null : {'code': LinkCipher.normalize(code)},
+            );
+            _homeConnector.reset();
+            await applyVoice(await AuraSettings.load(memory));
+          },
+          probe: () {
+            _homeConnector.reset();
+            return _homeClient.probe();
+          },
+        )
+      : null;
+
+  Future<String?> _setHomeServer(bool on) async {
+    if (!on) {
+      await _homeServer?.stop();
+      _homeServer = null;
+      await HomeLinkNet.save(null);
+      return null;
+    }
+    final saved = await HomeLinkNet.saved();
+    final code = saved?['code'] ?? LinkCipher.newCode();
+    await HomeLinkNet.save({'code': code, 'on': 'true'});
+    final brain = llm;
+    if (brain == null) return code;
+    final server = _homeServer ??= HomeLinkServer(
+      HomeLinkHost(
+        brain: () => brain.current,
+        name: Platform.environment['COMPUTERNAME'] ?? 'PC di casa',
+      ),
+    );
+    await server.start(code);
+    return code;
+  }
 
   /// The 0.8.0 PC functions (Windows only).
   final PcFeatures? features;
@@ -378,7 +430,10 @@ class AuraServices {
         }
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
-        brainLlm.use(realCloud ? FallbackLlmClient(cloud, local) : local);
+        final usual = realCloud ? FallbackLlmClient(cloud, local) : local;
+        // Phone paired with the PC at home: the PC thinks first (fast and
+        // free); away from home the usual brains answer at once.
+        brainLlm.use(await _withHome(usual));
         // Claude saves facts with a tool; the on-device brain learns them in
         // a quiet pass after each exchange.
         // Phones skip it: a second pass after each answer costs heat and
@@ -392,7 +447,7 @@ class AuraServices {
         unawaited(local.warmUp().catchError((Object e) => local.lastError = e));
       } else {
         brain.autoLearn = false;
-        brainLlm.use(cloud);
+        brainLlm.use(await _withHome(cloud));
         final local = _localLlm;
         _localLlm = null;
         await local?.dispose();
@@ -506,6 +561,11 @@ class AuraServices {
     tts: tts ?? _systemTts(),
     memory: memory ?? EncryptedMemoryStore(),
   );
+
+  Future<LlmClient> _withHome(LlmClient usual) async {
+    if (!_mobile || (await HomeLinkNet.saved())?['code'] == null) return usual;
+    return FallbackLlmClient(_homeClient, usual);
+  }
 
   /// The on-device brain to use, or null for the cloud. The chosen one if
   /// downloaded, otherwise whichever brain is on the device.
@@ -651,6 +711,16 @@ class AuraServices {
     dashboard.start();
     if (_desktop && autoInstall) await _startImprover();
     await features?.start();
+    if (_desktop && !kIsWeb && (await HomeLinkNet.saved())?['on'] == 'true') {
+      unawaited(
+        _setHomeServer(true).then(
+          (_) {},
+          onError: (Object e) {
+            brain.notice('Cervello per il telefono non avviato: $e');
+          },
+        ),
+      );
+    }
     if (!settings.permissionsAsked && !kIsWeb) {
       await _askAllPermissions();
       settings = settings.copyWith(permissionsAsked: true);
@@ -744,6 +814,7 @@ class AuraServices {
     }
     _ticker?.cancel();
     improver?.stop();
+    await _homeServer?.stop();
     features?.stop();
     await _phaseSub?.cancel();
     await step('voce', () => voice?.dispose());

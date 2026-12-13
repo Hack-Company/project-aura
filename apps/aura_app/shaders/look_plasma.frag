@@ -80,11 +80,11 @@ void main() {
   float tr = 1.;
   if (disc > 0.) {
     float t0 = -b - sqrt(disc), t1 = -b + sqrt(disc);
-    float dt = (t1 - t0) / 40.;
+    float dt = (t1 - t0) / 30.;
     float j = hash(frag);
     float ang = uTime * .25;
     mat2 spin = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
-    for (int i = 0; i < 40; i++) {
+    for (int i = 0; i < 30; i++) {
       vec3 p = ro + rd * (t0 + dt * (float(i) + j));
       float r = length(p);
       vec3 q = p * 2.2;

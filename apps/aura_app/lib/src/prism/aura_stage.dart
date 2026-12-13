@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -54,20 +55,30 @@ class _AuraStageState extends State<AuraStage>
   bool _visible = true;
 
   /// Render scale (share of the physical pixels), adapted to raster time.
-  double _res = 0.6;
+  double _res = _phone ? 0.4 : 0.45;
+
+  /// Phones and tablets: smaller GPUs, battery and heat. The scene is
+  /// soft light, so fewer pixels and frames are not visible.
+  static bool get _phone =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   /// Weak graphics (no card, software drawing): fewer frames, so the
   /// app and the PC stay responsive.
   bool _slow = false;
 
   int get _fps => switch (widget.phase) {
-    AuraPhase.idle => _slow ? 8 : 20,
+    AuraPhase.idle => _slow ? 6 : 12,
     // The local brain shares the graphics card: leave it room.
-    AuraPhase.thinking => _slow ? 8 : 15,
-    AuraPhase.listening || AuraPhase.speaking => _slow ? 12 : 30,
+    AuraPhase.thinking => _slow ? 6 : 10,
+    AuraPhase.listening || AuraPhase.speaking => _slow ? 10 : 24,
   };
 
   static const _minRes = 0.2;
+
+  /// Soft light needs no more: above this the card works for nothing.
+  static const _maxRes = 0.7;
 
   double get _targetEnergy => switch (widget.phase) {
     AuraPhase.idle => 0,
@@ -112,11 +123,12 @@ class _AuraStageState extends State<AuraStage>
     if (ms > budget * 1.5) {
       // Far too slow: a big step down, and fewer frames once at the floor.
       if (_res <= _minRes) _slow = true;
-      _res = (_res * 0.7).clamp(_minRes, 1.0);
-    } else if (ms > budget * 0.6 && _res > _minRes) {
-      _res = (_res - 0.05).clamp(_minRes, 1.0);
-    } else if (ms < budget * 0.25 && _res < 1) {
-      _res = (_res + 0.05).clamp(_minRes, 1.0);
+      _res = (_res * 0.7).clamp(_minRes, _maxRes);
+    } else if (ms > budget * 0.35 && _res > _minRes) {
+      // Keep the card mostly idle, so games, video and the brain stay free.
+      _res = (_res - 0.05).clamp(_minRes, _maxRes);
+    } else if (ms < budget * 0.15 && _res < _maxRes) {
+      _res = (_res + 0.05).clamp(_minRes, _maxRes);
     }
   }
 
@@ -201,16 +213,15 @@ class _StagePainter extends CustomPainter {
   // One shader object for the life of the painter: no allocation per frame.
   late final ui.FragmentShader _frag = program.fragmentShader();
 
-  ui.FragmentShader _shader(Size s, Offset c, double scale) =>
-      _frag
-        ..setFloat(0, s.width)
-        ..setFloat(1, s.height)
-        ..setFloat(2, clock.seconds)
-        ..setFloat(3, hue)
-        ..setFloat(4, clock.energy)
-        ..setFloat(5, c.dx)
-        ..setFloat(6, c.dy)
-        ..setFloat(7, scale);
+  ui.FragmentShader _shader(Size s, Offset c, double scale) => _frag
+    ..setFloat(0, s.width)
+    ..setFloat(1, s.height)
+    ..setFloat(2, clock.seconds)
+    ..setFloat(3, hue)
+    ..setFloat(4, clock.energy)
+    ..setFloat(5, c.dx)
+    ..setFloat(6, c.dy)
+    ..setFloat(7, scale);
 
   @override
   void paint(Canvas canvas, Size size) {

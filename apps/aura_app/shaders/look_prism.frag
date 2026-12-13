@@ -177,7 +177,7 @@ void main() {
   float tb = bound(oro, ord, 1.45);
   if (tb > 0.) {
     t = tb;
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < 48; i++) {
       float h = map(oro + ord * t);
       dm = min(dm, h);
       if (h < .001) { hit = true; break; }
