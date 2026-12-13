@@ -39,6 +39,9 @@ import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
 import 'adapters/sherpa_wake_word.dart';
 import 'adapters/watch_bridge.dart';
+import 'improve/local_tuning.dart';
+import 'improve/model_upgrade.dart';
+import 'improve/pc_idle_gate.dart';
 
 /// Android thermal status: 0 fine, 1 light, 2 moderate, 3 severe, 4+
 /// critical. 0 where unknown.
@@ -128,6 +131,11 @@ class AuraServices {
   final LlmClient? cloudLlm;
   LocalLlmClient? _localLlm;
   ClaudeLlmClient? _claude;
+
+  /// Self-improvement while the PC rests (desktop only; null elsewhere).
+  SelfImprover? improver;
+  PcIdleGate? idleGate;
+  StreamSubscription<AuraPhase>? _phaseSub;
   Timer? _ticker;
 
   /// The microphone switch on the home screen: muted, Aura hears nothing
@@ -352,6 +360,11 @@ class AuraServices {
           thermal: _mobile ? thermalStatus : null,
           gpu: _desktop && (await PcHardware.detect()).usableGpu,
         )..vramBytes = (await PcHardware.detect()).vramBytes;
+        // The tuning the self-improvement found best on the user's requests.
+        final tuned = await memory.recall(TuneJob.key);
+        if (tuned != null && LocalLlmClient.variants.contains(tuned)) {
+          local.variant = tuned;
+        }
         // With a real cloud, the on-device model is the backup when the
         // network or the gateway is down; without one it does all the work.
         brainLlm.use(realCloud ? FallbackLlmClient(cloud, local) : local);
@@ -490,6 +503,11 @@ class AuraServices {
 
   Future<SpeechModel?> _brainModel(AuraSettings s, ModelStore m) async {
     if (s.brain == BrainEngine.cloud) return null;
+    // A better brain the self-improvement tried and kept.
+    if (_desktop && s.brain == BrainEngine.device) {
+      final up = await ModelUpgradeJob.chosen(memory, m);
+      if (up != null) return up;
+    }
     final smart = _desktop && await memory.recall(smartBrainKey) == 'true';
     final full = _mobile
         ? SpeechModel.offlineBrainPhone
@@ -620,6 +638,7 @@ class AuraServices {
     var settings = await AuraSettings.load(memory);
     look.value = (settings.look, settings.hue);
     dashboard.start();
+    if (_desktop && autoInstall) await _startImprover();
     if (!settings.permissionsAsked && !kIsWeb) {
       await _askAllPermissions();
       settings = settings.copyWith(permissionsAsked: true);
@@ -712,10 +731,75 @@ class AuraServices {
       await step('sorgente', s.cancel);
     }
     _ticker?.cancel();
+    improver?.stop();
+    await _phaseSub?.cancel();
     await step('voce', () => voice?.dispose());
     await step('cervello', () => _localLlm?.dispose());
   }
 
+  /// Self-improvement at rest: reviews past answers, learns which action
+  /// fits which phrase, tidies memories, keeps good cloud answers as
+  /// examples, spots routines, tunes and upgrades the PC brain. Runs only
+  /// when the PC is free (see [PcIdleGate]) and stops as soon as it is not.
+  Future<void> _startImprover() async {
+    final m = models;
+    if (m == null) return;
+    final log = ExperienceLog(memory);
+    brain.experience = log;
+    brain.answerSource = () {
+      final cur = llm?.current;
+      return cur is LocalLlmClient ? 'local' : 'cloud';
+    };
+    final gate = idleGate = PcIdleGate(
+      auraIdle: () => brain.phase == AuraPhase.idle,
+    );
+    final imp = improver = SelfImprover(
+      store: memory,
+      gate: gate,
+      jobs: [
+        ReviewJob(log, memory, judge: _LocalJudge(() => _localLlm)),
+        ConsolidateJob(memory),
+        DistillJob(log, memory),
+        RoutineFinderJob(log, memory, propose: (t) async => brain.suggest(t)),
+        TuneJob(
+          log,
+          memory,
+          LocalTuningProbe(() => _localLlm, () => brain.tools),
+        ),
+        ModelUpgradeJob(
+          models: m,
+          store: memory,
+          log: log,
+          current: () async => _localLlm?.model,
+          currentClient: () => _localLlm,
+          tools: () => brain.tools,
+          onUpgrade: () async => applyVoice(await AuraSettings.load(memory)),
+        ),
+      ],
+    );
+    void show(Map<String, int> s) => dashboard.setRested([
+      for (final e in s.entries)
+        if (e.value > 0) (e.key, '${e.value}'),
+    ]);
+    imp.onStats = show;
+    show(await imp.stats());
+    // Whatever Aura starts doing for the user stops the work at once.
+    _phaseSub = brain.phases.listen((p) {
+      if (p != AuraPhase.idle) imp.interrupt();
+    });
+    imp.start();
+  }
+
   /// No real brain yet: no gateway and the on-device model is not in use.
   bool get demoMode => llm?.current is FakeLlm;
+}
+
+/// The PC brain as judge of past answers; silent when it is not loaded.
+class _LocalJudge implements LlmClient {
+  _LocalJudge(this.local);
+  final LocalLlmClient? Function() local;
+
+  @override
+  Stream<LlmDelta> stream(LlmRequest request) =>
+      local()?.stream(request) ?? const Stream.empty();
 }

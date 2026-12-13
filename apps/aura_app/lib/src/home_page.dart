@@ -329,6 +329,8 @@ class _HomePageState extends State<HomePage> {
                       onVoiceChanged: services.applyVoice,
                       wake: services.wake,
                       onLookChanged: services.setLook,
+                      improver: services.improver,
+                      idleReason: () => services.idleGate?.lastReason,
                       onConnectionsChanged:
                           defaultTargetPlatform == TargetPlatform.windows
                           ? services.restartSources

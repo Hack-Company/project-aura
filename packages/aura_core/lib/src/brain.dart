@@ -5,6 +5,10 @@ library;
 import 'dart:async';
 
 import 'dates.dart';
+import 'improve/experience.dart';
+import 'improve/route_learner.dart';
+import 'improve/self_improver.dart';
+import 'improve/text_sim.dart';
 import 'models.dart';
 import 'persona.dart';
 import 'ports.dart';
@@ -523,6 +527,49 @@ class AuraBrain {
     ];
   }
 
+  /// Where each exchange is kept for the review at rest (null: not kept).
+  ExperienceLog? experience;
+
+  /// Which brain answered ('local' or 'cloud'), for the experience log.
+  String Function()? answerSource;
+
+  /// What Aura learned while resting: actions per phrase, and the cloud's
+  /// good answers as examples. Reloaded at most every few minutes.
+  RouteLearner _routes = RouteLearner();
+  List<(String, String)> _exemplars = const [];
+  DateTime _learnedAt = DateTime(2000);
+
+  Future<void> _refreshLearned() async {
+    final mem = memory;
+    if (mem == null) return;
+    if (clock.now().difference(_learnedAt) < const Duration(minutes: 5)) return;
+    _learnedAt = clock.now();
+    _routes = RouteLearner.fromJson(await mem.recall(ReviewJob.routesKey));
+    _exemplars = await DistillJob.load(mem);
+  }
+
+  /// Actions used during the current answer, in order.
+  final _used = <String>[];
+
+  List<AuraTool> _recorded(List<AuraTool> list) => [
+        for (final t in list)
+          FunctionTool(
+            name: t.name,
+            description: t.description,
+            inputSchema: t.inputSchema,
+            run: (input) {
+              _used.add(t.name);
+              return t.run(input);
+            },
+          ),
+      ];
+
+  List<String> _preferred() {
+    final q = _history.isEmpty ? '' : _history.last.text;
+    final p = _routes.predict(q);
+    return p != null && p.$2 >= 0.55 ? [p.$1] : const [];
+  }
+
   LlmRequest _request(List<Turn> turns,
           {ModelTier tier = ModelTier.fast,
           int? maxTokens,
@@ -533,16 +580,21 @@ class AuraBrain {
         tier: tier,
         maxTokens: maxTokens ?? (state.cognitiveLoad > 0.7 ? 120 : 300),
         notes: _notes(),
-        tools: [
+        tools: _recorded([
           ...tools,
           if (memory != null) _rememberTool,
           ...?reminders?.tools,
-        ],
+        ]),
         toolsDisabled: toolsDisabled,
+        preferredTools: toolsDisabled ? const [] : _preferred(),
       );
 
   Future<void> _askCloud(ModelTier tier, int gen, {String? task}) async {
     _setPhase(AuraPhase.thinking);
+    await _refreshLearned();
+    _used.clear();
+    final started = clock.now();
+    int? firstMs;
     final turns = task != null
         ? [Turn(TurnRole.user, task, at: clock.now())]
         : _recentTurns();
@@ -577,6 +629,7 @@ class AuraBrain {
           first = false;
           if (queue.isEmpty && full.isEmpty) {
             voiceTrace.mark('prima frase pensata');
+            firstMs ??= clock.now().difference(started).inMilliseconds;
           }
           queue.add(s);
           _prepare(s);
@@ -638,7 +691,25 @@ class AuraBrain {
       return;
     }
     if (full.isNotEmpty) {
+      final question = task == null && _history.isNotEmpty &&
+              _history.last.role == TurnRole.user
+          ? _history.last.text
+          : null;
       _history.add(Turn(TurnRole.aura, full.toString(), at: clock.now()));
+      if (question != null) {
+        try {
+          await experience?.add(Exchange(
+            at: started,
+            question: question,
+            answer: full.toString(),
+            tools: [..._used],
+            ms: firstMs ?? 0,
+            source: answerSource?.call() ?? 'local',
+          ));
+        } catch (_) {
+          // Learning is a bonus: never in the way of an answer.
+        }
+      }
     }
   }
 
@@ -736,8 +807,24 @@ class AuraBrain {
     if (relevant.isNotEmpty) {
       parts.add('cose che mi hai chiesto di ricordare: ${relevant.take(5).join('; ')}');
     }
+    // A good answer the cloud gave to a very similar question: small local
+    // models answer much better with it next to the question.
+    if (q.isNotEmpty && _exemplars.isNotEmpty) {
+      final best = _exemplars
+          .map((e) => (similarity(e.$1, q), e))
+          .reduce((a, b) => a.$1 >= b.$1 ? a : b);
+      if (best.$1 > 0.6) {
+        parts.add('a una domanda simile ("${best.$2.$1}") una buona risposta '
+            'era: "${best.$2.$2}"');
+      }
+    }
     return parts.join('. ');
   }
+
+  /// A proposal of Aura's own, on screen only (made while the user was
+  /// away: speaking to an empty room helps nobody).
+  void suggest(String text) =>
+      _outputs.add(AuraOutput(text, OutputChannel.silent, proactive: true));
 
   /// A short on-screen note (never spoken), e.g. why listening failed.
   void notice(String text) =>

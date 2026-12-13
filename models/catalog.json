@@ -1,0 +1,22 @@
+{
+  "note": "Brains Aura may switch to by herself while the PC rests (scores from Aura's own bench). Add a better one here: installed apps pick it up, try it on the user's real requests and keep it only if it does at least as well.",
+  "brains": [
+    {
+      "id": "qwen3.5-4b-q4km",
+      "title": "Cervello PC (4B)",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
+      "approxMb": 2740,
+      "score": 60,
+      "minRamGb": 7
+    },
+    {
+      "id": "qwen3.5-9b-q4km",
+      "title": "Cervello PC (9B)",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf",
+      "approxMb": 6200,
+      "score": 75,
+      "minVramGb": 7.5,
+      "minRamGb": 15
+    }
+  ]
+}

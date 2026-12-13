@@ -84,7 +84,12 @@ class LlmRequest {
     this.notes = '',
     this.tools = const [],
     this.toolsDisabled = false,
+    this.preferredTools = const [],
   });
+
+  /// Actions Aura learned fit this kind of request (from past ones that
+  /// went well), best first: local models try them first.
+  final List<String> preferredTools;
 
   /// The [tools] are described (so the request starts like an answer and a
   /// local model reuses what it already read) but must not be called.

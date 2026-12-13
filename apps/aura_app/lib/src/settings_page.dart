@@ -26,7 +26,15 @@ class SettingsPage extends StatefulWidget {
     this.wake,
     this.onConnectionsChanged,
     this.onLookChanged,
+    this.improver,
+    this.idleReason,
   });
+
+  /// Self-improvement at rest (PC); null hides its switch.
+  final SelfImprover? improver;
+
+  /// Why the PC is not free for it right now, or null.
+  final String? Function()? idleReason;
 
   /// Called when the home look or its color changes.
   final Future<void> Function(AuraLook look, double hue)? onLookChanged;
@@ -52,6 +60,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// The volume slider while it is being dragged.
   double? _volumeDraft;
+
+  bool? _improveOn;
+  Map<String, int> _improveStats = const {};
 
   /// The hue slider while it is being dragged.
   double? _hueDraft;
@@ -135,10 +146,15 @@ class _SettingsPageState extends State<SettingsPage> {
       final s = await AuraSettings.load(widget.store);
       final smart =
           await widget.store.recall(AuraServices.smartBrainKey) == 'true';
+      final imp = widget.improver;
+      final improveOn = imp == null ? null : await imp.enabled;
+      final stats = imp == null ? const <String, int>{} : await imp.stats();
       if (mounted) {
         setState(() {
           _s = s;
           _smart = smart;
+          _improveOn = improveOn;
+          _improveStats = stats;
         });
       }
     }();
@@ -169,7 +185,40 @@ class _SettingsPageState extends State<SettingsPage> {
     final models = widget.models;
     if (models == null) return const [];
     final title = Theme.of(context).textTheme.titleSmall;
+    final imp = widget.improver;
+    final on = _improveOn;
+    final reason = widget.idleReason?.call();
     return [
+      if (imp != null && on != null) ...[
+        SwitchListTile(
+          key: const Key('improve-switch'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Migliorarsi a riposo'),
+          subtitle: Text(
+            on
+                ? 'Quando non usi il PC, Aura rilegge le risposte date, impara '
+                      'quale azione serve per ogni frase, riordina i ricordi e '
+                      'prova regolazioni e cervelli migliori. Si ferma appena '
+                      'torni.${reason == null ? '' : ' Ora in pausa: $reason.'}'
+                : 'Spento: Aura non usa il PC quando è fermo.',
+            style: const TextStyle(color: Colors.white60),
+          ),
+          value: on,
+          onChanged: (v) async {
+            await imp.setEnabled(v);
+            if (mounted) setState(() => _improveOn = v);
+          },
+        ),
+        if (on && _improveStats.isNotEmpty)
+          Text(
+            [
+              for (final e in _improveStats.entries)
+                if (e.value > 0) '${e.key}: ${e.value}',
+            ].join(' · '),
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
+          ),
+        const SizedBox(height: 12),
+      ],
       Text('Cloud (Claude)', style: title),
       const SizedBox(height: 8),
       ClaudeKeyTile(
