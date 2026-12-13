@@ -38,6 +38,7 @@ enum LocalIntent {
   abilities,
   voiceLouder,
   voiceSofter,
+  avoidTopic,
 }
 
 class IntentRouter {
@@ -79,6 +80,10 @@ class IntentRouter {
       r'(parla|parli) (più forte|più alto|a voce più alta)|alza (la tua voce|il volume della tua voce|la voce)|non ti sento');
   static final _softer = RegExp(
       r'(parla|parli) (più piano|più basso|a voce più bassa|più sottovoce)|abbassa (la tua voce|il volume della tua voce|la voce)|(sei|parli) troppo forte');
+  /// "dimentica le sciure", "non parlare più di calcio": a topic to drop.
+  static final _avoid = RegExp(
+      r"^(?:(?:ehi|ok)?\s*aura,?\s*)?(?:dimentica(?:ti)?|scordati|non (?:parlare|parlarmi|nominare) più)\s+(?:(?:di|degli|dei|delle|della|dello|del|dell'|le|i|gli|la|il|lo|l')\s*)?(.+?)[.!]*$",
+      caseSensitive: false);
   static final _recall =
       RegExp(r'\b(cosa (ricordi|sai) di me|cosa ti ricordi)');
 
@@ -87,6 +92,11 @@ class IntentRouter {
     final rem = _remember.firstMatch(utterance.trim());
     if (rem != null) {
       return LocalRoute(LocalIntent.remember, {'fact': rem.group(1)!.trim()});
+    }
+    final avoid = _avoid.firstMatch(utterance.trim());
+    if (avoid != null && !avoid.group(1)!.toLowerCase().startsWith('tutt')) {
+      return LocalRoute(
+          LocalIntent.avoidTopic, {'topic': avoid.group(1)!.trim()});
     }
     if (_recall.hasMatch(text)) return const LocalRoute(LocalIntent.recall);
     if (_identity.hasMatch(text)) return const LocalRoute(LocalIntent.identity);
@@ -142,6 +152,7 @@ class IntentRouter {
       case LocalIntent.stop:
       case LocalIntent.remember:
       case LocalIntent.recall:
+      case LocalIntent.avoidTopic:
       case LocalIntent.agenda:
       case LocalIntent.identity:
       case LocalIntent.abilities:

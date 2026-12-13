@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'dates.dart';
 import 'improve/experience.dart';
@@ -441,6 +442,7 @@ class AuraBrain {
   Future<void> rememberFact(String fact) async {
     final mem = memory;
     if (mem == null || fact.trim().isEmpty) return;
+    if (_mentionsAvoided(fact)) return;
     if (_facts.any((f) => f.toLowerCase() == fact.trim().toLowerCase())) return;
     final stamp =
         clock.now().microsecondsSinceEpoch.toString().padLeft(20, '0');
@@ -512,6 +514,8 @@ class AuraBrain {
         return pct <= 10
             ? 'Più piano di così sussurro e basta.'
             : 'Abbasso la voce, $pct per cento.';
+      case LocalIntent.avoidTopic:
+        return avoidTopic(route.args['topic']!);
       case LocalIntent.recall:
         final facts = await _loadFacts();
         if (facts.isEmpty) return 'Di te so solo che mi parli. Dimmi tu cosa ricordare.';
@@ -600,8 +604,79 @@ class AuraBrain {
 
   Future<void> _refreshFacts() async => _facts = await _loadFacts();
 
-  /// Load stored facts at startup.
-  Future<void> init() => _refreshFacts();
+  /// Load stored facts and topics to avoid at startup.
+  Future<void> init() async {
+    await _refreshFacts();
+    await _loadAvoided();
+  }
+
+  /// Topics the user asked Aura to drop ("non parlare più delle sciure"),
+  /// as lowercase stems ("sciur"): never said again, never remembered.
+  static const avoidKey = 'avoid:topics';
+  List<String> _avoided = const [];
+  List<String> get avoidedTopics => _avoided;
+
+  Future<void> _loadAvoided() async {
+    final raw = await memory?.recall(avoidKey);
+    _avoided = raw == null
+        ? const []
+        : [for (final t in raw.split('\n')) if (t.trim().isNotEmpty) t.trim()];
+  }
+
+  /// "sciure" -> "sciur", "calcio" -> "calci": matches the singular and the
+  /// plural. Short words stay whole.
+  static String topicStem(String topic) {
+    final t = topic.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (t.contains(' ') || t.length < 5) return t;
+    return t.replaceFirst(RegExp(r'[aeiouàèéìòù]$'), '');
+  }
+
+  bool _mentionsAvoided(String text) {
+    if (_avoided.isEmpty) return false;
+    final t = text.toLowerCase();
+    return _avoided.any(t.contains);
+  }
+
+  /// Drops [topic]: forgets every fact, note and past exchange that names
+  /// it, and keeps it out of what Aura says from now on.
+  Future<String> avoidTopic(String topic) async {
+    final stem = topicStem(topic);
+    if (stem.length < 3) return 'Di cosa non devo più parlare?';
+    final mem = memory;
+    if (!_avoided.contains(stem)) _avoided = [..._avoided, stem];
+    var dropped = 0;
+    if (mem != null) {
+      await mem.remember(avoidKey, _avoided.join('\n'));
+      final all = await mem.all();
+      for (final MapEntry(:key, :value) in all.entries) {
+        if (key == avoidKey || !value.toLowerCase().contains(stem)) continue;
+        // Lists (day logs, learned answers, clipboard...): keep the items
+        // that do not name the topic.
+        Object? list;
+        try {
+          list = jsonDecode(value);
+        } catch (_) {}
+        if (list is List) {
+          await mem.remember(key, jsonEncode([
+            for (final e in list)
+              if (!jsonEncode(e).toLowerCase().contains(stem)) e,
+          ]));
+          dropped++;
+          continue;
+        }
+        // Settings and learned routes are not about the topic: left alone.
+        if (key.startsWith('settings') || key == ReviewJob.routesKey) continue;
+        await mem.forget(key);
+        dropped++;
+      }
+      _learnedAt = DateTime(2000); // reload what was learned at rest
+    }
+    _history.removeWhere((t) => t.text.toLowerCase().contains(stem));
+    await _refreshFacts();
+    return dropped == 0
+        ? 'Va bene, non ne parlo più.'
+        : 'Fatto: ho dimenticato tutto quello che ne sapevo e non ne parlo più.';
+  }
 
   void _applyLocal(LocalIntent intent) {
     switch (intent) {
@@ -839,7 +914,11 @@ class AuraBrain {
         ? null
         : 'Cose che sai dell\'utente (usale quando servono): '
             '${facts.join('; ')}';
-    return [today, ...signals, ?remembered].join('. ');
+    final avoided = _avoided.isEmpty
+        ? null
+        : 'L\'utente non vuole che tu parli di questi argomenti, mai e '
+            'neanche per scherzo: ${_avoided.join(', ')}';
+    return [today, ...signals, ?remembered, ?avoided].join('. ');
   }
 
   static const _stop = {
@@ -943,6 +1022,8 @@ class AuraBrain {
   Future<void> _speakSentence(String sentence, int gen,
       {bool proactive = false}) async {
     if (gen != _generation) return;
+    // A topic the user asked to drop: the sentence is left out.
+    if (_mentionsAvoided(sentence)) return;
     final channel = state.channel;
     _outputs.add(AuraOutput(sentence, channel, proactive: proactive));
     if (channel == OutputChannel.silent) return;

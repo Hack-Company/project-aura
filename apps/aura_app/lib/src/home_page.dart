@@ -458,60 +458,63 @@ class _HomePageState extends State<HomePage> {
               stops: [0, 0.18],
             ).createShader(r),
             blendMode: BlendMode.dstIn,
-            child: ListView.builder(
+            child: _HoverScrollbar(
               controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
-              itemCount: _log.length,
-              itemBuilder: (_, i) {
-                final o = _log[i];
-                final mine = o.text.startsWith('› ');
-                return Align(
-                  alignment: mine
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 600),
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(vertical: 5),
-                      padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
-                      decoration: BoxDecoration(
-                        color: mine
-                            ? Colors.white.withValues(alpha: 0.07)
-                            : palette.panel,
-                        border: Border.all(
+              child: ListView.builder(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
+                itemCount: _log.length,
+                itemBuilder: (_, i) {
+                  final o = _log[i];
+                  final mine = o.text.startsWith('› ');
+                  return Align(
+                    alignment: mine
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 600),
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(vertical: 5),
+                        padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
+                        decoration: BoxDecoration(
                           color: mine
-                              ? Colors.white.withValues(alpha: 0.12)
-                              : palette.edge,
+                              ? Colors.white.withValues(alpha: 0.07)
+                              : palette.panel,
+                          border: Border.all(
+                            color: mine
+                                ? Colors.white.withValues(alpha: 0.12)
+                                : palette.edge,
+                          ),
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (!mine && o.proactive)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: Text(
-                                'DI MIA INIZIATIVA',
-                                style: TextStyle(
-                                  color: palette.a,
-                                  fontSize: 10,
-                                  letterSpacing: 2.5,
-                                  fontWeight: FontWeight.w600,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (!mine && o.proactive)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Text(
+                                  'DI MIA INIZIATIVA',
+                                  style: TextStyle(
+                                    color: palette.a,
+                                    fontSize: 10,
+                                    letterSpacing: 2.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
+                            Text(
+                              mine ? o.text.substring(2) : o.text,
+                              style: const TextStyle(height: 1.4, fontSize: 15),
                             ),
-                          Text(
-                            mine ? o.text.substring(2) : o.text,
-                            style: const TextStyle(height: 1.4, fontSize: 15),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -562,6 +565,47 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The chat's scrollbar shows only while the mouse is over the chat, not
+/// each time a new message scrolls it.
+class _HoverScrollbar extends StatefulWidget {
+  const _HoverScrollbar({required this.controller, required this.child});
+  final ScrollController controller;
+  final Widget child;
+
+  @override
+  State<_HoverScrollbar> createState() => _HoverScrollbarState();
+}
+
+class _HoverScrollbarState extends State<_HoverScrollbar> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final plain = ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: widget.child,
+    );
+    // Same tree with or without the mouse, so the list keeps its place:
+    // away from it the thumb is just transparent.
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: ScrollbarTheme(
+        data: ScrollbarTheme.of(context).copyWith(
+          thumbColor: WidgetStatePropertyAll(
+            _hover ? Colors.white.withValues(alpha: 0.35) : Colors.transparent,
+          ),
+        ),
+        child: Scrollbar(
+          controller: widget.controller,
+          thumbVisibility: _hover,
+          child: plain,
+        ),
+      ),
     );
   }
 }
