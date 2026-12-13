@@ -35,10 +35,14 @@ jobs:
         shell: bash
         run: flutter test integration_test/desktop_live_test.dart -d windows --reporter expanded
       - name: Every Aurora PC function inside the real Windows app
+        # Runs even if an earlier test failed: every failure shows in one run.
+        if: ${{ !cancelled() }}
         working-directory: apps/aura_app
         shell: bash
         run: flutter test integration_test/aurora_test.dart -d windows --reporter expanded
       - name: Every Prisma function and look inside the real Windows app
+        # Runs even if an earlier test failed: every failure shows in one run.
+        if: ${{ !cancelled() }}
         working-directory: apps/aura_app
         shell: bash
         run: flutter test integration_test/prisma_test.dart -d windows --reporter expanded
