@@ -157,6 +157,13 @@ class PcFeatures {
 
   // --- Web -----------------------------------------------------------------
 
+  /// Wikipedia wants clients to say who they are (a browser name is
+  /// refused).
+  static const _wikiAgent = {
+    'User-Agent':
+        'AuraOS/0.8 (assistente vocale; github.com/Hack-Company/project-aura)',
+  };
+
   static const _agent = {
     'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -209,7 +216,7 @@ class PcFeatures {
             'srlimit': '2',
             'format': 'json',
           }),
-          headers: _agent,
+          headers: _wikiAgent,
         );
         final hits = (jsonDecode(r.body) as Map)['query']?['search'] as List?;
         for (final h in hits ?? const []) {
@@ -274,7 +281,10 @@ class PcFeatures {
 
   Future<String> _readUrl(String url, {int max = 20000}) async {
     final res = await _http
-        .get(Uri.parse(url), headers: _agent)
+        .get(
+          Uri.parse(url),
+          headers: url.contains('wikipedia.org') ? _wikiAgent : _agent,
+        )
         .timeout(const Duration(seconds: 15));
     final body = res.body;
     final main = RegExp(
