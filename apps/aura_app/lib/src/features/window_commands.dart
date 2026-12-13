@@ -77,7 +77,7 @@ switch ($a.azione) {
     $closed = @()
     Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -and
       $_.Id -ne [int]$env:AURA_PID -and
-      @('explorer','aura_app','auraos','textinputhost','applicationframehost','shellexperiencehost','searchhost','startmenuexperiencehost') -notcontains $_.ProcessName.ToLower() } |
+      @('explorer','aura_app','auraos','textinputhost','applicationframehost','shellexperiencehost','searchhost','startmenuexperiencehost','windowsterminal','cmd','powershell','pwsh','conhost','openconsole','runner.listener','runner.worker') -notcontains $_.ProcessName.ToLower() } |
       ForEach-Object {
         $t = $_.MainWindowTitle.ToLower(); $n = $_.ProcessName.ToLower()
         $kept = $false
@@ -102,7 +102,9 @@ switch ($a.azione) {
           'Sistema le finestre aperte: "affianca" mette app a sinistra e '
           'app2 a destra; "riporta" porta su una finestra (anche ridotta); '
           '"massimizza"; "chiudi" una; "chiudi_tranne" chiude tutte tranne '
-          'app (e app2); "riduci_tutto" mostra il desktop.',
+          'app (e app2), lasciando aperti i terminali (chiudendoli si '
+          'perderebbe il lavoro in corso senza avviso); "riduci_tutto" '
+          'mostra il desktop.',
       inputSchema: const {
         'type': 'object',
         'properties': {
