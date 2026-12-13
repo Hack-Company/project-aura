@@ -1,0 +1,28 @@
+/// Web: no machine readings.
+class SysSample {
+  const SysSample({
+    required this.cpu,
+    required this.ramUsedGb,
+    required this.ramTotalGb,
+    required this.idleSeconds,
+    required this.onAc,
+  });
+  final double cpu;
+  final double ramUsedGb;
+  final double ramTotalGb;
+  final int idleSeconds;
+  final bool onAc;
+  double get ramPercent => ramTotalGb == 0 ? 0 : ramUsedGb / ramTotalGb * 100;
+}
+
+class SysLoad {
+  SysLoad._();
+  static final SysLoad instance = SysLoad._();
+  SysSample sample() => const SysSample(
+    cpu: 0,
+    ramUsedGb: 0,
+    ramTotalGb: 0,
+    idleSeconds: 0,
+    onAc: true,
+  );
+}

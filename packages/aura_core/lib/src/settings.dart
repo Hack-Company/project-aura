@@ -26,6 +26,17 @@ enum ListenEngine { system, offline }
 /// is the lighter one for phones: faster and cooler, less clever.
 enum BrainEngine { cloud, device, deviceLite }
 
+/// The look of Aura's core on the home screen.
+enum AuraLook {
+  prism('Nucleo prismatico'),
+  plasma('Plasma'),
+  fire('Fuoco'),
+  nebula('Squarcio nello spazio');
+
+  const AuraLook(this.label);
+  final String label;
+}
+
 /// Kinds of things Aura may tell you on her own, each one can be turned off
 /// in settings. Emergencies always get through.
 enum NotifyCategory {
@@ -69,7 +80,13 @@ class AuraSettings {
     this.permissionsAsked = false,
     this.batteryAsked = false,
     this.voiceVolume = 1.0,
+    this.look = AuraLook.prism,
+    this.hue = 0,
   });
+
+  /// Theme of the core, and its color as a hue turn (0-1, 0 = natural).
+  final AuraLook look;
+  final double hue;
 
   /// Loudness of Aura's own voice, 0.1-1, apart from the system volume.
   final double voiceVolume;
@@ -104,6 +121,8 @@ class AuraSettings {
     bool? permissionsAsked,
     bool? batteryAsked,
     double? voiceVolume,
+    AuraLook? look,
+    double? hue,
   }) => AuraSettings(
     irony: irony ?? this.irony,
     chattiness: chattiness ?? this.chattiness,
@@ -115,6 +134,8 @@ class AuraSettings {
     permissionsAsked: permissionsAsked ?? this.permissionsAsked,
     batteryAsked: batteryAsked ?? this.batteryAsked,
     voiceVolume: (voiceVolume ?? this.voiceVolume).clamp(0.1, 1.0),
+    look: look ?? this.look,
+    hue: (hue ?? this.hue) % 1.0,
   );
 
   InterventionPolicy get policy => switch (chattiness) {
@@ -163,6 +184,8 @@ class AuraSettings {
       batteryAsked: all['${_prefix}batteryAsked'] == 'true',
       voiceVolume: (double.tryParse(all['${_prefix}voiceVolume'] ?? '') ?? 1.0)
           .clamp(0.1, 1.0),
+      look: AuraLook.values.asNameMap()[all['${_prefix}look']] ?? AuraLook.prism,
+      hue: (double.tryParse(all['${_prefix}hue'] ?? '') ?? 0) % 1.0,
     );
   }
 
@@ -180,5 +203,7 @@ class AuraSettings {
       '${_prefix}voiceVolume',
       voiceVolume.toStringAsFixed(2),
     );
+    await store.remember('${_prefix}look', look.name);
+    await store.remember('${_prefix}hue', hue.toStringAsFixed(3));
   }
 }

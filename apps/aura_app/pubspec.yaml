@@ -45,6 +45,10 @@ flutter:
   uses-material-design: true
   shaders:
     - shaders/aura_core.frag
+    - shaders/look_prism.frag
+    - shaders/look_plasma.frag
+    - shaders/look_fire.frag
+    - shaders/look_nebula.frag
   assets:
     - assets/kws/
     - assets/wake/

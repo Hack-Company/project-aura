@@ -9,6 +9,7 @@ import 'adapters/aura_wake_word.dart'
 import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
 import 'claude_key_tile.dart';
+import 'prism/look_palette.dart';
 import 'services.dart';
 import 'connections_page.dart';
 import 'diagnostics_page.dart';
@@ -24,7 +25,11 @@ class SettingsPage extends StatefulWidget {
     this.onVoiceChanged,
     this.wake,
     this.onConnectionsChanged,
+    this.onLookChanged,
   });
+
+  /// Called when the home look or its color changes.
+  final Future<void> Function(AuraLook look, double hue)? onLookChanged;
 
   /// Windows: shows Settings › Collegamenti; called after each change.
   final VoidCallback? onConnectionsChanged;
@@ -47,6 +52,69 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// The volume slider while it is being dragged.
   double? _volumeDraft;
+
+  /// The hue slider while it is being dragged.
+  double? _hueDraft;
+
+  Future<void> _setLook(AuraSettings s) async {
+    await _update(s);
+    await widget.onLookChanged?.call(s.look, s.hue);
+  }
+
+  List<Widget> _lookSection(BuildContext context, AuraSettings s) {
+    final title = Theme.of(context).textTheme.titleSmall;
+    final hue = _hueDraft ?? s.hue;
+    final p = LookPalette.of(s.look, hue);
+    return [
+      Text('Tema', style: title),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final l in AuraLook.values)
+            ChoiceChip(
+              key: Key('look-${l.name}'),
+              label: Text(l.label),
+              selected: s.look == l,
+              onSelected: (_) => _setLook((_s ?? s).copyWith(look: l, hue: 0)),
+            ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      Row(
+        children: [
+          Text('Colore', style: title),
+          const Spacer(),
+          Container(
+            width: 64,
+            height: 14,
+            decoration: BoxDecoration(
+              gradient: p.gradient,
+              borderRadius: BorderRadius.circular(7),
+            ),
+          ),
+        ],
+      ),
+      Slider(
+        key: const Key('look-hue'),
+        value: hue,
+        // The scene follows while dragging; saved when the finger lifts.
+        onChanged: (v) {
+          setState(() => _hueDraft = v);
+          widget.onLookChanged?.call(s.look, v);
+        },
+        onChangeEnd: (v) async {
+          _hueDraft = null;
+          await _setLook((_s ?? s).copyWith(hue: v));
+        },
+      ),
+      TextButton(
+        onPressed: () => _setLook((_s ?? s).copyWith(hue: 0)),
+        child: const Text('Colori originali'),
+      ),
+    ];
+  }
 
   /// The cleverer (slower) brain is chosen on this PC.
   bool _smart = false;
@@ -404,6 +472,13 @@ class _SettingsPageState extends State<SettingsPage> {
                     title: 'Carattere',
                     weight: 4,
                     children: _characterSection(context, s),
+                  ),
+                  SettingsSection(
+                    key: const Key('section-look'),
+                    icon: Icons.auto_awesome,
+                    title: 'Aspetto',
+                    weight: 3,
+                    children: _lookSection(context, s),
                   ),
                   if (brain.isNotEmpty)
                     SettingsSection(

@@ -29,6 +29,7 @@ import 'adapters/home_assistant.dart';
 import 'adapters/ics_calendar.dart';
 import 'adapters/imap_mail.dart';
 import 'adapters/weather.dart';
+import 'prism/dashboard.dart';
 import 'adapters/autostart.dart';
 import 'adapters/calculator.dart';
 import 'adapters/connections.dart';
@@ -84,7 +85,19 @@ class AuraServices {
     this.cloudLlm,
     this.wake,
     EarbudButtonSource? button,
-  }) : _button = button;
+    Dashboard? dashboard,
+  }) : _button = button,
+       dashboard = dashboard ?? Dashboard();
+
+  /// Live data for the home panels.
+  final Dashboard dashboard;
+
+  /// The home look and its hue turn, from the settings.
+  final look = ValueNotifier<(AuraLook, double)>((AuraLook.prism, 0));
+
+  Future<void> setLook(AuraLook look, double hue) async {
+    this.look.value = (look, hue);
+  }
 
   /// Aura's own wake word detector (voice training); null in tests and web.
   final AuraWakeWord? wake;
@@ -167,6 +180,7 @@ class AuraServices {
       final windows = defaultTargetPlatform == TargetPlatform.windows;
       IcsCalendar? calendar;
       ImapMail? mail;
+      Dashboard? dashboard;
       if (windows) {
         final pc = PcTools();
         final routines = Routines(
@@ -209,13 +223,20 @@ class AuraServices {
           }
           return parts.join('; ');
         };
+        final weather = Weather();
+        dashboard = Dashboard(
+          calendar: calendar,
+          mail: mail,
+          weather: weather,
+          pc: pc,
+        );
         brain.tools.addAll([
           ...pc.tools,
           ...routines.tools,
           ...HomeAssistant().tools,
           ...calendar.tools,
           ...mail.tools,
-          ...Weather().tools,
+          ...weather.tools,
         ]);
       }
       final voice = VoiceController(
@@ -240,6 +261,7 @@ class AuraServices {
         llm: llm,
         cloudLlm: cloudLlm,
         wake: wake,
+        dashboard: dashboard,
       );
     }
     if (kIsWeb) {
@@ -596,6 +618,8 @@ class AuraServices {
       );
     }
     var settings = await AuraSettings.load(memory);
+    look.value = (settings.look, settings.hue);
+    dashboard.start();
     if (!settings.permissionsAsked && !kIsWeb) {
       await _askAllPermissions();
       settings = settings.copyWith(permissionsAsked: true);
