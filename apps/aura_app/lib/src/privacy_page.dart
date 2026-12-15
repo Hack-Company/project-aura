@@ -1,12 +1,19 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// "I miei dati": everything Aura remembers, with delete, export, erase.
 class PrivacyPage extends StatefulWidget {
-  const PrivacyPage({super.key, required this.store});
+  const PrivacyPage({super.key, required this.store, this.brain});
   final MemoryStore store;
+
+  /// Told when the memory changes here, so Aura stops using what was
+  /// deleted at once.
+  final AuraBrain? brain;
 
   @override
   State<PrivacyPage> createState() => _PrivacyPageState();
@@ -28,7 +35,136 @@ class _PrivacyPageState extends State<PrivacyPage> {
 
   Future<void> _delete(String key) async {
     await widget.store.forget(key);
+    await widget.brain?.reloadMemory();
     await _reload();
+  }
+
+  Future<void> _allow(String stem) async {
+    await widget.brain?.allowTopic(stem);
+    await _reload();
+  }
+
+  void _tell(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<String?> _password(String title, {bool twice = false}) async {
+    final a = TextEditingController(), b = TextEditingController();
+    String? error;
+    final out = await showDialog<String>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setState) => AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: a,
+                obscureText: true,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Password'),
+              ),
+              if (twice)
+                TextField(
+                  controller: b,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: 'Ripeti la password',
+                    errorText: error,
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Annulla'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (a.text.length < 6) {
+                  setState(() => error = 'Almeno 6 caratteri.');
+                } else if (twice && a.text != b.text) {
+                  setState(() => error = 'Le due password non coincidono.');
+                } else {
+                  Navigator.pop(c, a.text);
+                }
+              },
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      ),
+    );
+    a.dispose();
+    b.dispose();
+    return out;
+  }
+
+  Future<Directory> _backupDir() async {
+    final d = Directory(
+      '${(await getApplicationDocumentsDirectory()).path}'
+      '${Platform.pathSeparator}AuraOS',
+    );
+    if (!d.existsSync()) await d.create(recursive: true);
+    return d;
+  }
+
+  Future<void> _backup() async {
+    final pw = await _password('Password del backup', twice: true);
+    if (pw == null) return;
+    final now = DateTime.now().toIso8601String().substring(0, 10);
+    final f = File(
+      '${(await _backupDir()).path}${Platform.pathSeparator}'
+      'aura-backup-$now.aura',
+    );
+    await f.writeAsString(await MemoryBackup.export(widget.store, pw));
+    _tell('Backup cifrato salvato in ${f.path}');
+  }
+
+  Future<void> _restore() async {
+    final files =
+        (await _backupDir())
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.aura'))
+            .toList()
+          ..sort((a, b) => b.path.compareTo(a.path));
+    if (!mounted) return;
+    if (files.isEmpty) {
+      _tell('Nessun backup in Documenti › AuraOS.');
+      return;
+    }
+    final pick = await showDialog<File>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const Text('Quale backup?'),
+        children: [
+          for (final f in files)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, f),
+              child: Text(f.uri.pathSegments.last),
+            ),
+        ],
+      ),
+    );
+    if (pick == null) return;
+    final pw = await _password('Password del backup');
+    if (pw == null) return;
+    try {
+      final n = await MemoryBackup.restore(
+        widget.store,
+        await pick.readAsString(),
+        pw,
+      );
+      await widget.brain?.reloadMemory();
+      await _reload();
+      _tell('Ripristinate $n voci.');
+    } on FormatException catch (e) {
+      _tell('Non riesco: ${e.message}.');
+    }
   }
 
   Future<void> _export() async {
@@ -53,6 +189,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
     );
     if (ok == true) {
       await widget.store.eraseAll();
+      await widget.brain?.reloadMemory();
       await _reload();
     }
   }
@@ -63,6 +200,10 @@ class _PrivacyPageState extends State<PrivacyPage> {
         .where((e) => e.key.startsWith(AuraBrain.factPrefix))
         .toList()
       ..sort((a, b) => b.key.compareTo(a.key));
+    final avoided = (_data[AuraBrain.avoidKey] ?? '')
+        .split('\n')
+        .where((t) => t.trim().isNotEmpty)
+        .toList();
     return Scaffold(
       appBar: AppBar(title: const Text('I miei dati')),
       body: ListView(
@@ -99,7 +240,34 @@ class _PrivacyPageState extends State<PrivacyPage> {
                   icon: const Icon(Icons.delete_outline),
                   onPressed: () => _delete(f.key)),
             ),
+          if (avoided.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text('Argomenti di cui non parlo',
+                style: Theme.of(context).textTheme.titleMedium),
+            for (final t in avoided)
+              ListTile(
+                title: Text(t),
+                trailing: IconButton(
+                    tooltip: 'Puoi riparlarne',
+                    icon: const Icon(Icons.undo),
+                    onPressed: () => _allow(t)),
+              ),
+          ],
           const Divider(height: 32),
+          if (!kIsWeb) ...[
+            OutlinedButton.icon(
+                key: const Key('backup'),
+                onPressed: _backup,
+                icon: const Icon(Icons.lock_outline),
+                label: const Text('Backup cifrato della memoria')),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+                key: const Key('restore'),
+                onPressed: _restore,
+                icon: const Icon(Icons.settings_backup_restore),
+                label: const Text('Ripristina da un backup')),
+            const SizedBox(height: 8),
+          ],
           OutlinedButton.icon(
               key: const Key('export'),
               onPressed: _export,

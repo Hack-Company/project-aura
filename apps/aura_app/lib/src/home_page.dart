@@ -481,7 +481,10 @@ class _HomePageState extends State<HomePage> {
           onPressed: () => Navigator.of(context)
               .push(
                 MaterialPageRoute<void>(
-                  builder: (_) => PrivacyPage(store: services.memory),
+                  builder: (_) => PrivacyPage(
+                    store: services.memory,
+                    brain: services.brain,
+                  ),
                 ),
               )
               .then((_) => _brain.init()),

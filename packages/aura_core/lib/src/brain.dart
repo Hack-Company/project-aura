@@ -655,6 +655,16 @@ class AuraBrain {
     await _loadAvoided();
   }
 
+  /// The memory was changed from outside (the "I miei dati" page, a
+  /// restored backup): read it again.
+  Future<void> reloadMemory() => init();
+
+  /// Lets a topic be talked about again.
+  Future<void> allowTopic(String stem) async {
+    _avoided = [for (final t in _avoided) if (t != stem) t];
+    await memory?.remember(avoidKey, _avoided.join('\n'));
+  }
+
   /// Topics the user asked Aura to drop ("non parlare più delle sciure"),
   /// as lowercase stems ("sciur"): never said again, never remembered.
   static const avoidKey = 'avoid:topics';
