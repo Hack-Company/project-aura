@@ -458,6 +458,13 @@ class AuraServices {
     // Aura's own loudness, for every voice she may use.
     _volume = s.voiceVolume;
     _applyVolume();
+    brain.onIrony = (step) async {
+      final cur = await AuraSettings.load(memory);
+      final next = cur.copyWith(irony: (cur.irony + step).clamp(0.0, 1.0));
+      await next.save(memory);
+      next.applyTo(brain);
+      return next.irony;
+    };
     brain.onVoiceVolume = (step) async {
       final cur = await AuraSettings.load(memory);
       final next = cur.copyWith(voiceVolume: cur.voiceVolume + step);

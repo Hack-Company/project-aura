@@ -403,6 +403,37 @@ class AuraBrain {
     }
   }
 
+  /// The evening summary with what is really pending: reminders still to
+  /// come, the notes, tomorrow's calendar.
+  Future<String> _evening(String task) async {
+    final parts = <String>[];
+    final now = clock.now();
+    final end = DateTime(now.year, now.month, now.day + 2);
+    final pending = await reminders?.pending();
+    final soon = <String>[
+      for (final r in pending ?? const <({String key, DateTime at, String text, bool timer})>[])
+        if (r.at.isBefore(end)) r.text,
+    ];
+    if (soon.isNotEmpty) parts.add('promemoria in arrivo: ${soon.join('; ')}');
+    final n = await notes();
+    if (n.isNotEmpty) parts.add('note aperte: ${n.take(6).join('; ')}');
+    for (final t in tools) {
+      if (t.name != 'agenda') continue;
+      try {
+        final a = (await t.run({'quando': 'domani'})
+                .timeout(const Duration(seconds: 15)))
+            .trim();
+        if (a.isNotEmpty && !a.contains('non disponibil')) {
+          parts.add('domani: $a');
+        }
+      } catch (_) {}
+    }
+    return parts.isEmpty
+        ? task
+        : '$task\nDati veri da usare (non inventare altro): '
+            '${parts.join('. ')}';
+  }
+
   static const morningTask =
       'È mattina e l\'utente è appena raggiungibile. Fagli un '
       'buongiorno da assistente: usa gli strumenti per meteo, agenda di oggi '
@@ -438,7 +469,8 @@ class AuraBrain {
         continue; // retried at the next tick within the hour
       }
       await mem.remember(key, day);
-      await initiative(kind == 'mattina' ? await _withFacts(task) : task);
+      await initiative(
+          kind == 'mattina' ? await _withFacts(task) : await _evening(task));
     }
   }
 
@@ -561,6 +593,26 @@ class AuraBrain {
             : 'Abbasso la voce, $pct per cento.';
       case LocalIntent.avoidTopic:
         return avoidTopic(route.args['topic']!);
+      case LocalIntent.note:
+        await addNote(route.args['text']!);
+        return 'Annotato.';
+      case LocalIntent.readNotes:
+        final notes = await this.notes();
+        if (notes.isEmpty) return 'Nessuna nota. Di\' "annota" e poi cosa.';
+        return 'Le tue note: ${notes.take(8).join('; ')}.';
+      case LocalIntent.moreSerious || LocalIntent.moreIronic:
+        final change = onIrony;
+        if (change == null) return null;
+        final more = route.intent == LocalIntent.moreIronic;
+        final level = await change(more ? 0.25 : -0.25);
+        if (more) {
+          return level >= 0.95
+              ? 'Più di così è cattiveria.'
+              : 'Ricevuto. Mi lascerò andare un po\' di più.';
+        }
+        return level <= 0.05
+            ? 'Modalità seria al massimo. Niente battute.'
+            : 'D\'accordo, più seria.';
       case LocalIntent.recall:
         final facts = await _loadFacts();
         if (facts.isEmpty) return 'Di te so solo che mi parli. Dimmi tu cosa ricordare.';
@@ -572,6 +624,59 @@ class AuraBrain {
         return null;
     }
   }
+
+  /// Changes Aura's irony by a step (-1..1) and returns the new level
+  /// (0-1); set by the app, which saves it.
+  Future<double> Function(double step)? onIrony;
+
+  /// Quick notes ("annota..."), newest last.
+  static const notesKey = 'notes:list';
+
+  Future<List<String>> notes() async {
+    final raw = await memory?.recall(notesKey);
+    if (raw == null) return const [];
+    try {
+      return [for (final e in jsonDecode(raw) as List) '$e'];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> addNote(String text) async {
+    final mem = memory;
+    if (mem == null || text.trim().isEmpty) return;
+    await mem.remember(notesKey, jsonEncode([...await notes(), text.trim()]));
+  }
+
+  late final AuraTool _noteTool = FunctionTool(
+    name: 'note',
+    description: 'Note veloci dell\'utente: aggiungi una nota, leggile o '
+        'cancellale tutte.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'azione': {
+          'type': 'string',
+          'enum': ['aggiungi', 'leggi', 'cancella_tutte'],
+        },
+        'testo': {'type': 'string'},
+      },
+      'required': ['azione'],
+    },
+    run: (i) async {
+      switch ('${i['azione']}') {
+        case 'aggiungi':
+          await addNote('${i['testo'] ?? ''}');
+          return 'nota salvata';
+        case 'cancella_tutte':
+          await memory?.forget(notesKey);
+          return 'note cancellate';
+        default:
+          final n = await notes();
+          return n.isEmpty ? 'nessuna nota' : n.join('; ');
+      }
+    },
+  );
 
   /// Changes the loudness of Aura's own voice by a step and returns the
   /// new level (0.1-1); set by the app, which saves it.
@@ -818,6 +923,7 @@ class AuraBrain {
         tools: _recorded([
           ...tools,
           if (memory != null) _rememberTool,
+          if (memory != null) _noteTool,
           ...?reminders?.tools,
         ]),
         toolsDisabled: toolsDisabled,
