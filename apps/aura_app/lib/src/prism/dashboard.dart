@@ -7,6 +7,8 @@ import '../adapters/ics_calendar.dart';
 import '../adapters/imap_mail.dart';
 import '../adapters/local_llm.dart';
 import '../adapters/pc_tools.dart';
+import '../adapters/gpu_load_stub.dart'
+    if (dart.library.ffi) '../adapters/gpu_load.dart';
 import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
 import '../adapters/weather.dart';
@@ -25,22 +27,42 @@ class Dashboard extends ChangeNotifier {
   final PcTools? pc;
 
   String? weatherText, town;
+
+  /// Why the weather is missing though the town is known (no network...).
+  String? weatherError;
   List<CalendarEvent> agenda = const [];
+
+  /// The first event after today, shown when today is free.
+  CalendarEvent? nextEvent;
   List<MailHeader> unread = const [];
   SysSample? sys;
+
+  /// Alarms, timers and reminders still to come (set by the app).
+  Future<List<({String key, DateTime at, String text, bool timer})>> Function()?
+  pendingReminders;
+  List<({String key, DateTime at, String text, bool timer})> alarms = const [];
+
+  /// Graphics cards, dedicated first (PC only).
+  List<GpuReading> gpus = const [];
   String? playing;
 
   /// Lines of "Mentre riposavo" (label, value), from the self-improvement.
   List<(String, String)> rested = const [];
 
   final _timers = <Timer>[];
+  StreamSubscription<void>? _townSub;
+  Timer? _weatherRetry;
   bool _started = false;
 
   void start() {
     if (_started) return;
     _started = true;
     _every(const Duration(seconds: 3), _sys);
-    if (weather != null) _every(const Duration(minutes: 30), _weather);
+    _every(const Duration(seconds: 10), _alarms);
+    if (weather != null) {
+      _every(const Duration(minutes: 30), _weather);
+      _townSub = Weather.townChanged.stream.listen((_) => _safe(_weather));
+    }
     if (calendar != null) _every(const Duration(minutes: 10), _agenda);
     if (mail != null) _every(const Duration(minutes: 5), _mail);
     if (pc != null) _every(const Duration(seconds: 45), _playing);
@@ -59,8 +81,16 @@ class Dashboard extends ChangeNotifier {
     }
   }
 
+  Future<void> _alarms() async {
+    final f = pendingReminders;
+    if (f == null) return;
+    alarms = await f();
+    notifyListeners();
+  }
+
   Future<void> _sys() async {
     sys = SysLoad.instance.sample();
+    if (pc != null) gpus = GpuLoad.instance.sample();
     notifyListeners();
   }
 
@@ -68,14 +98,54 @@ class Dashboard extends ChangeNotifier {
     final c = await Connections.read(Weather.name);
     if (c == null) return;
     town = c['citta'];
-    weatherText = await weather!.forecast();
+    _weatherRetry?.cancel();
+    String text;
+    try {
+      text = await weather!.forecast().timeout(const Duration(seconds: 20));
+    } catch (e) {
+      debugPrint('Meteo: $e');
+      text = 'meteo non disponibile ora ($e)';
+    }
+    if (text.startsWith('meteo non disponibile') ||
+        text.contains('previsioni non disponibili')) {
+      // Keep the last good forecast; try again soon instead of in 30 min.
+      // The reason stays visible: it tells what to fix.
+      final why = RegExp(r'\((.+)\)$').firstMatch(text)?.group(1);
+      weatherError =
+          'Meteo non raggiungibile ora, riprovo tra poco.'
+          '${why == null ? '' : '\n$why'}';
+      debugPrint('Meteo: $text');
+      _weatherRetry = Timer(const Duration(minutes: 2), () => _safe(_weather));
+    } else {
+      weatherText = text;
+      weatherError = null;
+    }
     notifyListeners();
+  }
+
+  /// Sets the user's town from the widget; null when done, else the reason.
+  Future<String?> setTown(String name) async {
+    final out = await (weather ?? Weather()).setTown(name);
+    if (out.startsWith('Non trovo')) return out;
+    if (weather != null) await _safe(_weather);
+    return null;
   }
 
   Future<void> _agenda() async {
     final now = DateTime.now();
     final day = DateTime(now.year, now.month, now.day);
     agenda = await calendar!.events(day, day.add(const Duration(days: 1)));
+    nextEvent = null;
+    if (agenda.isEmpty) {
+      // A free day still shows what comes next.
+      final later = await calendar!.events(
+        day.add(const Duration(days: 1)),
+        day.add(const Duration(days: 60)),
+      );
+      if (later.isNotEmpty) {
+        nextEvent = later.reduce((a, b) => a.start.isBefore(b.start) ? a : b);
+      }
+    }
     notifyListeners();
   }
 
@@ -106,6 +176,8 @@ class Dashboard extends ChangeNotifier {
     for (final t in _timers) {
       t.cancel();
     }
+    _weatherRetry?.cancel();
+    _townSub?.cancel();
     super.dispose();
   }
 }

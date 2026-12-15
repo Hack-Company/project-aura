@@ -1,11 +1,21 @@
-name: iOS simulator build
-# Manual only: macOS runners cost 10x Linux minutes on private repos.
+name: iOS (iPhone and iPad)
+# The repo is public: macOS minutes are free. The app is checked on an
+# iPhone simulator, then built for real devices without a signature (an
+# Apple account signs it: Xcode with a free Apple ID, or the paid program).
 on:
+  pull_request:
+    paths:
+      - apps/aura_app/**
+      - packages/**
+      - .github/workflows/ios.yml
   workflow_dispatch:
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   ios:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -13,5 +23,25 @@ jobs:
           flutter-version: 3.50.2
           channel: stable
           cache: true
-      - working-directory: apps/aura_app
-        run: flutter build ios --simulator --debug
+      - name: Start an iPhone simulator
+        id: sim
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: The real iPhone app starts, answers and opens its pages
+        working-directory: apps/aura_app
+        run: flutter test integration_test/apple_smoke_test.dart -d ${{ steps.sim.outputs.id }} --reporter expanded
+      - name: Build for iPhone and iPad (not signed)
+        working-directory: apps/aura_app
+        run: flutter build ios --release --no-codesign --dart-define=AURA_BUILD="$(date -u +%Y-%m-%d) ${GITHUB_SHA::7}"
+      - name: Package Runner.app as an unsigned .ipa
+        run: |
+          mkdir -p Payload
+          cp -R apps/aura_app/build/ios/iphoneos/Runner.app Payload/
+          zip -qry AuraOS-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auraos-ios-unsigned
+          path: AuraOS-ios-unsigned.ipa
+          retention-days: 14

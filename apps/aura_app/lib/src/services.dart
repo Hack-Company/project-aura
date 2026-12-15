@@ -267,7 +267,7 @@ class AuraServices {
             );
           },
         );
-        calendar = IcsCalendar();
+        calendar = IcsCalendar(travel: Weather().travelMinutes);
         mail = ImapMail();
         // Good morning with real data: weather, today's agenda, new email.
         brain.briefingFacts = () async {
@@ -416,13 +416,16 @@ class AuraServices {
           await _localLlm?.dispose();
           _localLlm = null;
         }
-        final local = _localLlm ??= LocalLlmClient(
-          m,
-          model: model,
-          mobile: _mobile,
-          thermal: _mobile ? thermalStatus : null,
-          gpu: _desktop && (await PcHardware.detect()).usableGpu,
-        )..vramBytes = (await PcHardware.detect()).vramBytes;
+        final local = _localLlm ??=
+            LocalLlmClient(
+                m,
+                model: model,
+                mobile: _mobile,
+                thermal: _mobile ? thermalStatus : null,
+                gpu: _desktop && (await PcHardware.detect()).usableGpu,
+              )
+              ..vramBytes = (await PcHardware.detect()).vramBytes
+              ..gpuIndex = (await PcHardware.detect()).gpuIndex;
         // The tuning the self-improvement found best on the user's requests.
         final tuned = await memory.recall(TuneJob.key);
         if (tuned != null && LocalLlmClient.variants.contains(tuned)) {
@@ -454,15 +457,21 @@ class AuraServices {
       }
     }
     // Aura's own loudness, for every voice she may use.
-    final sys = systemTts;
-    if (sys is NativeTextToSpeech) sys.volume = s.voiceVolume;
-    _auraTts?.volume = s.voiceVolume;
+    _volume = s.voiceVolume;
+    _applyVolume();
+    brain.onIrony = (step) async {
+      final cur = await AuraSettings.load(memory);
+      final next = cur.copyWith(irony: (cur.irony + step).clamp(0.0, 1.0));
+      await next.save(memory);
+      next.applyTo(brain);
+      return next.irony;
+    };
     brain.onVoiceVolume = (step) async {
       final cur = await AuraSettings.load(memory);
       final next = cur.copyWith(voiceVolume: cur.voiceVolume + step);
       await next.save(memory);
-      _auraTts?.volume = next.voiceVolume;
-      if (sys is NativeTextToSpeech) sys.volume = next.voiceVolume;
+      _volume = next.voiceVolume;
+      _applyVolume();
       return next.voiceVolume;
     };
     if (tts != null && systemTts != null) {
@@ -486,7 +495,7 @@ class AuraServices {
           // Whole sentences keep the intonation; phones split the first
           // one at a comma to start talking sooner.
           splitFirst: !_desktop,
-        )..volume = s.voiceVolume;
+        )..volume = _nightVolume;
         // If Aura's voice fails or stalls, the system voice says it instead
         // and the reason shows on screen: never silence.
         await tts!.use(
@@ -572,12 +581,43 @@ class AuraServices {
   /// Settings key: the user picked the cleverer (slower) brain on the PC.
   static const smartBrainKey = 'setting:pcBrainSmart';
 
+  /// Aura's loudness as set by the user (0.1-1).
+  double _volume = 1;
+
+  /// Night mode, 22-7: softer voice, shorter answers.
+  static bool isNight(DateTime t) => t.hour >= 22 || t.hour < 7;
+  double get _nightVolume => brain.night ? _volume * 0.6 : _volume;
+
+  void _applyVolume() {
+    final sys = systemTts;
+    if (sys is NativeTextToSpeech) sys.volume = _nightVolume;
+    _auraTts?.volume = _nightVolume;
+  }
+
+  void _night() {
+    final on = isNight(DateTime.now());
+    if (on == brain.night) return;
+    brain.night = on;
+    _applyVolume();
+  }
+
   Future<SpeechModel?> _brainModel(AuraSettings s, ModelStore m) async {
     if (s.brain == BrainEngine.cloud) return null;
     // A better brain the self-improvement tried and kept.
     if (_desktop && s.brain == BrainEngine.device) {
       final up = await ModelUpgradeJob.chosen(memory, m);
       if (up != null) return up;
+    }
+    // 0.9.1: on a card with less than 8 GB the 9B is split with the
+    // processor and answers slowly and badly; the user chose the 4B fully
+    // on the card. Done once: the 9B can still be picked again.
+    const moved = 'migr:091-brain4b';
+    if (_desktop && await memory.recall(moved) == null) {
+      await memory.remember(moved, 'true');
+      final hw = await PcHardware.detect();
+      if (hw.usableGpu && hw.vramGb < 7.5) {
+        await memory.forget(smartBrainKey);
+      }
     }
     final smart = _desktop && await memory.recall(smartBrainKey) == 'true';
     final full = _mobile
@@ -708,6 +748,20 @@ class AuraServices {
     }
     var settings = await AuraSettings.load(memory);
     look.value = (settings.look, settings.hue);
+    if (defaultTargetPlatform == TargetPlatform.windows && !kIsWeb) {
+      // Ctrl+Alt+A from any program (the Windows runner): Aura listens.
+      const MethodChannel('aura/hotkey').setMethodCallHandler((call) async {
+        if (call.method == 'pressed' && !micMuted.value) {
+          await voice?.activate();
+        }
+      });
+    }
+    if (_desktop && await Connections.read(Weather.name) == null) {
+      // No town yet: the PC's own position, if Windows allows it.
+      unawaited(Weather().townFromPc().catchError((Object _) => null));
+    }
+    final rem = brain.reminders;
+    if (rem != null) dashboard.pendingReminders = rem.pending;
     dashboard.start();
     if (_desktop && autoInstall) await _startImprover();
     await features?.start();
@@ -766,10 +820,11 @@ class AuraServices {
         ).catchError((Object _) {}),
       );
     }
-    _ticker = Timer.periodic(
-      const Duration(seconds: 20),
-      (_) => unawaited(brain.tick().catchError((Object _) {})),
-    );
+    _night();
+    _ticker = Timer.periodic(const Duration(seconds: 20), (_) {
+      _night();
+      unawaited(brain.tick().catchError((Object _) {}));
+    });
     // Background listening: arm the media session (Android foreground
     // service with the microphone type) only once the mic is allowed,
     // otherwise Android 14 refuses to start the service.

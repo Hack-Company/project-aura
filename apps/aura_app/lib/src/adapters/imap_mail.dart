@@ -73,6 +73,104 @@ class ImapMail {
   }
 
   /// Unread messages of the last [days] days, newest first.
+  /// The [n]-th most recent unread email (1 = newest), whole: sender with
+  /// address (to reply), subject and text. Still unread after this.
+  Future<String> readOne(int n) async {
+    final c = await Connections.read(name);
+    final user = c?['email']?.trim() ?? '';
+    final pass = c?['password'] ?? '';
+    if (user.isEmpty || pass.isEmpty) {
+      throw StateError('email non collegata (Impostazioni › Collegamenti)');
+    }
+    final host = (c?['server']?.trim().isNotEmpty ?? false)
+        ? c!['server']!.trim()
+        : serverFor(user);
+    final s = _ImapSession(await _connect(host));
+    try {
+      await s.greeting();
+      await s.command('LOGIN ${_quote(user)} ${_quote(pass)}');
+      await s.command('EXAMINE INBOX');
+      final found = await s.command('SEARCH UNSEEN');
+      final ids = RegExp(r'^\* SEARCH([\d ]*)', multiLine: true)
+          .firstMatch(found)?[1]
+          ?.trim()
+          .split(' ')
+          .where((x) => x.isNotEmpty)
+          .toList();
+      if (ids == null || ids.isEmpty) return 'nessuna email non letta';
+      if (n < 1 || n > ids.length) {
+        return 'ci sono solo ${ids.length} non lette';
+      }
+      final id = ids[ids.length - n];
+      final head = await s.command(
+        'FETCH $id (BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])',
+      );
+      final body = await s.command('FETCH $id (BODY.PEEK[TEXT]<0.12000>)');
+      final unfolded = head.replaceAll(RegExp(r'\r?\n[ \t]+'), ' ');
+      String field(String f) => decodeWords(
+        RegExp(
+              '^$f:\\s*(.*)\$',
+              multiLine: true,
+              caseSensitive: false,
+            ).firstMatch(unfolded)?[1]?.trim() ??
+            '',
+      );
+      final text = plainText(body);
+      return 'da: ${field('From')}\noggetto: ${field('Subject')}\n'
+          'testo: ${text.length > 3000 ? '${text.substring(0, 3000)}…' : text}';
+    } finally {
+      unawaited(s.command('LOGOUT').catchError((Object _) => ''));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      s.close();
+    }
+  }
+
+  /// The readable text of a message body: the text/plain part when there
+  /// is one, decoded (quoted-printable, base64), else the HTML stripped.
+  static String plainText(String raw) {
+    var part = raw;
+    final plain = RegExp(
+      r'Content-Type:\s*text/plain[^\n]*\n(?:[^\n]+\n)*?\r?\n([\s\S]*?)(?:\r?\n--|$)',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    final header = plain?[0] ?? '';
+    if (plain != null) part = plain[1]!;
+    if (RegExp('base64', caseSensitive: false).hasMatch(header)) {
+      try {
+        part = utf8.decode(
+          base64.decode(part.replaceAll(RegExp(r'\s'), '')),
+          allowMalformed: true,
+        );
+      } catch (_) {}
+    } else if (RegExp(
+      'quoted-printable',
+      caseSensitive: false,
+    ).hasMatch(header.isEmpty ? raw : header)) {
+      final bytes = <int>[];
+      final q = part.replaceAll(RegExp(r'=\r?\n'), '');
+      for (var i = 0; i < q.length; i++) {
+        if (q[i] == '=' &&
+            i + 2 < q.length &&
+            RegExp(r'^[0-9A-Fa-f]{2}$').hasMatch(q.substring(i + 1, i + 3))) {
+          bytes.add(int.parse(q.substring(i + 1, i + 3), radix: 16));
+          i += 2;
+        } else {
+          bytes.addAll(utf8.encode(q[i]));
+        }
+      }
+      part = utf8.decode(bytes, allowMalformed: true);
+    }
+    return part
+        .replaceAll(RegExp(r'^\* \d+ FETCH.*$', multiLine: true), '')
+        .replaceAll(RegExp(r'^\w+ OK .*$', multiLine: true), '')
+        .replaceAll(RegExp(r'<style[\s\S]*?</style>', caseSensitive: false), '')
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll(RegExp(r'[ \t]+'), ' ')
+        .replaceAll(RegExp(r'\n\s*\n+'), '\n')
+        .trim();
+  }
+
   Future<List<MailHeader>> unread({int days = 3, int limit = 10}) async {
     final c = await Connections.read(name);
     final user = c?['email']?.trim() ?? '';
@@ -255,6 +353,27 @@ class ImapMail {
           return m.isEmpty
               ? 'nessuna email non letta'
               : '${m.length} non lette: ${m.join('; ')}';
+        } catch (e) {
+          return 'email non disponibile: ${'$e'.split('\n').first}';
+        }
+      },
+    ),
+    FunctionTool(
+      name: 'leggi_email',
+      description:
+          'Legge per intero una email non letta (1 = la più recente): '
+          'mittente con indirizzo, oggetto e testo. Per leggerla ad alta '
+          'voce o riassumerla; per rispondere usa poi scrivi_email con '
+          'l\'indirizzo del mittente e "Re: oggetto".',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'numero': {'type': 'integer'},
+        },
+      },
+      run: (i) async {
+        try {
+          return await readOne((i['numero'] as num?)?.toInt() ?? 1);
         } catch (e) {
           return 'email non disponibile: ${'$e'.split('\n').first}';
         }

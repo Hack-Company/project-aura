@@ -26,7 +26,11 @@ class AuraWidgetSpec {
     required this.build,
     this.storeId,
     this.desktopOnly = false,
+    this.pinBottom = false,
   });
+
+  /// Kept at the bottom of its column (the music, out of the way).
+  final bool pinBottom;
 
   final String id;
   final String title;
@@ -114,6 +118,94 @@ String _hm(DateTime t) =>
 
 const _muted = TextStyle(color: Colors.white60, height: 1.4);
 
+const _wd = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
+
+/// "domani", or "mar 15/12".
+String _day(DateTime t) {
+  final now = DateTime.now();
+  final d = DateTime(t.year, t.month, t.day);
+  final today = DateTime(now.year, now.month, now.day);
+  if (d.difference(today).inDays == 1) return 'domani';
+  return '${_wd[t.weekday - 1]} ${t.day}/${t.month}';
+}
+
+/// "tra 4 min" for a timer.
+String _left(DateTime at) {
+  final m = at.difference(DateTime.now()).inSeconds;
+  if (m < 60) return 'tra ${m < 0 ? 0 : m} s';
+  if (m < 3600) return 'tra ${(m / 60).ceil()} min';
+  return _hm(at);
+}
+
+/// "07:00", or "domani 07:00".
+String _when(DateTime at) {
+  final now = DateTime.now();
+  final same =
+      at.year == now.year && at.month == now.month && at.day == now.day;
+  return same ? _hm(at) : '${_day(at)} ${_hm(at)}';
+}
+
+/// Asks the user's town and saves it for the weather.
+Future<void> askTown(BuildContext context, Dashboard d) async {
+  final field = TextEditingController(text: d.town ?? '');
+  String? error;
+  var busy = false;
+  await showDialog<void>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) {
+        Future<void> save() async {
+          final name = field.text.trim();
+          if (name.isEmpty || busy) return;
+          setState(() => busy = true);
+          String? out;
+          try {
+            out = await d.setTown(name);
+          } catch (_) {
+            out = 'Non riesco a cercare la città ora: controlla la rete.';
+          }
+          if (!context.mounted) return;
+          if (out == null) {
+            Navigator.pop(context);
+          } else {
+            setState(() {
+              busy = false;
+              error = out;
+            });
+          }
+        }
+
+        return AlertDialog(
+          title: const Text('La tua città'),
+          content: TextField(
+            key: const Key('weather-town-field'),
+            controller: field,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            decoration: InputDecoration(
+              hintText: 'Per esempio Riccione',
+              errorText: error,
+            ),
+            onSubmitted: (_) => save(),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Annulla'),
+            ),
+            FilledButton(
+              key: const Key('weather-town-save'),
+              onPressed: busy ? null : save,
+              child: Text(busy ? 'Cerco…' : 'Salva'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  field.dispose();
+}
+
 /// The built-in widgets, in their default order.
 List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
   AuraWidgetSpec(
@@ -131,15 +223,33 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
     description: 'Tempo di oggi e di domani nella tua città.',
     icon: Icons.wb_sunny_outlined,
     side: WidgetSide.left,
-    build: (c, d, p) => GlassPanel(
-      palette: p,
-      label: d.town == null ? 'Meteo' : 'Meteo · ${d.town}',
-      child: d.weatherText == null
-          ? const Text(
-              'Dimmi in che città sei, o impostala in Collegamenti.',
-              style: _muted,
-            )
-          : Text(d.weatherText!, style: const TextStyle(height: 1.4)),
+    build: (c, d, p) => Tooltip(
+      message: 'Cambia città',
+      child: InkWell(
+        key: const Key('weather-town'),
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => askTown(c, d),
+        child: GlassPanel(
+          palette: p,
+          label: d.town == null ? 'Meteo' : 'Meteo · ${d.town}',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (d.weatherText != null)
+                Text(d.weatherText!, style: const TextStyle(height: 1.4)),
+              if (d.weatherError != null)
+                Text(d.weatherError!, style: _muted)
+              else if (d.weatherText == null)
+                Text(
+                  d.town == null
+                      ? 'Tocca qui per scegliere la tua città.'
+                      : 'Carico il meteo…',
+                  style: _muted,
+                ),
+            ],
+          ),
+        ),
+      ),
     ),
   ),
   AuraWidgetSpec(
@@ -152,12 +262,26 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
       palette: p,
       label: 'Oggi',
       child: d.agenda.isEmpty
-          ? Text(
-              d.calendar == null
-                  ? 'Calendario non disponibile qui.'
-                  : 'Nessun impegno oggi (o calendario da collegare in '
-                        'Impostazioni › Collegamenti).',
-              style: _muted,
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  d.calendar == null
+                      ? 'Calendario non disponibile qui.'
+                      : d.nextEvent != null
+                      ? 'Nessun impegno oggi. Il prossimo:'
+                      : 'Nessun impegno oggi (o calendario da collegare in '
+                            'Impostazioni › Collegamenti).',
+                  style: _muted,
+                ),
+                if (d.nextEvent case final e?)
+                  PanelRow(
+                    e.allDay
+                        ? _day(e.start)
+                        : '${_day(e.start)} ${_hm(e.start)}',
+                    e.title,
+                  ),
+              ],
             )
           : Column(
               children: [
@@ -165,6 +289,36 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
                   PanelRow(
                     e.allDay ? 'tutto il giorno' : _hm(e.start),
                     e.title,
+                  ),
+              ],
+            ),
+    ),
+  ),
+  AuraWidgetSpec(
+    id: 'sveglie',
+    title: 'Sveglie e timer',
+    description:
+        'Timer, sveglie e promemoria in arrivo: te li dico io '
+        'quando scadono.',
+    icon: Icons.alarm,
+    side: WidgetSide.left,
+    build: (c, d, p) => GlassPanel(
+      palette: p,
+      label: 'Sveglie e timer',
+      child: d.alarms.isEmpty
+          ? const Text(
+              'Niente in arrivo. Di\' "timer di 10 minuti" o "svegliami '
+              'alle 7".',
+              style: _muted,
+            )
+          : Column(
+              children: [
+                for (final a in d.alarms.take(4))
+                  PanelRow(
+                    a.timer ? _left(a.at) : _when(a.at),
+                    a.text.isEmpty
+                        ? (a.timer ? 'Timer' : 'Promemoria')
+                        : a.text,
                   ),
               ],
             ),
@@ -223,6 +377,14 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
                     palette: p,
                   ),
               ],
+              for (final g in d.gpus)
+                PanelBar(
+                  '${g.dedicated ? 'Scheda video' : 'Grafica integrata'} '
+                  '${g.shortName}: ${g.load.round()}%'
+                  '${g.tempC == null ? '' : ' · ${g.tempC} °C'}',
+                  g.load / 100,
+                  palette: p,
+                ),
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
@@ -260,6 +422,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
       icon: Icons.music_note_outlined,
       side: WidgetSide.right,
       desktopOnly: true,
+      pinBottom: true,
       build: (c, d, p) => GlassPanel(
         palette: p,
         label: 'In riproduzione',

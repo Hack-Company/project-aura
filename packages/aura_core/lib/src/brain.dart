@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'dates.dart';
 import 'improve/experience.dart';
@@ -334,11 +335,35 @@ class AuraBrain {
   /// Hours of the morning and evening summaries.
   int morningHour = 8, eveningHour = 21;
 
+  DateTime _lastInitiative = DateTime(2000);
+
+  /// True while the user is in a game, a video call or a full-screen app
+  /// (set by the app): Aura then keeps her initiatives for later.
+  bool Function()? busyNow;
+
+  /// Longest answer, in sentences and in time spoken: a small model can
+  /// ramble on, and nobody wants a monologue. Her own initiatives are
+  /// shorter still; at night everything is.
+  int maxSentences = 6;
+  Duration maxTalk = const Duration(seconds: 60);
+  static const initiativeSentences = 3;
+  static const initiativeTalk = Duration(seconds: 30);
+
+  /// Night mode (set by the app): softer voice and shorter answers.
+  bool night = false;
+
   /// Speaks a summary prepared by the model for [task], on her own
   /// initiative (only when idle, and only if the user can hear).
   Future<void> initiative(String task) async {
     if (_current != AuraPhase.idle) return;
     if (state.channel == OutputChannel.silent || state.sleeping) return;
+    // In a call, a film, a full-screen game: later (the PC monitor sets
+    // focus mode).
+    if (state.focusMode || (busyNow?.call() ?? false)) return;
+    // One talk of her own at a time: never two in a row.
+    final now = clock.now();
+    if (now.difference(_lastInitiative) < const Duration(minutes: 10)) return;
+    _lastInitiative = now;
     final gen = _generation;
     await _askCloud(ModelTier.fast, gen, task: task);
     if (gen == _generation) _setPhase(AuraPhase.idle);
@@ -378,11 +403,43 @@ class AuraBrain {
     }
   }
 
+  /// The evening summary with what is really pending: reminders still to
+  /// come, the notes, tomorrow's calendar.
+  Future<String> _evening(String task) async {
+    final parts = <String>[];
+    final now = clock.now();
+    final end = DateTime(now.year, now.month, now.day + 2);
+    final pending = await reminders?.pending();
+    final soon = <String>[
+      for (final r in pending ?? const <({String key, DateTime at, String text, bool timer})>[])
+        if (r.at.isBefore(end)) r.text,
+    ];
+    if (soon.isNotEmpty) parts.add('promemoria in arrivo: ${soon.join('; ')}');
+    final n = await notes();
+    if (n.isNotEmpty) parts.add('note aperte: ${n.take(6).join('; ')}');
+    for (final t in tools) {
+      if (t.name != 'agenda') continue;
+      try {
+        final a = (await t.run({'quando': 'domani'})
+                .timeout(const Duration(seconds: 15)))
+            .trim();
+        if (a.isNotEmpty && !a.contains('non disponibil')) {
+          parts.add('domani: $a');
+        }
+      } catch (_) {}
+    }
+    return parts.isEmpty
+        ? task
+        : '$task\nDati veri da usare (non inventare altro): '
+            '${parts.join('. ')}';
+  }
+
   static const morningTask =
       'È mattina e l\'utente è appena raggiungibile. Fagli un '
       'buongiorno da assistente: usa gli strumenti per meteo, agenda di oggi '
       'ed email importanti non lette se li hai; poi cosa lo aspetta oggi '
-      '(impegni, promemoria, cose che sai di lui). Massimo 4 frasi, parlato.';
+      '(impegni, promemoria). Massimo 3 frasi brevi, parlato, poi basta: '
+      'niente domande, niente commenti, niente altro.';
 
   Future<void> _maybeBriefing() async {
     final mem = memory;
@@ -412,7 +469,8 @@ class AuraBrain {
         continue; // retried at the next tick within the hour
       }
       await mem.remember(key, day);
-      await initiative(kind == 'mattina' ? await _withFacts(task) : task);
+      await initiative(
+          kind == 'mattina' ? await _withFacts(task) : await _evening(task));
     }
   }
 
@@ -441,6 +499,7 @@ class AuraBrain {
   Future<void> rememberFact(String fact) async {
     final mem = memory;
     if (mem == null || fact.trim().isEmpty) return;
+    if (_mentionsAvoided(fact)) return;
     if (_facts.any((f) => f.toLowerCase() == fact.trim().toLowerCase())) return;
     final stamp =
         clock.now().microsecondsSinceEpoch.toString().padLeft(20, '0');
@@ -488,6 +547,26 @@ class AuraBrain {
           for (final (said, text) in await _loadFactEntries())
             if (mentionedDays(text, said).contains(day)) withoutDayWords(text),
         ];
+        // The real calendar first: "che impegni ho?" is about it.
+        String? calendar;
+        for (final t in tools) {
+          if (t.name != 'agenda') continue;
+          try {
+            calendar = (await t
+                    .run({'quando': when}).timeout(const Duration(seconds: 15)))
+                .trim();
+          } catch (_) {}
+        }
+        final known = calendar != null &&
+            calendar.isNotEmpty &&
+            !calendar.contains('non disponibil') &&
+            !calendar.contains('non collegat');
+        if (known) {
+          return due.isEmpty
+              ? calendar
+              : '$calendar Inoltre mi avevi chiesto di ricordarti: '
+                  '${due.join('; ')}.';
+        }
         if (due.isEmpty) {
           return 'Per $when non mi hai chiesto di ricordarti niente. '
               'Giornata libera, almeno sulla carta.';
@@ -512,6 +591,28 @@ class AuraBrain {
         return pct <= 10
             ? 'Più piano di così sussurro e basta.'
             : 'Abbasso la voce, $pct per cento.';
+      case LocalIntent.avoidTopic:
+        return avoidTopic(route.args['topic']!);
+      case LocalIntent.note:
+        await addNote(route.args['text']!);
+        return 'Annotato.';
+      case LocalIntent.readNotes:
+        final notes = await this.notes();
+        if (notes.isEmpty) return 'Nessuna nota. Di\' "annota" e poi cosa.';
+        return 'Le tue note: ${notes.take(8).join('; ')}.';
+      case LocalIntent.moreSerious || LocalIntent.moreIronic:
+        final change = onIrony;
+        if (change == null) return null;
+        final more = route.intent == LocalIntent.moreIronic;
+        final level = await change(more ? 0.25 : -0.25);
+        if (more) {
+          return level >= 0.95
+              ? 'Più di così è cattiveria.'
+              : 'Ricevuto. Mi lascerò andare un po\' di più.';
+        }
+        return level <= 0.05
+            ? 'Modalità seria al massimo. Niente battute.'
+            : 'D\'accordo, più seria.';
       case LocalIntent.recall:
         final facts = await _loadFacts();
         if (facts.isEmpty) return 'Di te so solo che mi parli. Dimmi tu cosa ricordare.';
@@ -523,6 +624,59 @@ class AuraBrain {
         return null;
     }
   }
+
+  /// Changes Aura's irony by a step (-1..1) and returns the new level
+  /// (0-1); set by the app, which saves it.
+  Future<double> Function(double step)? onIrony;
+
+  /// Quick notes ("annota..."), newest last.
+  static const notesKey = 'notes:list';
+
+  Future<List<String>> notes() async {
+    final raw = await memory?.recall(notesKey);
+    if (raw == null) return const [];
+    try {
+      return [for (final e in jsonDecode(raw) as List) '$e'];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> addNote(String text) async {
+    final mem = memory;
+    if (mem == null || text.trim().isEmpty) return;
+    await mem.remember(notesKey, jsonEncode([...await notes(), text.trim()]));
+  }
+
+  late final AuraTool _noteTool = FunctionTool(
+    name: 'note',
+    description: 'Note veloci dell\'utente: aggiungi una nota, leggile o '
+        'cancellale tutte.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'azione': {
+          'type': 'string',
+          'enum': ['aggiungi', 'leggi', 'cancella_tutte'],
+        },
+        'testo': {'type': 'string'},
+      },
+      'required': ['azione'],
+    },
+    run: (i) async {
+      switch ('${i['azione']}') {
+        case 'aggiungi':
+          await addNote('${i['testo'] ?? ''}');
+          return 'nota salvata';
+        case 'cancella_tutte':
+          await memory?.forget(notesKey);
+          return 'note cancellate';
+        default:
+          final n = await notes();
+          return n.isEmpty ? 'nessuna nota' : n.join('; ');
+      }
+    },
+  );
 
   /// Changes the loudness of Aura's own voice by a step and returns the
   /// new level (0.1-1); set by the app, which saves it.
@@ -600,8 +754,89 @@ class AuraBrain {
 
   Future<void> _refreshFacts() async => _facts = await _loadFacts();
 
-  /// Load stored facts at startup.
-  Future<void> init() => _refreshFacts();
+  /// Load stored facts and topics to avoid at startup.
+  Future<void> init() async {
+    await _refreshFacts();
+    await _loadAvoided();
+  }
+
+  /// The memory was changed from outside (the "I miei dati" page, a
+  /// restored backup): read it again.
+  Future<void> reloadMemory() => init();
+
+  /// Lets a topic be talked about again.
+  Future<void> allowTopic(String stem) async {
+    _avoided = [for (final t in _avoided) if (t != stem) t];
+    await memory?.remember(avoidKey, _avoided.join('\n'));
+  }
+
+  /// Topics the user asked Aura to drop ("non parlare più delle sciure"),
+  /// as lowercase stems ("sciur"): never said again, never remembered.
+  static const avoidKey = 'avoid:topics';
+  List<String> _avoided = const [];
+  List<String> get avoidedTopics => _avoided;
+
+  Future<void> _loadAvoided() async {
+    final raw = await memory?.recall(avoidKey);
+    _avoided = raw == null
+        ? const []
+        : [for (final t in raw.split('\n')) if (t.trim().isNotEmpty) t.trim()];
+  }
+
+  /// "sciure" -> "sciur", "calcio" -> "calci": matches the singular and the
+  /// plural. Short words stay whole.
+  static String topicStem(String topic) {
+    final t = topic.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (t.contains(' ') || t.length < 5) return t;
+    return t.replaceFirst(RegExp(r'[aeiouàèéìòù]$'), '');
+  }
+
+  bool _mentionsAvoided(String text) {
+    if (_avoided.isEmpty) return false;
+    final t = text.toLowerCase();
+    return _avoided.any(t.contains);
+  }
+
+  /// Drops [topic]: forgets every fact, note and past exchange that names
+  /// it, and keeps it out of what Aura says from now on.
+  Future<String> avoidTopic(String topic) async {
+    final stem = topicStem(topic);
+    if (stem.length < 3) return 'Di cosa non devo più parlare?';
+    final mem = memory;
+    if (!_avoided.contains(stem)) _avoided = [..._avoided, stem];
+    var dropped = 0;
+    if (mem != null) {
+      await mem.remember(avoidKey, _avoided.join('\n'));
+      final all = await mem.all();
+      for (final MapEntry(:key, :value) in all.entries) {
+        if (key == avoidKey || !value.toLowerCase().contains(stem)) continue;
+        // Lists (day logs, learned answers, clipboard...): keep the items
+        // that do not name the topic.
+        Object? list;
+        try {
+          list = jsonDecode(value);
+        } catch (_) {}
+        if (list is List) {
+          await mem.remember(key, jsonEncode([
+            for (final e in list)
+              if (!jsonEncode(e).toLowerCase().contains(stem)) e,
+          ]));
+          dropped++;
+          continue;
+        }
+        // Settings and learned routes are not about the topic: left alone.
+        if (key.startsWith('settings') || key == ReviewJob.routesKey) continue;
+        await mem.forget(key);
+        dropped++;
+      }
+      _learnedAt = DateTime(2000); // reload what was learned at rest
+    }
+    _history.removeWhere((t) => t.text.toLowerCase().contains(stem));
+    await _refreshFacts();
+    return dropped == 0
+        ? 'Va bene, non ne parlo più.'
+        : 'Fatto: ho dimenticato tutto quello che ne sapevo e non ne parlo più.';
+  }
 
   void _applyLocal(LocalIntent intent) {
     switch (intent) {
@@ -682,11 +917,13 @@ class AuraBrain {
         system: persona.systemPrompt(state, context: _cloudContext()),
         turns: turns,
         tier: tier,
-        maxTokens: maxTokens ?? (state.cognitiveLoad > 0.7 ? 120 : 300),
+        maxTokens: maxTokens ??
+            (state.cognitiveLoad > 0.7 || night ? 120 : 300),
         notes: _notes(),
         tools: _recorded([
           ...tools,
           if (memory != null) _rememberTool,
+          if (memory != null) _noteTool,
           ...?reminders?.tools,
         ]),
         toolsDisabled: toolsDisabled,
@@ -750,10 +987,30 @@ class AuraBrain {
         },
         cancelOnError: true,
       );
+      final limit = task != null
+          ? initiativeSentences
+          : night
+              ? 3
+              : maxSentences;
+      final talk = task != null
+          ? initiativeTalk
+          : night
+              ? const Duration(seconds: 25)
+              : maxTalk;
+      var spoken = 0;
+      DateTime? talkStart;
       try {
         while (gen == _generation) {
+          // Enough said: the rest of the answer is dropped.
+          if (spoken >= limit ||
+              (talkStart != null &&
+                  clock.now().difference(talkStart) > talk)) {
+            break;
+          }
           if (queue.isNotEmpty) {
             final sentence = queue.removeAt(0);
+            talkStart ??= clock.now();
+            spoken++;
             full.write(full.isEmpty ? sentence : ' $sentence');
             await _speakSentence(sentence, gen);
             continue;
@@ -839,7 +1096,11 @@ class AuraBrain {
         ? null
         : 'Cose che sai dell\'utente (usale quando servono): '
             '${facts.join('; ')}';
-    return [today, ...signals, ?remembered].join('. ');
+    final avoided = _avoided.isEmpty
+        ? null
+        : 'L\'utente non vuole che tu parli di questi argomenti, mai e '
+            'neanche per scherzo: ${_avoided.join(', ')}';
+    return [today, ...signals, ?remembered, ?avoided].join('. ');
   }
 
   static const _stop = {
@@ -943,6 +1204,8 @@ class AuraBrain {
   Future<void> _speakSentence(String sentence, int gen,
       {bool proactive = false}) async {
     if (gen != _generation) return;
+    // A topic the user asked to drop: the sentence is left out.
+    if (_mentionsAvoided(sentence)) return;
     final channel = state.channel;
     _outputs.add(AuraOutput(sentence, channel, proactive: proactive));
     if (channel == OutputChannel.silent) return;

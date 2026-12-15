@@ -2,10 +2,10 @@
 /// platform keystore (never in the repo, never in plain files).
 library;
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'secure_store.dart';
 
 class ClaudeKey {
-  static const _storage = FlutterSecureStorage();
+  static const _storage = secureStorage;
   static const _name = 'aura_claude_key';
   static String? _cached;
 

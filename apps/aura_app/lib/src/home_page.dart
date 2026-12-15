@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import 'prism/aura_stage.dart';
@@ -30,20 +32,41 @@ class _HomePageState extends State<HomePage> {
     _layout.value = await WidgetLayout.load(widget.services.memory, _specs);
   }
 
+  /// A side column: the widgets from the top, those pinned to the bottom
+  /// (music) at the bottom; scrolls when they do not fit.
   Widget _widgetColumn(WidgetSide side, LookPalette p) =>
       ValueListenableBuilder<WidgetLayout>(
         valueListenable: _layout,
         builder: (context, layout, _) => AnimatedBuilder(
           animation: widget.services.dashboard,
-          builder: (context, _) => Column(
-            children: [
-              for (final w in layout.shown(_specs, side))
-                KeyedSubtree(
-                  key: Key('home-widget-${w.id}'),
-                  child: w.build(context, widget.services.dashboard, p),
-                ),
-            ],
-          ),
+          builder: (context, _) {
+            final shown = layout.shown(_specs, side);
+            Widget one(AuraWidgetSpec w) => KeyedSubtree(
+              key: Key('home-widget-${w.id}'),
+              child: w.build(context, widget.services.dashboard, p),
+            );
+            final top = [
+              for (final w in shown)
+                if (!w.pinBottom) one(w),
+            ];
+            final bottom = [
+              for (final w in shown)
+                if (w.pinBottom) one(w),
+            ];
+            return CustomScrollView(
+              slivers: [
+                SliverList.list(children: top),
+                if (bottom.isNotEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: bottom,
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       );
 
@@ -108,6 +131,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _loadWidgets();
+    unawaited(_loadChat());
     _subs
       ..add(
         _brain.phases.listen(
@@ -121,6 +145,7 @@ class _HomePageState extends State<HomePage> {
       )
       ..add(
         _brain.outputs.listen((o) {
+          if (_newTurn && !o.proactive) voiceTrace.mark('prima frase');
           setState(() => _addOutput(o));
           _followChat();
         }),
@@ -136,6 +161,7 @@ class _HomePageState extends State<HomePage> {
               _newTurn = true;
               _log.add(AuraOutput('› $t', OutputChannel.silent));
             });
+            _chatChanged();
             _followChat();
           }),
         );
@@ -144,6 +170,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _saveChat?.cancel();
     _layout.dispose();
     for (final s in _subs) {
       s.cancel();
@@ -168,6 +195,37 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  /// The chat survives a restart: the last messages, in the encrypted
+  /// memory.
+  static const _chatKey = 'chat:log';
+  Timer? _saveChat;
+
+  Future<void> _loadChat() async {
+    final raw = await widget.services.memory.recall(_chatKey);
+    if (raw == null || !mounted) return;
+    try {
+      final old = [
+        for (final e in jsonDecode(raw) as List)
+          AuraOutput('$e', OutputChannel.silent),
+      ];
+      setState(() => _log.insertAll(0, old));
+      _followChat();
+    } catch (_) {}
+  }
+
+  void _chatChanged() {
+    _saveChat?.cancel();
+    _saveChat = Timer(const Duration(seconds: 2), () {
+      final keep = _log.length > 60 ? _log.sublist(_log.length - 60) : _log;
+      unawaited(
+        widget.services.memory.remember(
+          _chatKey,
+          jsonEncode([for (final o in keep) o.text]),
+        ),
+      );
+    });
+  }
+
   void _addOutput(AuraOutput o) {
     final last = _log.isEmpty ? null : _log.last;
     if (!o.proactive &&
@@ -180,6 +238,7 @@ class _HomePageState extends State<HomePage> {
       _log.add(o);
     }
     if (!o.proactive) _newTurn = false;
+    _chatChanged();
   }
 
   Future<void> _send() async {
@@ -189,13 +248,31 @@ class _HomePageState extends State<HomePage> {
     if (text.trim().isEmpty) return;
     _newTurn = true;
     setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
+    _chatChanged();
     _followChat();
     await widget.services.voice?.endConversation();
+    // Typed questions are timed too ("Tempi e consumi").
+    voiceTrace.start('domanda scritta');
     await _brain.handleUtterance(text);
+    voiceTrace.mark('risposta completa');
+  }
+
+  /// Esc, or the stop button: Aura stops talking at once.
+  Future<void> _hush() async {
+    await _brain.interrupt();
+    await widget.services.voice?.endConversation();
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.escape): () =>
+          unawaited(_hush()),
+    },
+    child: _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final services = widget.services;
     return ValueListenableBuilder<(AuraLook, double)>(
       valueListenable: services.look,
@@ -262,18 +339,14 @@ class _HomePageState extends State<HomePage> {
           top: 96,
           width: side,
           bottom: 24,
-          child: SingleChildScrollView(
-            child: _widgetColumn(WidgetSide.left, palette),
-          ),
+          child: _widgetColumn(WidgetSide.left, palette),
         ),
         Positioned(
           right: 32,
           top: 96,
           width: side,
           bottom: 24,
-          child: SingleChildScrollView(
-            child: _widgetColumn(WidgetSide.right, palette),
-          ),
+          child: _widgetColumn(WidgetSide.right, palette),
         ),
         Positioned(
           left: (box.maxWidth - chatW) / 2,
@@ -408,7 +481,10 @@ class _HomePageState extends State<HomePage> {
           onPressed: () => Navigator.of(context)
               .push(
                 MaterialPageRoute<void>(
-                  builder: (_) => PrivacyPage(store: services.memory),
+                  builder: (_) => PrivacyPage(
+                    store: services.memory,
+                    brain: services.brain,
+                  ),
                 ),
               )
               .then((_) => _brain.init()),
@@ -454,60 +530,63 @@ class _HomePageState extends State<HomePage> {
               stops: [0, 0.18],
             ).createShader(r),
             blendMode: BlendMode.dstIn,
-            child: ListView.builder(
+            child: _HoverScrollbar(
               controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
-              itemCount: _log.length,
-              itemBuilder: (_, i) {
-                final o = _log[i];
-                final mine = o.text.startsWith('› ');
-                return Align(
-                  alignment: mine
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 600),
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(vertical: 5),
-                      padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
-                      decoration: BoxDecoration(
-                        color: mine
-                            ? Colors.white.withValues(alpha: 0.07)
-                            : palette.panel,
-                        border: Border.all(
+              child: ListView.builder(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
+                itemCount: _log.length,
+                itemBuilder: (_, i) {
+                  final o = _log[i];
+                  final mine = o.text.startsWith('› ');
+                  return Align(
+                    alignment: mine
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 600),
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(vertical: 5),
+                        padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
+                        decoration: BoxDecoration(
                           color: mine
-                              ? Colors.white.withValues(alpha: 0.12)
-                              : palette.edge,
+                              ? Colors.white.withValues(alpha: 0.07)
+                              : palette.panel,
+                          border: Border.all(
+                            color: mine
+                                ? Colors.white.withValues(alpha: 0.12)
+                                : palette.edge,
+                          ),
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (!mine && o.proactive)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: Text(
-                                'DI MIA INIZIATIVA',
-                                style: TextStyle(
-                                  color: palette.a,
-                                  fontSize: 10,
-                                  letterSpacing: 2.5,
-                                  fontWeight: FontWeight.w600,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (!mine && o.proactive)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Text(
+                                  'DI MIA INIZIATIVA',
+                                  style: TextStyle(
+                                    color: palette.a,
+                                    fontSize: 10,
+                                    letterSpacing: 2.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
+                            Text(
+                              mine ? o.text.substring(2) : o.text,
+                              style: const TextStyle(height: 1.4, fontSize: 15),
                             ),
-                          Text(
-                            mine ? o.text.substring(2) : o.text,
-                            style: const TextStyle(height: 1.4, fontSize: 15),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -549,6 +628,13 @@ class _HomePageState extends State<HomePage> {
                     _phase == AuraPhase.listening ? Icons.mic : Icons.mic_none,
                   ),
                 ),
+              if (_phase == AuraPhase.speaking || _phase == AuraPhase.thinking)
+                IconButton(
+                  key: const Key('hush'),
+                  tooltip: 'Zitta (Esc)',
+                  onPressed: _hush,
+                  icon: const Icon(Icons.stop_circle_outlined),
+                ),
               IconButton(
                 key: const Key('send'),
                 onPressed: _send,
@@ -558,6 +644,47 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The chat's scrollbar shows only while the mouse is over the chat, not
+/// each time a new message scrolls it.
+class _HoverScrollbar extends StatefulWidget {
+  const _HoverScrollbar({required this.controller, required this.child});
+  final ScrollController controller;
+  final Widget child;
+
+  @override
+  State<_HoverScrollbar> createState() => _HoverScrollbarState();
+}
+
+class _HoverScrollbarState extends State<_HoverScrollbar> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final plain = ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: widget.child,
+    );
+    // Same tree with or without the mouse, so the list keeps its place:
+    // away from it the thumb is just transparent.
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: ScrollbarTheme(
+        data: ScrollbarTheme.of(context).copyWith(
+          thumbColor: WidgetStatePropertyAll(
+            _hover ? Colors.white.withValues(alpha: 0.35) : Colors.transparent,
+          ),
+        ),
+        child: Scrollbar(
+          controller: widget.controller,
+          thumbVisibility: _hover,
+          child: plain,
+        ),
+      ),
     );
   }
 }

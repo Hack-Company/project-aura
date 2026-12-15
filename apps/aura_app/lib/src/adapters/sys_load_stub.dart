@@ -20,6 +20,8 @@ class SysLoad {
   static final SysLoad instance = SysLoad._();
   String foregroundTitle() => '';
   int clipboardSeq() => 0;
+  double? processCpuSeconds() => null;
+  List<String> windowTitles() => const [];
   SysSample sample() => const SysSample(
     cpu: 0,
     ramUsedGb: 0,

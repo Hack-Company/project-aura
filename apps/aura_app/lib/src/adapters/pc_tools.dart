@@ -259,6 +259,26 @@ class PcTools {
     return 'scritto';
   }
 
+  /// The text selected in the program in use (copied with Ctrl+C, then
+  /// the old clipboard is put back). Empty when nothing is selected.
+  Future<String> selectedText() async {
+    final out = await _ps(
+      r"$old = Get-Clipboard -Raw; Set-Clipboard -Value ' '; "
+      r"Add-Type -Namespace Aura -Name Win -MemberDefinition "
+      r''''[DllImport("user32.dll")] public static extern System.IntPtr '''
+      r'''GetForegroundWindow(); [DllImport("user32.dll")] public static '''
+      r"extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);'; "
+      r"$fp = 0; [void][Aura.Win]::GetWindowThreadProcessId("
+      r"[Aura.Win]::GetForegroundWindow(), [ref]$fp); "
+      r"$s = New-Object -ComObject WScript.Shell; "
+      r"if ($fp -eq [uint32]$env:AURA_PID) { $s.SendKeys('%{TAB}'); "
+      r"Start-Sleep -Milliseconds 350 }; $s.SendKeys('^c'); "
+      r"Start-Sleep -Milliseconds 300; $t = Get-Clipboard -Raw; "
+      r"if ($old) { Set-Clipboard -Value $old }; $t",
+    );
+    return out.trim();
+  }
+
   // --- Screen --------------------------------------------------------------
 
   static const _screenScript =

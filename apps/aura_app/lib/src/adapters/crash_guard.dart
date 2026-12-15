@@ -36,7 +36,9 @@ class CrashGuard {
   /// Features found switched off at this start, with why (for a notice).
   static final crashedNow = <String>[];
 
-  /// At start: steps left open by a crash switch their feature off.
+  /// At start: steps left open by a crash. Closing the app in the middle
+  /// of an answer also leaves one, so a feature is switched off only the
+  /// second time in a row (a real crash comes back; a close does not).
   static Future<List<String>> checkLastRun() async {
     final d = await _dir();
     final found = <String>[];
@@ -45,11 +47,24 @@ class CrashGuard {
       final name = f.uri.pathSegments.last;
       if (!name.startsWith('step-')) continue;
       final feature = name.substring(5);
+      await f.delete();
+      final strike = File('${d.path}/strike-$feature');
+      final before = strike.existsSync()
+          ? (await strike.readAsString()).trim() == version
+          : false;
+      if (!before) {
+        await strike.writeAsString(version);
+        AuraLog.write(
+          'interrotto durante "$feature" all\'avvio precedente '
+          '(app chiusa o crash): riprovo, se si ripete lo spengo',
+        );
+        continue;
+      }
       found.add(feature);
       await File('${d.path}/off-$feature').writeAsString(version);
-      await f.delete();
+      await strike.delete();
       AuraLog.write(
-        'CRASH durante "$feature" all\'avvio precedente: '
+        'CRASH durante "$feature" due volte di fila: '
         'disattivato per la versione $version',
       );
     }
@@ -57,6 +72,26 @@ class CrashGuard {
       ..clear()
       ..addAll(found);
     return found;
+  }
+
+  /// The app is closing normally: open steps are not crashes.
+  static Future<void> closing() async {
+    final d = await _dir();
+    if (d == null) return;
+    for (final f in d.listSync().whereType<File>()) {
+      if (f.uri.pathSegments.last.startsWith('step-')) {
+        try {
+          f.deleteSync();
+        } catch (_) {}
+      }
+    }
+    AuraLog.write('app chiusa');
+  }
+
+  static Future<void> _cleared(String feature) async {
+    final d = await _dir();
+    final strike = File('${d?.path}/strike-$feature');
+    if (d != null && strike.existsSync()) await strike.delete();
   }
 
   /// True when [feature] crashed the app in this version.
@@ -80,6 +115,7 @@ class CrashGuard {
     try {
       final r = await step();
       AuraLog.write('fine: $feature');
+      await _cleared(feature);
       return r;
     } catch (e) {
       AuraLog.write('errore in $feature: $e');

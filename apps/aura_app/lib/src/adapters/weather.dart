@@ -3,7 +3,9 @@
 /// once. No key, no account.
 library;
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:http/http.dart' as http;
@@ -15,9 +17,12 @@ class Weather {
 
   final http.Client _http;
 
+  /// Fires when the user's town changes, so the home widget updates now.
+  static final townChanged = StreamController<void>.broadcast();
+
   static const name = 'meteo';
   static const _agent = {
-    'User-Agent': 'AuraOS/0.8 github.com/Hack-Company/project-aura',
+    'User-Agent': 'AuraOS/0.9 github.com/Hack-Company/project-aura',
   };
 
   Future<Map<String, String>?> _find(String town) async {
@@ -45,7 +50,78 @@ class Weather {
     final place = await _find(town);
     if (place == null) return 'Non trovo "$town".';
     await Connections.write(name, place);
+    townChanged.add(null);
     return 'Meteo per ${place['citta']}.';
+  }
+
+  /// The town where the PC is, from Windows' location service (only if
+  /// the user allows it in Windows), saved for the weather. Null when not
+  /// known; never asks anything.
+  Future<String?> townFromPc() async {
+    if (!Platform.isWindows) return null;
+    const script =
+        r"Add-Type -AssemblyName System.Device; "
+        r"$w = New-Object System.Device.Location.GeoCoordinateWatcher; "
+        r"$w.Start(); $i = 0; "
+        r"while (($w.Status -ne 'Ready') -and ($w.Permission -ne 'Denied') "
+        r"-and $i -lt 50) { Start-Sleep -Milliseconds 200; $i++ }; "
+        r"$c = $w.Position.Location; "
+        r"if (-not $c.IsUnknown) { $ci = [cultureinfo]::InvariantCulture; "
+        r"$c.Latitude.ToString($ci) + ',' + $c.Longitude.ToString($ci) }";
+    final r = await Process.run('powershell', [
+      '-NoProfile',
+      '-Command',
+      script,
+    ]).timeout(const Duration(seconds: 30));
+    final parts = '${r.stdout}'.trim().split(',');
+    if (parts.length != 2) return null;
+    final lat = double.tryParse(parts[0]), lon = double.tryParse(parts[1]);
+    if (lat == null || lon == null) return null;
+    final g = await _http.get(
+      Uri.https('nominatim.openstreetmap.org', '/reverse', {
+        'lat': '$lat',
+        'lon': '$lon',
+        'format': 'json',
+        'zoom': '10',
+        'accept-language': 'it',
+      }),
+      headers: _agent,
+    );
+    final a = ((jsonDecode(g.body) as Map)['address'] as Map?) ?? const {};
+    final town = '${a['city'] ?? a['town'] ?? a['village'] ?? ''}'.trim();
+    if (town.isEmpty) return null;
+    await Connections.write(name, {
+      'citta': town,
+      'lat': '$lat',
+      'lon': '$lon',
+    });
+    townChanged.add(null);
+    return town;
+  }
+
+  /// Minutes by car from the user's town to [place] (OpenStreetMap: the
+  /// place found with Nominatim, the route with OSRM). Null when unknown.
+  Future<int?> travelMinutes(String place) async {
+    final home = await Connections.read(name);
+    if (home == null) return null;
+    final to = await _find(place);
+    if (to == null) return null;
+    final r = await _http
+        .get(
+          Uri.https(
+            'router.project-osrm.org',
+            '/route/v1/driving/'
+                '${home['lon']},${home['lat']};${to['lon']},${to['lat']}',
+            {'overview': 'false'},
+          ),
+          headers: _agent,
+        )
+        .timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) return null;
+    final routes = (jsonDecode(r.body) as Map)['routes'] as List?;
+    if (routes == null || routes.isEmpty) return null;
+    final secs = ((routes.first as Map)['duration'] as num).toDouble();
+    return (secs / 60).ceil();
   }
 
   static const _sky = {
@@ -83,7 +159,7 @@ class Weather {
     final c = asked.isEmpty ? await Connections.read(name) : await _find(asked);
     if (c == null) {
       return asked.isEmpty
-          ? 'non so in che città sei: dimmelo in Impostazioni › Collegamenti'
+          ? 'non so in che città sei: sceglila toccando il widget Meteo o in Impostazioni › Collegamenti'
           : 'non trovo "$asked"';
     }
     final r = await _http.get(
@@ -93,7 +169,9 @@ class Weather {
       }),
       headers: _agent,
     );
-    if (r.statusCode != 200) return 'meteo non disponibile ora';
+    if (r.statusCode != 200) {
+      return 'meteo non disponibile ora (servizio meteo: errore ${r.statusCode})';
+    }
     return summarize(c['citta']!, jsonDecode(r.body) as Map);
   }
 
@@ -108,8 +186,9 @@ class Weather {
       if (at.isAfter(endOfDay)) break;
       final data = s['data'] as Map;
       temps.add(
-        ((data['instant'] as Map)['details'] as Map)['air_temperature']
-            as double,
+        // Whole degrees come as JSON integers ("2", not "2.0").
+        (((data['instant'] as Map)['details'] as Map)['air_temperature'] as num)
+            .toDouble(),
       );
       final code =
           ((data['next_1_hours'] ?? data['next_6_hours'])

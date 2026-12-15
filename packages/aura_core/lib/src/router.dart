@@ -38,13 +38,21 @@ enum LocalIntent {
   abilities,
   voiceLouder,
   voiceSofter,
+  avoidTopic,
+  note,
+  readNotes,
+  moreSerious,
+  moreIronic,
 }
 
 class IntentRouter {
   const IntentRouter();
 
   static final _rules = <(RegExp, LocalIntent)>[
-    (RegExp(r'^(stop|basta|zitta|silenzio)\b'), LocalIntent.stop),
+    (
+      RegExp(r'^(?:(?:ehi|ok)?\s*aura,?\s*)?(stop|basta|zitta|stai zitta|silenzio|smettila|fermati|taci)\b'),
+      LocalIntent.stop
+    ),
     (RegExp(r'\bche or[ae] (sono|è)'), LocalIntent.time),
     (RegExp(r'\bche (giorno|data) è'), LocalIntent.date),
     (
@@ -79,6 +87,18 @@ class IntentRouter {
       r'(parla|parli) (più forte|più alto|a voce più alta)|alza (la tua voce|il volume della tua voce|la voce)|non ti sento');
   static final _softer = RegExp(
       r'(parla|parli) (più piano|più basso|a voce più bassa|più sottovoce)|abbassa (la tua voce|il volume della tua voce|la voce)|(sei|parli) troppo forte');
+  /// "dimentica le sciure", "non parlare più di calcio": a topic to drop.
+  static final _avoid = RegExp(
+      r"^(?:(?:ehi|ok)?\s*aura,?\s*)?(?:dimentica(?:ti)?|scordati|non (?:parlare|parlarmi|nominare) più)\s+(?:(?:di|degli|dei|delle|della|dello|del|dell'|le|i|gli|la|il|lo|l')\s*)?(.+?)[.!]*$",
+      caseSensitive: false);
+  /// "annota comprare il latte", "prendi nota: ...": a quick note.
+  static final _note = RegExp(
+      r'^(?:(?:ehi|ok)?\s*aura,?\s*)?(?:annota(?:ti|mi)?|prendi nota(?: che| di)?|aggiungi alle note)[:,]?\s+(.+)$',
+      caseSensitive: false);
+  static final _readNotes = RegExp(
+      r'(leggi|leggimi|dimmi|quali sono|che) (le )?(mie )?note|cosa ho annotato');
+  static final _serious =
+      RegExp(r'(sii|fai la|diventa|sei troppo) (più )?(seria|ironica)');
   static final _recall =
       RegExp(r'\b(cosa (ricordi|sai) di me|cosa ti ricordi)');
 
@@ -87,6 +107,26 @@ class IntentRouter {
     final rem = _remember.firstMatch(utterance.trim());
     if (rem != null) {
       return LocalRoute(LocalIntent.remember, {'fact': rem.group(1)!.trim()});
+    }
+    final note = _note.firstMatch(utterance.trim());
+    if (note != null) {
+      return LocalRoute(LocalIntent.note, {'text': note.group(1)!.trim()});
+    }
+    if (_readNotes.hasMatch(text)) {
+      return const LocalRoute(LocalIntent.readNotes);
+    }
+    final mood = _serious.firstMatch(text);
+    if (mood != null) {
+      // "sei troppo ironica" means: be more serious.
+      final ironic =
+          (mood.group(3) == 'ironica') != (mood.group(1) == 'sei troppo');
+      return LocalRoute(
+          ironic ? LocalIntent.moreIronic : LocalIntent.moreSerious);
+    }
+    final avoid = _avoid.firstMatch(utterance.trim());
+    if (avoid != null && !avoid.group(1)!.toLowerCase().startsWith('tutt')) {
+      return LocalRoute(
+          LocalIntent.avoidTopic, {'topic': avoid.group(1)!.trim()});
     }
     if (_recall.hasMatch(text)) return const LocalRoute(LocalIntent.recall);
     if (_identity.hasMatch(text)) return const LocalRoute(LocalIntent.identity);
@@ -142,6 +182,11 @@ class IntentRouter {
       case LocalIntent.stop:
       case LocalIntent.remember:
       case LocalIntent.recall:
+      case LocalIntent.avoidTopic:
+      case LocalIntent.note:
+      case LocalIntent.readNotes:
+      case LocalIntent.moreSerious:
+      case LocalIntent.moreIronic:
       case LocalIntent.agenda:
       case LocalIntent.identity:
       case LocalIntent.abilities:

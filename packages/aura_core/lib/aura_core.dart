@@ -33,3 +33,4 @@ export 'src/improve/text_sim.dart';
 export 'src/italian_g2p.dart';
 export 'src/switchable.dart';
 export 'src/trace.dart';
+export 'src/memory_backup.dart';
