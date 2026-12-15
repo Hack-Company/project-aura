@@ -335,11 +335,33 @@ class AuraBrain {
   /// Hours of the morning and evening summaries.
   int morningHour = 8, eveningHour = 21;
 
+  DateTime _lastInitiative = DateTime(2000);
+
+  /// True while the user is in a game, a video call or a full-screen app
+  /// (set by the app): Aura then keeps her initiatives for later.
+  bool Function()? busyNow;
+
+  /// Longest answer, in sentences and in time spoken: a small model can
+  /// ramble on, and nobody wants a monologue. Her own initiatives are
+  /// shorter still; at night everything is.
+  int maxSentences = 6;
+  Duration maxTalk = const Duration(seconds: 60);
+  static const initiativeSentences = 3;
+  static const initiativeTalk = Duration(seconds: 30);
+
+  /// Night mode (set by the app): softer voice and shorter answers.
+  bool night = false;
+
   /// Speaks a summary prepared by the model for [task], on her own
   /// initiative (only when idle, and only if the user can hear).
   Future<void> initiative(String task) async {
     if (_current != AuraPhase.idle) return;
     if (state.channel == OutputChannel.silent || state.sleeping) return;
+    if (busyNow?.call() ?? false) return;
+    // One talk of her own at a time: never two in a row.
+    final now = clock.now();
+    if (now.difference(_lastInitiative) < const Duration(minutes: 10)) return;
+    _lastInitiative = now;
     final gen = _generation;
     await _askCloud(ModelTier.fast, gen, task: task);
     if (gen == _generation) _setPhase(AuraPhase.idle);
@@ -383,7 +405,8 @@ class AuraBrain {
       'È mattina e l\'utente è appena raggiungibile. Fagli un '
       'buongiorno da assistente: usa gli strumenti per meteo, agenda di oggi '
       'ed email importanti non lette se li hai; poi cosa lo aspetta oggi '
-      '(impegni, promemoria, cose che sai di lui). Massimo 4 frasi, parlato.';
+      '(impegni, promemoria). Massimo 3 frasi brevi, parlato, poi basta: '
+      'niente domande, niente commenti, niente altro.';
 
   Future<void> _maybeBriefing() async {
     final mem = memory;
@@ -490,6 +513,26 @@ class AuraBrain {
           for (final (said, text) in await _loadFactEntries())
             if (mentionedDays(text, said).contains(day)) withoutDayWords(text),
         ];
+        // The real calendar first: "che impegni ho?" is about it.
+        String? calendar;
+        for (final t in tools) {
+          if (t.name != 'agenda') continue;
+          try {
+            calendar = (await t
+                    .run({'quando': when}).timeout(const Duration(seconds: 15)))
+                .trim();
+          } catch (_) {}
+        }
+        final known = calendar != null &&
+            calendar.isNotEmpty &&
+            !calendar.contains('non disponibil') &&
+            !calendar.contains('non collegat');
+        if (known) {
+          return due.isEmpty
+              ? calendar
+              : '$calendar Inoltre mi avevi chiesto di ricordarti: '
+                  '${due.join('; ')}.';
+        }
         if (due.isEmpty) {
           return 'Per $when non mi hai chiesto di ricordarti niente. '
               'Giornata libera, almeno sulla carta.';
@@ -757,7 +800,8 @@ class AuraBrain {
         system: persona.systemPrompt(state, context: _cloudContext()),
         turns: turns,
         tier: tier,
-        maxTokens: maxTokens ?? (state.cognitiveLoad > 0.7 ? 120 : 300),
+        maxTokens: maxTokens ??
+            (state.cognitiveLoad > 0.7 || night ? 120 : 300),
         notes: _notes(),
         tools: _recorded([
           ...tools,
@@ -825,10 +869,30 @@ class AuraBrain {
         },
         cancelOnError: true,
       );
+      final limit = task != null
+          ? initiativeSentences
+          : night
+              ? 3
+              : maxSentences;
+      final talk = task != null
+          ? initiativeTalk
+          : night
+              ? const Duration(seconds: 25)
+              : maxTalk;
+      var spoken = 0;
+      DateTime? talkStart;
       try {
         while (gen == _generation) {
+          // Enough said: the rest of the answer is dropped.
+          if (spoken >= limit ||
+              (talkStart != null &&
+                  clock.now().difference(talkStart) > talk)) {
+            break;
+          }
           if (queue.isNotEmpty) {
             final sentence = queue.removeAt(0);
+            talkStart ??= clock.now();
+            spoken++;
             full.write(full.isEmpty ? sentence : ' $sentence');
             await _speakSentence(sentence, gen);
             continue;

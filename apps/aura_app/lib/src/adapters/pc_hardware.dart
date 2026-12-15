@@ -16,7 +16,17 @@ class PcHardware {
     this.vramBytes = 0,
     this.discrete = false,
     this.ramBytes = 0,
+    this.gpuIndex,
+    this.gpus = const [],
   });
+
+  /// llama.cpp's index of the best card ([GpuDeviceInfo.mainGpu]): the
+  /// brain goes there alone, never split with the integrated graphics.
+  final int? gpuIndex;
+
+  /// Every graphics card seen, e.g. "Intel(R) UHD Graphics" and "NVIDIA
+  /// GeForce RTX 3050 Laptop GPU", dedicated ones first.
+  final List<({String name, bool discrete, int vramBytes})> gpus;
 
   /// Best graphics card, or null when only the CPU is usable.
   final String? gpuName;
@@ -73,6 +83,7 @@ class PcHardware {
       }
     } catch (_) {}
     GpuDeviceInfo? best;
+    var all = <GpuDeviceInfo>[];
     LlamaEngine? probe;
     try {
       // Asking the driver can crash the app on some PCs: guarded, and then
@@ -84,6 +95,7 @@ class PcHardware {
         probeStep,
         () => engine.listGpuDevices(probeBackends: const [GpuBackend.vulkan]),
       );
+      all = devices;
       for (final d in devices) {
         final better =
             best == null ||
@@ -104,6 +116,18 @@ class PcHardware {
       vramBytes: best?.memoryTotalBytes ?? 0,
       discrete: best?.type == GpuDeviceType.discreteGpu,
       ramBytes: ram,
+      gpuIndex: best?.mainGpu,
+      gpus: [
+        for (final d in [
+          ...all.where((d) => d.type == GpuDeviceType.discreteGpu),
+          ...all.where((d) => d.type != GpuDeviceType.discreteGpu),
+        ])
+          (
+            name: d.description.isEmpty ? d.name : d.description,
+            discrete: d.type == GpuDeviceType.discreteGpu,
+            vramBytes: d.memoryTotalBytes,
+          ),
+      ],
     );
   }
 }

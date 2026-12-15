@@ -153,6 +153,11 @@ class LocalLlmClient implements LlmClient {
   /// Video memory of the card, set by the app (0 = unknown: all layers).
   int vramBytes = 0;
 
+  /// The card to use (llama.cpp's index), set by the app. Without it
+  /// llama.cpp splits the layers over every card, the integrated one too,
+  /// which then does most of the work at 100%.
+  int? gpuIndex;
+
   /// How many layers to try on the graphics card, best first: all of them
   /// when the model fits with room for the screen's eyes and the working
   /// memory, else the share that fits, then smaller shares.
@@ -204,6 +209,11 @@ class LocalLlmClient implements LlmClient {
                 contextSize: 8192,
                 device: ComputeDevice.gpu,
                 gpuLayers: layers,
+                preferredBackend: GpuBackend.vulkan,
+                splitMode: gpuIndex == null
+                    ? ModelSplitMode.layer
+                    : ModelSplitMode.none,
+                mainGpu: gpuIndex ?? 0,
                 numberOfThreads: _pcThreads,
                 numberOfThreadsBatch: _pcThreads,
               ),

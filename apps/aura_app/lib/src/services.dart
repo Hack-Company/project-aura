@@ -422,7 +422,9 @@ class AuraServices {
           mobile: _mobile,
           thermal: _mobile ? thermalStatus : null,
           gpu: _desktop && (await PcHardware.detect()).usableGpu,
-        )..vramBytes = (await PcHardware.detect()).vramBytes;
+        )
+          ..vramBytes = (await PcHardware.detect()).vramBytes
+          ..gpuIndex = (await PcHardware.detect()).gpuIndex;
         // The tuning the self-improvement found best on the user's requests.
         final tuned = await memory.recall(TuneJob.key);
         if (tuned != null && LocalLlmClient.variants.contains(tuned)) {
@@ -578,6 +580,17 @@ class AuraServices {
     if (_desktop && s.brain == BrainEngine.device) {
       final up = await ModelUpgradeJob.chosen(memory, m);
       if (up != null) return up;
+    }
+    // 0.9.1: on a card with less than 8 GB the 9B is split with the
+    // processor and answers slowly and badly; the user chose the 4B fully
+    // on the card. Done once: the 9B can still be picked again.
+    const moved = 'migr:091-brain4b';
+    if (_desktop && await memory.recall(moved) == null) {
+      await memory.remember(moved, 'true');
+      final hw = await PcHardware.detect();
+      if (hw.usableGpu && hw.vramGb < 7.5) {
+        await memory.forget(smartBrainKey);
+      }
     }
     final smart = _desktop && await memory.recall(smartBrainKey) == 'true';
     final full = _mobile

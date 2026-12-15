@@ -1,4 +1,5 @@
-import 'dart:ui' show PlatformDispatcher;
+import 'dart:async';
+import 'dart:ui' show AppExitResponse, PlatformDispatcher;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +10,10 @@ import 'src/home_page.dart';
 import 'src/onboarding_page.dart';
 import 'src/services.dart';
 import 'src/version.dart';
+
+// Kept alive for the whole run.
+// ignore: unused_element
+AppLifecycleListener? _exit;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -28,6 +33,14 @@ Future<void> main() async {
   final services = await AuraServices.forPlatform();
   final settings = await AuraSettings.load(services.memory);
   settings.applyTo(services.brain);
+  // Closing the window in the middle of an answer is not a crash.
+  _exit = AppLifecycleListener(
+    onExitRequested: () async {
+      await CrashGuard.closing();
+      return AppExitResponse.exit;
+    },
+    onDetach: () => unawaited(CrashGuard.closing()),
+  );
   runApp(AuraApp(services: services, onboarded: settings.onboarded));
   // Permission prompts only after onboarding, over a visible app.
   if (settings.onboarded) await services.start();
