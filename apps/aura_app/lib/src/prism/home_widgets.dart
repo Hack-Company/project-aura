@@ -129,6 +129,22 @@ String _day(DateTime t) {
   return '${_wd[t.weekday - 1]} ${t.day}/${t.month}';
 }
 
+/// "tra 4 min" for a timer.
+String _left(DateTime at) {
+  final m = at.difference(DateTime.now()).inSeconds;
+  if (m < 60) return 'tra ${m < 0 ? 0 : m} s';
+  if (m < 3600) return 'tra ${(m / 60).ceil()} min';
+  return _hm(at);
+}
+
+/// "07:00", or "domani 07:00".
+String _when(DateTime at) {
+  final now = DateTime.now();
+  final same =
+      at.year == now.year && at.month == now.month && at.day == now.day;
+  return same ? _hm(at) : '${_day(at)} ${_hm(at)}';
+}
+
 /// Asks the user's town and saves it for the weather.
 Future<void> askTown(BuildContext context, Dashboard d) async {
   final field = TextEditingController(text: d.town ?? '');
@@ -273,6 +289,36 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
                   PanelRow(
                     e.allDay ? 'tutto il giorno' : _hm(e.start),
                     e.title,
+                  ),
+              ],
+            ),
+    ),
+  ),
+  AuraWidgetSpec(
+    id: 'sveglie',
+    title: 'Sveglie e timer',
+    description:
+        'Timer, sveglie e promemoria in arrivo: te li dico io '
+        'quando scadono.',
+    icon: Icons.alarm,
+    side: WidgetSide.left,
+    build: (c, d, p) => GlassPanel(
+      palette: p,
+      label: 'Sveglie e timer',
+      child: d.alarms.isEmpty
+          ? const Text(
+              'Niente in arrivo. Di\' "timer di 10 minuti" o "svegliami '
+              'alle 7".',
+              style: _muted,
+            )
+          : Column(
+              children: [
+                for (final a in d.alarms.take(4))
+                  PanelRow(
+                    a.timer ? _left(a.at) : _when(a.at),
+                    a.text.isEmpty
+                        ? (a.timer ? 'Timer' : 'Promemoria')
+                        : a.text,
                   ),
               ],
             ),

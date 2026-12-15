@@ -416,15 +416,16 @@ class AuraServices {
           await _localLlm?.dispose();
           _localLlm = null;
         }
-        final local = _localLlm ??= LocalLlmClient(
-          m,
-          model: model,
-          mobile: _mobile,
-          thermal: _mobile ? thermalStatus : null,
-          gpu: _desktop && (await PcHardware.detect()).usableGpu,
-        )
-          ..vramBytes = (await PcHardware.detect()).vramBytes
-          ..gpuIndex = (await PcHardware.detect()).gpuIndex;
+        final local = _localLlm ??=
+            LocalLlmClient(
+                m,
+                model: model,
+                mobile: _mobile,
+                thermal: _mobile ? thermalStatus : null,
+                gpu: _desktop && (await PcHardware.detect()).usableGpu,
+              )
+              ..vramBytes = (await PcHardware.detect()).vramBytes
+              ..gpuIndex = (await PcHardware.detect()).gpuIndex;
         // The tuning the self-improvement found best on the user's requests.
         final tuned = await memory.recall(TuneJob.key);
         if (tuned != null && LocalLlmClient.variants.contains(tuned)) {
@@ -747,6 +748,8 @@ class AuraServices {
     }
     var settings = await AuraSettings.load(memory);
     look.value = (settings.look, settings.hue);
+    final rem = brain.reminders;
+    if (rem != null) dashboard.pendingReminders = rem.pending;
     dashboard.start();
     if (_desktop && autoInstall) await _startImprover();
     await features?.start();

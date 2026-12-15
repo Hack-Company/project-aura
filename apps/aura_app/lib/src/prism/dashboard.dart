@@ -37,6 +37,11 @@ class Dashboard extends ChangeNotifier {
   List<MailHeader> unread = const [];
   SysSample? sys;
 
+  /// Alarms, timers and reminders still to come (set by the app).
+  Future<List<({String key, DateTime at, String text, bool timer})>> Function()?
+  pendingReminders;
+  List<({String key, DateTime at, String text, bool timer})> alarms = const [];
+
   /// Graphics cards, dedicated first (PC only).
   List<GpuReading> gpus = const [];
   String? playing;
@@ -53,6 +58,7 @@ class Dashboard extends ChangeNotifier {
     if (_started) return;
     _started = true;
     _every(const Duration(seconds: 3), _sys);
+    _every(const Duration(seconds: 10), _alarms);
     if (weather != null) {
       _every(const Duration(minutes: 30), _weather);
       _townSub = Weather.townChanged.stream.listen((_) => _safe(_weather));
@@ -73,6 +79,13 @@ class Dashboard extends ChangeNotifier {
     } catch (e) {
       debugPrint('Pannello: $e');
     }
+  }
+
+  Future<void> _alarms() async {
+    final f = pendingReminders;
+    if (f == null) return;
+    alarms = await f();
+    notifyListeners();
   }
 
   Future<void> _sys() async {
