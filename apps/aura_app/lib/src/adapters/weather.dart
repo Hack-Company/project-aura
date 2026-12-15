@@ -232,8 +232,9 @@ class Weather {
         if (t != null) (t as num).toDouble(),
     ];
     final now = (cur?['temperature_2m'] as num?)?.toDouble();
-    if (now == null && temps.isEmpty)
+    if (now == null && temps.isEmpty) {
       return '$town: previsioni non disponibili';
+    }
     final first = wmo((cur?['weather_code'] as num?)?.toInt() ?? -1);
     String? later;
     final codes = hourly?['weather_code'] as List? ?? const [];
