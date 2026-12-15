@@ -702,6 +702,16 @@ const _toolHints = <String, List<String>>{
   ],
   'email_non_lette': ['email', 'mail', 'posta', 'messaggi'],
   'scrivi_email': ['email', 'mail', 'scrivi a', 'manda'],
+  'leggi_email': [
+    'leggi la mail',
+    'leggimi la mail',
+    'leggi l\'email',
+    'leggimi l\'email',
+    'cosa dice la mail',
+    'rispondi',
+  ],
+  'testo_copiato': ['copiato', 'selezionato', 'appunti', 'questo testo'],
+  'note': ['annota', 'note', 'appunta'],
   'calcola': [
     'quanto fa',
     'quanto è',
