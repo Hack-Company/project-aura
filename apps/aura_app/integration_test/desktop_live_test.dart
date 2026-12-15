@@ -110,7 +110,7 @@ void main() {
     final timer = brain.reminders!.tools.firstWhere((x) => x.name == 'timer');
     expect(
       await timer.run({'secondi': 1, 'etichetta': 'di prova'}),
-      'timer avviato',
+      startsWith('fatto: timer'),
     );
     await Future<void>.delayed(const Duration(seconds: 2));
     final before = said.length;

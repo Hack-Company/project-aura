@@ -88,15 +88,20 @@ class IcsCalendar implements ContextSource {
         _cachedAt != null &&
         DateTime.now().difference(_cachedAt!) < const Duration(minutes: 10);
     if (!fresh) {
-      final r = await _http.get(url).timeout(const Duration(seconds: 20));
-      if (r.statusCode != 200) {
-        throw StateError('calendario: errore ${r.statusCode}');
+      try {
+        final r = await _http.get(url).timeout(const Duration(seconds: 20));
+        if (r.statusCode != 200) {
+          throw StateError('calendario: errore ${r.statusCode}');
+        }
+        _cache = parse(
+          r.body,
+          until: DateTime.now().add(const Duration(days: 60)),
+        );
+        _cachedAt = DateTime.now();
+      } catch (_) {
+        // Offline for a moment: an older copy beats an empty agenda.
+        if (_cache == null) rethrow;
       }
-      _cache = parse(
-        r.body,
-        until: DateTime.now().add(const Duration(days: 60)),
-      );
-      _cachedAt = DateTime.now();
     }
     return [
       for (final e in _cache!)

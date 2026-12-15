@@ -30,6 +30,7 @@ class Dashboard extends ChangeNotifier {
 
   /// Why the weather is missing though the town is known (no network...).
   String? weatherError;
+  int _weatherFails = 0;
   List<CalendarEvent> agenda = const [];
 
   /// The first event after today, shown when today is free.
@@ -108,17 +109,24 @@ class Dashboard extends ChangeNotifier {
     }
     if (text.startsWith('meteo non disponibile') ||
         text.contains('previsioni non disponibili')) {
-      // Keep the last good forecast; try again soon instead of in 30 min.
-      // The reason stays visible: it tells what to fix.
-      final why = RegExp(r'\((.+)\)$').firstMatch(text)?.group(1);
-      weatherError =
-          'Meteo non raggiungibile ora, riprovo tra poco.'
-          '${why == null ? '' : '\n$why'}';
+      // Keep the last good forecast and try again soon, sooner at first
+      // (the PC often starts before its connection is up). Technical
+      // details go to the log only.
       debugPrint('Meteo: $text');
-      _weatherRetry = Timer(const Duration(minutes: 2), () => _safe(_weather));
+      final offline = RegExp(
+        r'host lookup|Host sconosciuto|SocketException|Connection',
+        caseSensitive: false,
+      ).hasMatch(text);
+      weatherError = offline
+          ? 'Niente connessione al servizio meteo, riprovo tra poco.'
+          : 'Meteo non disponibile ora, riprovo tra poco.';
+      final wait = const [30, 60, 120, 300][_weatherFails.clamp(0, 3)];
+      _weatherFails++;
+      _weatherRetry = Timer(Duration(seconds: wait), () => _safe(_weather));
     } else {
       weatherText = text;
       weatherError = null;
+      _weatherFails = 0;
     }
     notifyListeners();
   }
@@ -131,10 +139,34 @@ class Dashboard extends ChangeNotifier {
     return null;
   }
 
+  /// Why the agenda is not shown: null when fine, else a friendly reason.
+  String? agendaError;
+  bool calendarLinked = true;
+  int _agendaFails = 0;
+  Timer? _agendaRetry;
+
   Future<void> _agenda() async {
     final now = DateTime.now();
     final day = DateTime(now.year, now.month, now.day);
-    agenda = await calendar!.events(day, day.add(const Duration(days: 1)));
+    _agendaRetry?.cancel();
+    try {
+      agenda = await calendar!.events(day, day.add(const Duration(days: 1)));
+      calendarLinked = true;
+      agendaError = null;
+      _agendaFails = 0;
+    } catch (e) {
+      debugPrint('Calendario: $e');
+      calendarLinked = !'$e'.contains('non collegato');
+      if (calendarLinked) {
+        // Usually the connection is not up yet: try again soon.
+        agendaError = 'Calendario non raggiungibile ora, riprovo tra poco.';
+        final wait = const [30, 60, 120, 300][_agendaFails.clamp(0, 3)];
+        _agendaFails++;
+        _agendaRetry = Timer(Duration(seconds: wait), () => _safe(_agenda));
+      }
+      notifyListeners();
+      return;
+    }
     nextEvent = null;
     if (agenda.isEmpty) {
       // A free day still shows what comes next.
@@ -177,6 +209,7 @@ class Dashboard extends ChangeNotifier {
       t.cancel();
     }
     _weatherRetry?.cancel();
+    _agendaRetry?.cancel();
     _townSub?.cancel();
     super.dispose();
   }

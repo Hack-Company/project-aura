@@ -889,6 +889,10 @@ class AuraBrain {
 
   /// Actions used during the current answer, in order.
   final _used = <String>[];
+  static final _informative = RegExp(
+    r'leggi|cerca|meteo|agenda|notizie|riassun|tradu|testo|document|file|'
+    r'stato|email|ricord|web|calend',
+  );
 
   List<AuraTool> _recorded(List<AuraTool> list) => [
         for (final t in list)
@@ -1002,7 +1006,10 @@ class AuraBrain {
       try {
         while (gen == _generation) {
           // Enough said: the rest of the answer is dropped.
-          if (spoken >= limit ||
+          // After an action ("timer di 12 minuti") a short confirmation
+          // is enough; answers that read or search keep the normal limit.
+          final acted = _used.any((t) => !_informative.hasMatch(t));
+          if (spoken >= (acted && limit > 2 ? 2 : limit) ||
               (talkStart != null &&
                   clock.now().difference(talkStart) > talk)) {
             break;

@@ -268,10 +268,13 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
                 Text(
                   d.calendar == null
                       ? 'Calendario non disponibile qui.'
-                      : d.nextEvent != null
-                      ? 'Nessun impegno oggi. Il prossimo:'
-                      : 'Nessun impegno oggi (o calendario da collegare in '
-                            'Impostazioni › Collegamenti).',
+                      : !d.calendarLinked
+                      ? 'Collega il tuo calendario in '
+                            'Impostazioni › Collegamenti.'
+                      : d.agendaError ??
+                            (d.nextEvent != null
+                                ? 'Nessun impegno oggi. Il prossimo:'
+                                : 'Nessun impegno oggi.'),
                   style: _muted,
                 ),
                 if (d.nextEvent case final e?)
@@ -316,9 +319,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
                 for (final a in d.alarms.take(4))
                   PanelRow(
                     a.timer ? _left(a.at) : _when(a.at),
-                    a.text.isEmpty
-                        ? (a.timer ? 'Timer' : 'Promemoria')
-                        : a.text,
+                    _alarmLabel(a.text, a.timer),
                   ),
               ],
             ),
@@ -491,4 +492,16 @@ class _ClockTextState extends State<ClockText> {
       ),
     ],
   );
+}
+
+/// What a pending alarm is for. Timers store the sentence said when they
+/// end ("Il timer della pasta è finito."): the widget shows "Timer della
+/// pasta" instead.
+String _alarmLabel(String text, bool timer) {
+  if (!timer) return text.isEmpty ? 'Promemoria' : text;
+  final m = RegExp(r'^Il timer (.+) è finito\.?$').firstMatch(text.trim());
+  final what = m?.group(1)?.trim() ?? '';
+  return what.isEmpty || RegExp(r'^(tempo|timer)$').hasMatch(what)
+      ? 'Timer'
+      : 'Timer $what';
 }

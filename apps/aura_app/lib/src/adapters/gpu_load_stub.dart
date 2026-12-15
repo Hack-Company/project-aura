@@ -17,4 +17,5 @@ class GpuLoad {
   GpuLoad._();
   static final GpuLoad instance = GpuLoad._();
   List<GpuReading> sample() => const [];
+  Map<String, int> dedicatedMb() => const {};
 }

@@ -611,7 +611,8 @@ class AuraServices {
     // 0.9.1: on a card with less than 8 GB the 9B is split with the
     // processor and answers slowly and badly; the user chose the 4B fully
     // on the card. Done once: the 9B can still be picked again.
-    const moved = 'migr:091-brain4b';
+    // 0.9.2: redone, the 0.9.1 check read a 4 GB laptop card as 12 GB.
+    const moved = 'migr:092-brain4b';
     if (_desktop && await memory.recall(moved) == null) {
       await memory.remember(moved, 'true');
       final hw = await PcHardware.detect();

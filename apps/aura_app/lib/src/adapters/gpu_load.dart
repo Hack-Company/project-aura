@@ -70,6 +70,16 @@ class GpuLoad {
 
   /// LUID ("high_low" in hex, as the counters name it) -> name, dedicated.
   final _adapters = <String, (String, bool)>{};
+  final _dedicated = <String, int>{};
+
+  /// Each card's own video memory in MB, as Windows reports it. Vulkan
+  /// adds the shared system memory on some laptops, which made a 4 GB
+  /// card look like 12 GB.
+  Map<String, int> dedicatedMb() {
+    _bind();
+    return Map.unmodifiable(_dedicated);
+  }
+
   _Collect? _collect;
   _Array? _array;
   int _counter = 0;
@@ -163,6 +173,7 @@ class GpuLoad {
                 '${high.toRadixString(16).padLeft(8, '0')}_'
                 '${low.toRadixString(16).padLeft(8, '0')}';
             _adapters[luid] = (name.trim(), dedicatedMb >= 1024);
+            _dedicated[name.trim()] = dedicatedMb;
           }
         }
         _slot<_ReleaseN>(ad, 2).asFunction<_Release>()(ad);

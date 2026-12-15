@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:llamadart/llamadart.dart';
 
 import 'crash_guard.dart';
+import 'gpu_load_stub.dart' if (dart.library.ffi) 'gpu_load.dart';
 import 'model_store.dart';
 
 class PcHardware {
@@ -111,9 +112,25 @@ class PcHardware {
         await probe?.dispose();
       } catch (_) {}
     }
+    // Trust Windows for the card's own memory when it knows it.
+    int vram(GpuDeviceInfo d) {
+      final name = (d.description.isEmpty ? d.name : d.description)
+          .toLowerCase();
+      try {
+        for (final e in GpuLoad.instance.dedicatedMb().entries) {
+          final n = e.key.toLowerCase();
+          if (e.value > 0 && (n.contains(name) || name.contains(n))) {
+            final own = e.value * 1024 * 1024;
+            return own < d.memoryTotalBytes ? own : d.memoryTotalBytes;
+          }
+        }
+      } catch (_) {}
+      return d.memoryTotalBytes;
+    }
+
     return _cached = PcHardware(
       gpuName: best?.description,
-      vramBytes: best?.memoryTotalBytes ?? 0,
+      vramBytes: best == null ? 0 : vram(best),
       discrete: best?.type == GpuDeviceType.discreteGpu,
       ramBytes: ram,
       gpuIndex: best?.mainGpu,
@@ -125,7 +142,7 @@ class PcHardware {
           (
             name: d.description.isEmpty ? d.name : d.description,
             discrete: d.type == GpuDeviceType.discreteGpu,
-            vramBytes: d.memoryTotalBytes,
+            vramBytes: vram(d),
           ),
       ],
     );
