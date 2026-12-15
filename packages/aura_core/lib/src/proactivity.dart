@@ -54,6 +54,9 @@ class InterventionPolicy {
     if (state.sleeping && urgency < 1.0) {
       return InterventionDecision(InterventionAction.hold, urgency, 'sleeping');
     }
+    if (state.driving && urgency < 0.8) {
+      return InterventionDecision(InterventionAction.hold, urgency, 'driving');
+    }
     if (state.focusMode && urgency < 0.9) {
       return InterventionDecision(InterventionAction.hold, urgency, 'focus');
     }
@@ -63,6 +66,8 @@ class InterventionPolicy {
     score -= 0.35 * state.cognitiveLoad;
     if (state.inConversation) score -= 0.2;
     if (state.driving) score -= 0.1;
+    // Tired (short night): only what really matters gets through.
+    if (state.energy < 0.4) score -= 0.15;
     score += 0.15 * (urgency >= 0.9 ? 1 : 0); // emergencies cut through
 
     // Rate limit, stricter when the user is loaded.
@@ -105,7 +110,14 @@ class StateEstimator {
         _state = _state.copyWith(
             stress: _blend(_state.stress, (s.value ?? 0.3).toDouble()));
       case SignalKind.sleep:
-        _state = _state.copyWith(sleeping: s.data['asleep'] == true);
+        // Little sleep or a still day: less energy, fewer interruptions.
+        final slept = (s.data['sleptHours'] as num?)?.toDouble();
+        final steps = (s.data['steps'] as num?)?.toInt();
+        var energy = _state.energy;
+        if (slept != null) energy = ((slept - 3) / 5).clamp(0.1, 1.0);
+        if (steps != null && steps > 6000) energy = (energy + 0.1).clamp(0, 1);
+        _state = _state.copyWith(
+            sleeping: s.data['asleep'] == true, energy: energy);
       case SignalKind.motion:
         _state = _state.copyWith(driving: s.data['activity'] == 'driving');
       case SignalKind.calendar:

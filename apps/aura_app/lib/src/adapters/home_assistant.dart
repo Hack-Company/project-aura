@@ -154,7 +154,8 @@ class HomeAssistant {
     FunctionTool(
       name: 'casa',
       description:
-          'Domotica (Home Assistant): accende, spegne, apre, chiude, '
+          'Domotica (Home Assistant, anche i dispositivi Alexa e Google Home '
+          'aggiunti lì): accende, spegne, apre, chiude, '
           'regola o legge lo stato di luci, prese, tapparelle, termostati, '
           'scene della casa, dal nome del dispositivo.',
       inputSchema: const {

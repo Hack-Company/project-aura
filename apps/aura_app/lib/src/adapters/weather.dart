@@ -45,6 +45,22 @@ class Weather {
     };
   }
 
+  /// Coordinates of a place for reminders tied to it: "casa" is the
+  /// user's own town (or the address saved as home), anything else is
+  /// looked up on OpenStreetMap.
+  Future<(double, double)?> coords(String place) async {
+    final p = place.trim().toLowerCase();
+    Map<String, String>? c;
+    if (RegExp(r'^(a |in )?casa( mia)?$').hasMatch(p)) {
+      c = await Connections.read('casa') ?? await Connections.read(name);
+    } else {
+      c = await _find(place);
+    }
+    final lat = double.tryParse(c?['lat'] ?? ''),
+        lon = double.tryParse(c?['lon'] ?? '');
+    return lat == null || lon == null ? null : (lat, lon);
+  }
+
   /// Finds [town] and saves it as the user's town.
   Future<String> setTown(String town) async {
     final place = await _find(town);
@@ -206,6 +222,20 @@ class Weather {
       why = '$why; $e';
     }
     return 'meteo non disponibile ora ($why)';
+  }
+
+  /// "Fuori piove: prendi l'ombrello." when today's forecast has rain,
+  /// snow or storms; null otherwise (nothing that changes plans).
+  Future<String?> planNote() async {
+    final f = await forecast();
+    final m = RegExp(
+      r'pioggia forte|pioggia|pioviggine|rovesci|neve|temporali',
+    ).firstMatch(f);
+    if (m == null) return null;
+    final what = m.group(0)!;
+    return what == 'neve'
+        ? 'Occhio: è prevista neve, calcola più tempo per il tragitto.'
+        : 'Occhio: è prevista $what, prendi l\'ombrello.';
   }
 
   /// WMO weather codes, as Open-Meteo sends them.

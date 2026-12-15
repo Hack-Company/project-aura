@@ -41,12 +41,32 @@ class IcsCalendar implements ContextSource {
     Future<bool> Function(String target)? open,
     this.alertBefore = const Duration(minutes: 15),
     this.travel,
+    this.weatherNote,
+    this.about,
   }) : _http = client ?? http.Client(),
        _open = open ?? _openWithShell;
 
   /// Minutes to get to a place from home, or null when unknown (set by
   /// the app: OpenStreetMap). The alert then comes that much earlier.
   final Future<int?> Function(String place)? travel;
+
+  /// A short weather warning when it matters ("piove: prendi l'ombrello"),
+  /// else null. Set by the app.
+  final Future<String?> Function()? weatherNote;
+
+  /// What Aura remembers about the people or topic of an event, for a
+  /// quick preparation; null when nothing. Set by the app.
+  final Future<String?> Function(String title)? about;
+
+  static Future<String?> _safeNote(Future<String?> Function()? f) async {
+    if (f == null) return null;
+    try {
+      return await f().timeout(const Duration(seconds: 15));
+    } catch (_) {
+      return null;
+    }
+  }
+
   final _travelCache = <String, int?>{};
 
   final http.Client _http;
@@ -369,10 +389,16 @@ class IcsCalendar implements ContextSource {
             ContextSignal(
               kind: SignalKind.calendar,
               at: now,
-              summary: trip != null && trip >= 5
-                  ? 'Tra $mins minuti: ${e.title}, a $place. Ci vogliono '
-                        'circa $trip minuti di strada: conviene partire.'
-                  : 'Tra $mins minuti: ${e.title}.',
+              summary: [
+                trip != null && trip >= 5
+                    ? 'Tra $mins minuti: ${e.title}, a $place. Ci vogliono '
+                          'circa $trip minuti di strada: conviene partire.'
+                    : 'Tra $mins minuti: ${e.title}.',
+                // Only weather that changes the plan: going out in rain.
+                if (place != null) ?await _safeNote(weatherNote),
+                // Meeting prep: what Aura knows about who the user sees.
+                ?await _safeNote(() async => await about?.call(e.title)),
+              ].join(' '),
               urgency: 0.75,
               sensitivity: Sensitivity.medium,
               source: 'pc',

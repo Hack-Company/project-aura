@@ -326,6 +326,36 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
     ),
   ),
   AuraWidgetSpec(
+    id: 'spesa',
+    title: 'Lista della spesa',
+    description:
+        'Quello che detti ad Aura ("aggiungi il latte alla spesa"), uguale '
+        'sul telefono e sul PC.',
+    icon: Icons.shopping_cart_outlined,
+    side: WidgetSide.left,
+    build: (c, d, p) => GlassPanel(
+      palette: p,
+      label: 'Lista della spesa',
+      child: d.shopping.isEmpty
+          ? const Text(
+              'Vuota. Di\' "aggiungi il latte alla spesa".',
+              style: _muted,
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final i in d.shopping.take(8))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text('• $i'),
+                  ),
+                if (d.shopping.length > 8)
+                  Text('e altre ${d.shopping.length - 8}', style: _muted),
+              ],
+            ),
+    ),
+  ),
+  AuraWidgetSpec(
     id: 'email',
     title: 'Email',
     description: 'Le email non lette più recenti.',

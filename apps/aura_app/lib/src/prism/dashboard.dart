@@ -33,6 +33,10 @@ class Dashboard extends ChangeNotifier {
   int _weatherFails = 0;
   List<CalendarEvent> agenda = const [];
 
+  /// The shopping list (shared with the phone), when Aura keeps one.
+  List<String> shopping = const [];
+  Future<List<String>> Function()? readShopping;
+
   /// The first event after today, shown when today is free.
   CalendarEvent? nextEvent;
   List<MailHeader> unread = const [];
@@ -60,6 +64,7 @@ class Dashboard extends ChangeNotifier {
     _started = true;
     _every(const Duration(seconds: 3), _sys);
     _every(const Duration(seconds: 10), _alarms);
+    _every(const Duration(seconds: 10), _shopping);
     if (weather != null) {
       _every(const Duration(minutes: 30), _weather);
       _townSub = Weather.townChanged.stream.listen((_) => _safe(_weather));
@@ -178,6 +183,15 @@ class Dashboard extends ChangeNotifier {
         nextEvent = later.reduce((a, b) => a.start.isBefore(b.start) ? a : b);
       }
     }
+    notifyListeners();
+  }
+
+  Future<void> _shopping() async {
+    final read = readShopping;
+    if (read == null) return;
+    final now = await read();
+    if (now.join('|') == shopping.join('|')) return;
+    shopping = now;
     notifyListeners();
   }
 

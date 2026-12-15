@@ -176,11 +176,17 @@ class DesktopActions {
     ),
     FunctionTool(
       name: 'naviga',
-      description: 'Mostra il percorso verso un luogo su Google Maps.',
+      description:
+          'Mostra il percorso verso un luogo su Google Maps, in '
+          'auto, a piedi o in bici.',
       inputSchema: const {
         'type': 'object',
         'properties': {
           'destinazione': {'type': 'string'},
+          'mezzo': {
+            'type': 'string',
+            'enum': ['auto', 'piedi', 'bici'],
+          },
         },
         'required': ['destinazione'],
       },
@@ -188,6 +194,11 @@ class DesktopActions {
         Uri.https('www.google.com', '/maps/dir/', {
           'api': '1',
           'destination': '${i['destinazione'] ?? ''}',
+          'travelmode': switch ('${i['mezzo'] ?? ''}') {
+            'piedi' => 'walking',
+            'bici' => 'bicycling',
+            _ => 'driving',
+          },
         }).toString(),
       ),
     ),

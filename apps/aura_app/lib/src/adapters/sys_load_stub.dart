@@ -19,6 +19,7 @@ class SysLoad {
   SysLoad._();
   static final SysLoad instance = SysLoad._();
   String foregroundTitle() => '';
+  bool minimizeForeground() => false;
   int clipboardSeq() => 0;
   double? processCpuSeconds() => null;
   List<String> windowTitles() => const [];

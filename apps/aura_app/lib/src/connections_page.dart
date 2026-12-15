@@ -63,10 +63,14 @@ class ConnectionsSection extends StatelessWidget {
         ConnectionTile(
           key: const Key('conn-casa'),
           name: HomeAssistant.name,
-          title: 'Casa (Home Assistant)',
+          title: 'Casa (Home Assistant, Alexa, Google Home)',
           help:
               'Indirizzo del tuo Home Assistant e un token di accesso a '
-              'lunga durata (Profilo › Sicurezza in Home Assistant).',
+              'lunga durata (Profilo › Sicurezza in Home Assistant). '
+              'Alexa e Google Home non permettono ad altre app di comandare '
+              'i loro dispositivi: aggiungili in Home Assistant '
+              '(integrazioni "Alexa Media Player" e "Google Home" o quelle '
+              'delle marche delle luci) e Aura li comanda da lì.',
           fields: const [
             ('url', 'Indirizzo (es. http://homeassistant.local:8123)', false),
             ('token', 'Token', true),

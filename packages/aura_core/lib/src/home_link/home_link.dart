@@ -137,11 +137,29 @@ LlmRequest _requestFromJson(
 
 /// PC side: answers the phone's requests with [brain].
 class HomeLinkHost {
-  HomeLinkHost({required this.brain, required this.name});
+  HomeLinkHost({
+    required this.brain,
+    required this.name,
+    this.onPhoneTurn,
+    this.recent,
+    this.syncShared,
+  });
 
   /// The PC's brain (the local model).
   final LlmClient Function() brain;
   final String name;
+
+  /// A question asked on the phone and the PC's answer: the PC keeps the
+  /// conversation, so it can go on there.
+  final void Function(String question, String answer)? onPhoneTurn;
+
+  /// The PC's last turns, for the phone to go on from there.
+  final List<Turn> Function()? recent;
+
+  /// Shared documents (lists, expenses...): merges the phone's copies and
+  /// returns the newest of each.
+  final Future<Map<String, String>> Function(Map<String, String> phone)?
+  syncShared;
 
   /// Serves one phone connection until it closes. Frames not sealed with
   /// [cipher] (a stranger on the network) close the connection.
@@ -164,6 +182,28 @@ class HomeLinkHost {
             ch.send(await cipher.seal({'t': 'hello', 'name': name}));
           case 'tool_result':
             pending.remove('${f['call']}')?.complete('${f['out']}');
+          case 'recent':
+            final turns = recent?.call() ?? const <Turn>[];
+            ch.send(
+              await cipher.seal({
+                't': 'recent',
+                'id': f['id'],
+                'turns': [
+                  for (final t in turns.length > 10
+                      ? turns.sublist(turns.length - 10)
+                      : turns)
+                    {'r': t.role.name, 'x': t.text, 'at': t.at.toIso8601String()},
+                ],
+              }),
+            );
+          case 'sync':
+            final phone = ((f['data'] as Map?) ?? const {}).map(
+              (k, v) => MapEntry('$k', '$v'),
+            );
+            final merged = await syncShared?.call(phone) ?? const {};
+            ch.send(
+              await cipher.seal({'t': 'synced', 'id': f['id'], 'data': merged}),
+            );
           case 'req':
             final id = f['id'];
             Future<String> callBack(String tool, Map<String, Object?> input) {
@@ -189,14 +229,22 @@ class HomeLinkHost {
                 (f['req'] as Map).cast<String, Object?>(),
                 callBack,
               );
+              final answer = StringBuffer();
               await for (final d in brain().stream(req)) {
                 if (d.text.isNotEmpty) {
+                  answer.write(d.text);
                   ch.send(
                     await cipher.seal({'t': 'delta', 'id': id, 'x': d.text}),
                   );
                 }
               }
               ch.send(await cipher.seal({'t': 'done', 'id': id}));
+              final last = req.turns.isEmpty ? null : req.turns.last;
+              if (last != null &&
+                  last.role == TurnRole.user &&
+                  answer.isNotEmpty) {
+                onPhoneTurn?.call(last.text, answer.toString().trim());
+              }
             } catch (e) {
               ch.send(await cipher.seal({'t': 'error', 'id': id, 'm': '$e'}));
             }
@@ -276,6 +324,39 @@ class HomeLinkClient implements LlmClient {
   Future<String> probe() async {
     await _open();
     return pcName ?? 'PC';
+  }
+
+  Future<Map<String, Object?>> _ask(Map<String, Object?> frame) async {
+    final (ch, frames) = await _open();
+    final cipher = await _key();
+    final id = 'x${_ids++}';
+    final reply = frame['t'] == 'sync' ? 'synced' : frame['t'];
+    final answer = frames
+        .firstWhere((f) => f['id'] == id && f['t'] == reply)
+        .timeout(const Duration(seconds: 15));
+    ch.send(await cipher.seal({...frame, 'id': id}));
+    return answer;
+  }
+
+  /// The PC's last turns, to go on with a conversation started there.
+  Future<List<Turn>> recent() async {
+    final f = await _ask({'t': 'recent'});
+    return [
+      for (final t in (f['turns'] as List? ?? const []))
+        Turn(
+          TurnRole.values.byName('${(t as Map)['r']}'),
+          '${t['x']}',
+          at: DateTime.tryParse('${t['at']}'),
+        ),
+    ];
+  }
+
+  /// Sends the phone's shared documents and gets back the newest of each.
+  Future<Map<String, String>> sync(Map<String, String> mine) async {
+    final f = await _ask({'t': 'sync', 'data': mine});
+    return ((f['data'] as Map?) ?? const {}).map(
+      (k, v) => MapEntry('$k', '$v'),
+    );
   }
 
   @override
