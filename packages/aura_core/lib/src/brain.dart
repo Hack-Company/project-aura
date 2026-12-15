@@ -357,7 +357,9 @@ class AuraBrain {
   Future<void> initiative(String task) async {
     if (_current != AuraPhase.idle) return;
     if (state.channel == OutputChannel.silent || state.sleeping) return;
-    if (busyNow?.call() ?? false) return;
+    // In a call, a film, a full-screen game: later (the PC monitor sets
+    // focus mode).
+    if (state.focusMode || (busyNow?.call() ?? false)) return;
     // One talk of her own at a time: never two in a row.
     final now = clock.now();
     if (now.difference(_lastInitiative) < const Duration(minutes: 10)) return;

@@ -456,15 +456,14 @@ class AuraServices {
       }
     }
     // Aura's own loudness, for every voice she may use.
-    final sys = systemTts;
-    if (sys is NativeTextToSpeech) sys.volume = s.voiceVolume;
-    _auraTts?.volume = s.voiceVolume;
+    _volume = s.voiceVolume;
+    _applyVolume();
     brain.onVoiceVolume = (step) async {
       final cur = await AuraSettings.load(memory);
       final next = cur.copyWith(voiceVolume: cur.voiceVolume + step);
       await next.save(memory);
-      _auraTts?.volume = next.voiceVolume;
-      if (sys is NativeTextToSpeech) sys.volume = next.voiceVolume;
+      _volume = next.voiceVolume;
+      _applyVolume();
       return next.voiceVolume;
     };
     if (tts != null && systemTts != null) {
@@ -488,7 +487,7 @@ class AuraServices {
           // Whole sentences keep the intonation; phones split the first
           // one at a comma to start talking sooner.
           splitFirst: !_desktop,
-        )..volume = s.voiceVolume;
+        )..volume = _nightVolume;
         // If Aura's voice fails or stalls, the system voice says it instead
         // and the reason shows on screen: never silence.
         await tts!.use(
@@ -573,6 +572,26 @@ class AuraServices {
   /// downloaded, otherwise whichever brain is on the device.
   /// Settings key: the user picked the cleverer (slower) brain on the PC.
   static const smartBrainKey = 'setting:pcBrainSmart';
+
+  /// Aura's loudness as set by the user (0.1-1).
+  double _volume = 1;
+
+  /// Night mode, 22-7: softer voice, shorter answers.
+  static bool isNight(DateTime t) => t.hour >= 22 || t.hour < 7;
+  double get _nightVolume => brain.night ? _volume * 0.6 : _volume;
+
+  void _applyVolume() {
+    final sys = systemTts;
+    if (sys is NativeTextToSpeech) sys.volume = _nightVolume;
+    _auraTts?.volume = _nightVolume;
+  }
+
+  void _night() {
+    final on = isNight(DateTime.now());
+    if (on == brain.night) return;
+    brain.night = on;
+    _applyVolume();
+  }
 
   Future<SpeechModel?> _brainModel(AuraSettings s, ModelStore m) async {
     if (s.brain == BrainEngine.cloud) return null;
@@ -779,10 +798,11 @@ class AuraServices {
         ).catchError((Object _) {}),
       );
     }
-    _ticker = Timer.periodic(
-      const Duration(seconds: 20),
-      (_) => unawaited(brain.tick().catchError((Object _) {})),
-    );
+    _night();
+    _ticker = Timer.periodic(const Duration(seconds: 20), (_) {
+      _night();
+      unawaited(brain.tick().catchError((Object _) {}));
+    });
     // Background listening: arm the media session (Android foreground
     // service with the microphone type) only once the mic is allowed,
     // otherwise Android 14 refuses to start the service.

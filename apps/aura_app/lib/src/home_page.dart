@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
@@ -130,6 +131,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _loadWidgets();
+    unawaited(_loadChat());
     _subs
       ..add(
         _brain.phases.listen(
@@ -159,6 +161,7 @@ class _HomePageState extends State<HomePage> {
               _newTurn = true;
               _log.add(AuraOutput('› $t', OutputChannel.silent));
             });
+            _chatChanged();
             _followChat();
           }),
         );
@@ -167,6 +170,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _saveChat?.cancel();
     _layout.dispose();
     for (final s in _subs) {
       s.cancel();
@@ -191,6 +195,37 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  /// The chat survives a restart: the last messages, in the encrypted
+  /// memory.
+  static const _chatKey = 'chat:log';
+  Timer? _saveChat;
+
+  Future<void> _loadChat() async {
+    final raw = await widget.services.memory.recall(_chatKey);
+    if (raw == null || !mounted) return;
+    try {
+      final old = [
+        for (final e in jsonDecode(raw) as List)
+          AuraOutput('$e', OutputChannel.silent),
+      ];
+      setState(() => _log.insertAll(0, old));
+      _followChat();
+    } catch (_) {}
+  }
+
+  void _chatChanged() {
+    _saveChat?.cancel();
+    _saveChat = Timer(const Duration(seconds: 2), () {
+      final keep = _log.length > 60 ? _log.sublist(_log.length - 60) : _log;
+      unawaited(
+        widget.services.memory.remember(
+          _chatKey,
+          jsonEncode([for (final o in keep) o.text]),
+        ),
+      );
+    });
+  }
+
   void _addOutput(AuraOutput o) {
     final last = _log.isEmpty ? null : _log.last;
     if (!o.proactive &&
@@ -203,6 +238,7 @@ class _HomePageState extends State<HomePage> {
       _log.add(o);
     }
     if (!o.proactive) _newTurn = false;
+    _chatChanged();
   }
 
   Future<void> _send() async {
@@ -212,6 +248,7 @@ class _HomePageState extends State<HomePage> {
     if (text.trim().isEmpty) return;
     _newTurn = true;
     setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
+    _chatChanged();
     _followChat();
     await widget.services.voice?.endConversation();
     // Typed questions are timed too ("Tempi e consumi").
