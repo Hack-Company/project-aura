@@ -5,10 +5,10 @@ library;
 
 import 'dart:convert';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'secure_store.dart';
 
 class Connections {
-  static const _storage = FlutterSecureStorage();
+  static const _storage = secureStorage;
   static final _cache = <String, Map<String, String>?>{};
 
   /// Test hook: values used instead of the keystore.

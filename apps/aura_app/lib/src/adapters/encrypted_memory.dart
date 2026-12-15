@@ -9,7 +9,7 @@ import 'dart:math';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:cryptography/cryptography.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'secure_store.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'blob_io_io.dart' if (dart.library.js_interop) 'blob_io_web.dart';
@@ -42,7 +42,7 @@ class FileBlobIO implements BlobIO {
 
 /// Generates and keeps the 32-byte key in the OS secure enclave/keystore.
 Future<List<int>> secureStorageKey() async {
-  const storage = FlutterSecureStorage();
+  const storage = secureStorage;
   const name = 'aura_memory_key_v1';
   try {
     final existing = await storage.read(key: name);
