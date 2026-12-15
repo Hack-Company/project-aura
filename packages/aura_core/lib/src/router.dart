@@ -45,7 +45,10 @@ class IntentRouter {
   const IntentRouter();
 
   static final _rules = <(RegExp, LocalIntent)>[
-    (RegExp(r'^(stop|basta|zitta|silenzio)\b'), LocalIntent.stop),
+    (
+      RegExp(r'^(?:(?:ehi|ok)?\s*aura,?\s*)?(stop|basta|zitta|stai zitta|silenzio|smettila|fermati|taci)\b'),
+      LocalIntent.stop
+    ),
     (RegExp(r'\bche or[ae] (sono|è)'), LocalIntent.time),
     (RegExp(r'\bche (giorno|data) è'), LocalIntent.date),
     (

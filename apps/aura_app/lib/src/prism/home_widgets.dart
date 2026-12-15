@@ -26,7 +26,11 @@ class AuraWidgetSpec {
     required this.build,
     this.storeId,
     this.desktopOnly = false,
+    this.pinBottom = false,
   });
+
+  /// Kept at the bottom of its column (the music, out of the way).
+  final bool pinBottom;
 
   final String id;
   final String title;
@@ -327,6 +331,14 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
                     palette: p,
                   ),
               ],
+              for (final g in d.gpus)
+                PanelBar(
+                  '${g.dedicated ? 'Scheda video' : 'Grafica integrata'} '
+                  '${g.shortName}: ${g.load.round()}%'
+                  '${g.tempC == null ? '' : ' · ${g.tempC} °C'}',
+                  g.load / 100,
+                  palette: p,
+                ),
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
@@ -364,6 +376,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
       icon: Icons.music_note_outlined,
       side: WidgetSide.right,
       desktopOnly: true,
+      pinBottom: true,
       build: (c, d, p) => GlassPanel(
         palette: p,
         label: 'In riproduzione',

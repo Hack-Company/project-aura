@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import 'prism/aura_stage.dart';
@@ -30,20 +31,41 @@ class _HomePageState extends State<HomePage> {
     _layout.value = await WidgetLayout.load(widget.services.memory, _specs);
   }
 
+  /// A side column: the widgets from the top, those pinned to the bottom
+  /// (music) at the bottom; scrolls when they do not fit.
   Widget _widgetColumn(WidgetSide side, LookPalette p) =>
       ValueListenableBuilder<WidgetLayout>(
         valueListenable: _layout,
         builder: (context, layout, _) => AnimatedBuilder(
           animation: widget.services.dashboard,
-          builder: (context, _) => Column(
-            children: [
-              for (final w in layout.shown(_specs, side))
-                KeyedSubtree(
-                  key: Key('home-widget-${w.id}'),
-                  child: w.build(context, widget.services.dashboard, p),
-                ),
-            ],
-          ),
+          builder: (context, _) {
+            final shown = layout.shown(_specs, side);
+            Widget one(AuraWidgetSpec w) => KeyedSubtree(
+              key: Key('home-widget-${w.id}'),
+              child: w.build(context, widget.services.dashboard, p),
+            );
+            final top = [
+              for (final w in shown)
+                if (!w.pinBottom) one(w),
+            ];
+            final bottom = [
+              for (final w in shown)
+                if (w.pinBottom) one(w),
+            ];
+            return CustomScrollView(
+              slivers: [
+                SliverList.list(children: top),
+                if (bottom.isNotEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: bottom,
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       );
 
@@ -198,8 +220,22 @@ class _HomePageState extends State<HomePage> {
     voiceTrace.mark('risposta completa');
   }
 
+  /// Esc, or the stop button: Aura stops talking at once.
+  Future<void> _hush() async {
+    await _brain.interrupt();
+    await widget.services.voice?.endConversation();
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.escape): () =>
+          unawaited(_hush()),
+    },
+    child: _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final services = widget.services;
     return ValueListenableBuilder<(AuraLook, double)>(
       valueListenable: services.look,
@@ -266,18 +302,14 @@ class _HomePageState extends State<HomePage> {
           top: 96,
           width: side,
           bottom: 24,
-          child: SingleChildScrollView(
-            child: _widgetColumn(WidgetSide.left, palette),
-          ),
+          child: _widgetColumn(WidgetSide.left, palette),
         ),
         Positioned(
           right: 32,
           top: 96,
           width: side,
           bottom: 24,
-          child: SingleChildScrollView(
-            child: _widgetColumn(WidgetSide.right, palette),
-          ),
+          child: _widgetColumn(WidgetSide.right, palette),
         ),
         Positioned(
           left: (box.maxWidth - chatW) / 2,
@@ -555,6 +587,13 @@ class _HomePageState extends State<HomePage> {
                   icon: Icon(
                     _phase == AuraPhase.listening ? Icons.mic : Icons.mic_none,
                   ),
+                ),
+              if (_phase == AuraPhase.speaking || _phase == AuraPhase.thinking)
+                IconButton(
+                  key: const Key('hush'),
+                  tooltip: 'Zitta (Esc)',
+                  onPressed: _hush,
+                  icon: const Icon(Icons.stop_circle_outlined),
                 ),
               IconButton(
                 key: const Key('send'),

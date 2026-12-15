@@ -7,6 +7,8 @@ import '../adapters/ics_calendar.dart';
 import '../adapters/imap_mail.dart';
 import '../adapters/local_llm.dart';
 import '../adapters/pc_tools.dart';
+import '../adapters/gpu_load_stub.dart'
+    if (dart.library.ffi) '../adapters/gpu_load.dart';
 import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
 import '../adapters/weather.dart';
@@ -34,6 +36,9 @@ class Dashboard extends ChangeNotifier {
   CalendarEvent? nextEvent;
   List<MailHeader> unread = const [];
   SysSample? sys;
+
+  /// Graphics cards, dedicated first (PC only).
+  List<GpuReading> gpus = const [];
   String? playing;
 
   /// Lines of "Mentre riposavo" (label, value), from the self-improvement.
@@ -72,6 +77,7 @@ class Dashboard extends ChangeNotifier {
 
   Future<void> _sys() async {
     sys = SysLoad.instance.sample();
+    if (pc != null) gpus = GpuLoad.instance.sample();
     notifyListeners();
   }
 
