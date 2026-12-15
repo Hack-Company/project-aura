@@ -80,6 +80,7 @@ class PcFeatures {
     ...TidyFiles().tools,
     style.tool,
     _readAloudTool,
+    _textTool,
     ...Diary(_mem).tools,
     ...guard.tools,
     ...WindowCommands().tools,
@@ -296,6 +297,37 @@ class PcFeatures {
     return text.length > max ? text.substring(0, max) : text;
   }
 
+  // --- Copied or selected text ------------------------------------------
+
+  AuraTool get _textTool => FunctionTool(
+    name: 'testo_copiato',
+    description:
+        'Il testo copiato (appunti) o quello selezionato nel programma in '
+        'uso: usalo per riassumerlo, tradurlo, correggerlo o spiegarlo '
+        'quando l\'utente dice "questo", "il testo copiato", "quello che '
+        'ho selezionato".',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'fonte': {
+          'type': 'string',
+          'enum': ['appunti', 'selezione'],
+        },
+      },
+    },
+    run: (i) async {
+      try {
+        final text = '${i['fonte']}' == 'selezione'
+            ? await pc.selectedText()
+            : (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+        if (text.trim().isEmpty) return 'nessun testo';
+        return text.length > 6000 ? '${text.substring(0, 6000)}…' : text;
+      } catch (e) {
+        return 'non riesco a leggerlo: $e';
+      }
+    },
+  );
+
   // --- Read aloud --------------------------------------------------------
 
   AuraTool get _readAloudTool => FunctionTool(
@@ -310,7 +342,9 @@ class PcFeatures {
       'properties': {
         'fonte': {
           'type': 'string',
-          'description': 'URL, nome del file, oppure "appunti"',
+          'description':
+              'URL, nome del file, "appunti" o "selezione" (il testo '
+              'evidenziato nel programma in uso)',
         },
       },
       'required': ['fonte'],
@@ -324,6 +358,12 @@ class PcFeatures {
         if (RegExp(r'^(https?://|www\.)').hasMatch(src)) {
           text = await _readUrl(src.startsWith('www.') ? 'https://$src' : src);
           what = Uri.tryParse(src)?.host ?? src;
+        } else if (RegExp(
+          r'selezion|evidenziat',
+          caseSensitive: false,
+        ).hasMatch(src)) {
+          text = await pc.selectedText();
+          what = 'il testo selezionato';
         } else if (RegExp(
           r'appunti|copiato|clipboard',
           caseSensitive: false,
