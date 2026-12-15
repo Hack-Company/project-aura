@@ -21,7 +21,18 @@ void main() {
       expect(await CrashGuard.checkLastRun(), isEmpty);
       expect(await CrashGuard.isOff('scheda'), isFalse);
 
-      // The app dies inside: the mark is still there at the next start.
+      // Closed normally in the middle: not a crash.
+      await CrashGuard.open('scheda');
+      await CrashGuard.closing();
+      expect(await CrashGuard.checkLastRun(), isEmpty);
+
+      // The app dies inside once: tried again (it may have been closed
+      // from the Task Manager).
+      await CrashGuard.open('scheda');
+      expect(await CrashGuard.checkLastRun(), isEmpty);
+      expect(await CrashGuard.isOff('scheda'), isFalse);
+
+      // Twice in a row: switched off for this version.
       final close = await CrashGuard.open('scheda');
       expect(await CrashGuard.checkLastRun(), ['scheda']);
       expect(CrashGuard.crashedNow, ['scheda']);

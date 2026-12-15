@@ -57,9 +57,9 @@ jobs:
           retention-days: 14
 
   macos:
-    if: github.event_name == 'workflow_dispatch'
+    # The repo is public: macOS minutes are free, so every app PR checks it.
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -67,6 +67,9 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      - name: The real Mac app starts, answers and opens its pages
+        working-directory: apps/aura_app
+        run: flutter test integration_test/apple_smoke_test.dart -d macos --reporter expanded
       - name: Build macOS desktop app (ad-hoc signed, no Apple account)
         working-directory: apps/aura_app
         run: flutter build macos --release --dart-define=AURA_BUILD="$(date -u +%Y-%m-%d) ${GITHUB_SHA::7}"

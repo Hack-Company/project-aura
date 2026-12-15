@@ -16,7 +16,7 @@ void main() {
     expect(find.byKey(const Key('home-widget-ora')), findsOneWidget);
     expect(find.byKey(const Key('home-widget-meteo')), findsOneWidget);
     expect(
-      find.text('Dimmi in che città sei, o impostala in Collegamenti.'),
+      find.text('Tocca qui per scegliere la tua città.'),
       findsOneWidget,
     );
 
