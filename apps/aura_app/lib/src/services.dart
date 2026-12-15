@@ -267,7 +267,7 @@ class AuraServices {
             );
           },
         );
-        calendar = IcsCalendar();
+        calendar = IcsCalendar(travel: Weather().travelMinutes);
         mail = ImapMail();
         // Good morning with real data: weather, today's agenda, new email.
         brain.briefingFacts = () async {
@@ -748,6 +748,10 @@ class AuraServices {
     }
     var settings = await AuraSettings.load(memory);
     look.value = (settings.look, settings.hue);
+    if (_desktop && await Connections.read(Weather.name) == null) {
+      // No town yet: the PC's own position, if Windows allows it.
+      unawaited(Weather().townFromPc().catchError((Object _) => null));
+    }
     final rem = brain.reminders;
     if (rem != null) dashboard.pendingReminders = rem.pending;
     dashboard.start();

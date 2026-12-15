@@ -12,8 +12,17 @@ import 'package:http/http.dart' as http;
 import 'connections.dart';
 
 class CalendarEvent {
-  const CalendarEvent(this.title, this.start, this.end, {this.allDay = false});
+  const CalendarEvent(
+    this.title,
+    this.start,
+    this.end, {
+    this.allDay = false,
+    this.location,
+  });
   final String title;
+
+  /// Where it is ("Via Roma 1, Rimini"), when the calendar says.
+  final String? location;
   final DateTime start;
   final DateTime end;
   final bool allDay;
@@ -30,9 +39,15 @@ class IcsCalendar implements ContextSource {
   IcsCalendar({
     http.Client? client,
     Future<bool> Function(String target)? open,
-    this.alertBefore = const Duration(minutes: 10),
+    this.alertBefore = const Duration(minutes: 15),
+    this.travel,
   }) : _http = client ?? http.Client(),
        _open = open ?? _openWithShell;
+
+  /// Minutes to get to a place from home, or null when unknown (set by
+  /// the app: OpenStreetMap). The alert then comes that much earlier.
+  final Future<int?> Function(String place)? travel;
+  final _travelCache = <String, int?>{};
 
   final http.Client _http;
   final Future<bool> Function(String target) _open;
@@ -159,9 +174,17 @@ class IcsCalendar implements ContextSource {
         start.add(allDay ? const Duration(days: 1) : const Duration(hours: 1));
     final length = end.difference(start);
     final title = _unescape(ev['SUMMARY'] ?? 'Impegno');
+    final place = _unescape(ev['LOCATION'] ?? '').trim();
+    final location = place.isEmpty ? null : place;
     final rule = ev['RRULE'];
     if (rule == null) {
-      yield CalendarEvent(title, start, end, allDay: allDay);
+      yield CalendarEvent(
+        title,
+        start,
+        end,
+        allDay: allDay,
+        location: location,
+      );
       return;
     }
     final r = {
@@ -195,7 +218,13 @@ class IcsCalendar implements ContextSource {
         if (count != null && n >= count) return;
         n++;
         if (!exdates.any((x) => x.isAtSameMomentAs(c))) {
-          yield CalendarEvent(title, c, c.add(length), allDay: allDay);
+          yield CalendarEvent(
+            title,
+            c,
+            c.add(length),
+            allDay: allDay,
+            location: location,
+          );
         }
       }
       t = switch (r['FREQ']) {
@@ -313,16 +342,32 @@ class IcsCalendar implements ContextSource {
     Future<void> check() async {
       final now = DateTime.now();
       try {
-        for (final e in await events(now, now.add(alertBefore))) {
+        // Up to 3 hours ahead: a far place means leaving early.
+        for (final e in await events(now, now.add(const Duration(hours: 3)))) {
           if (e.allDay || e.start.isBefore(now)) continue;
           final id = '${e.title}@${e.start}';
-          if (!told.add(id)) continue;
+          if (told.contains(id)) continue;
+          final place = e.location;
+          int? trip;
+          if (place != null && travel != null) {
+            trip = _travelCache.containsKey(place)
+                ? _travelCache[place]
+                : _travelCache[place] = await travel!(
+                    place,
+                  ).catchError((Object _) => null);
+          }
+          final lead = alertBefore + Duration(minutes: trip ?? 0);
+          if (e.start.difference(now) > lead) continue;
+          told.add(id);
           final mins = e.start.difference(now).inMinutes + 1;
           c.add(
             ContextSignal(
               kind: SignalKind.calendar,
               at: now,
-              summary: 'Tra $mins minuti: ${e.title}.',
+              summary: trip != null && trip >= 5
+                  ? 'Tra $mins minuti: ${e.title}, a $place. Ci vogliono '
+                        'circa $trip minuti di strada: conviene partire.'
+                  : 'Tra $mins minuti: ${e.title}.',
               urgency: 0.75,
               sensitivity: Sensitivity.medium,
               source: 'pc',

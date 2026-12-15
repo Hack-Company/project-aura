@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:http/http.dart' as http;
@@ -51,6 +52,76 @@ class Weather {
     await Connections.write(name, place);
     townChanged.add(null);
     return 'Meteo per ${place['citta']}.';
+  }
+
+  /// The town where the PC is, from Windows' location service (only if
+  /// the user allows it in Windows), saved for the weather. Null when not
+  /// known; never asks anything.
+  Future<String?> townFromPc() async {
+    if (!Platform.isWindows) return null;
+    const script =
+        r"Add-Type -AssemblyName System.Device; "
+        r"$w = New-Object System.Device.Location.GeoCoordinateWatcher; "
+        r"$w.Start(); $i = 0; "
+        r"while (($w.Status -ne 'Ready') -and ($w.Permission -ne 'Denied') "
+        r"-and $i -lt 50) { Start-Sleep -Milliseconds 200; $i++ }; "
+        r"$c = $w.Position.Location; "
+        r"if (-not $c.IsUnknown) { $ci = [cultureinfo]::InvariantCulture; "
+        r"$c.Latitude.ToString($ci) + ',' + $c.Longitude.ToString($ci) }";
+    final r = await Process.run('powershell', [
+      '-NoProfile',
+      '-Command',
+      script,
+    ]).timeout(const Duration(seconds: 30));
+    final parts = '${r.stdout}'.trim().split(',');
+    if (parts.length != 2) return null;
+    final lat = double.tryParse(parts[0]), lon = double.tryParse(parts[1]);
+    if (lat == null || lon == null) return null;
+    final g = await _http.get(
+      Uri.https('nominatim.openstreetmap.org', '/reverse', {
+        'lat': '$lat',
+        'lon': '$lon',
+        'format': 'json',
+        'zoom': '10',
+        'accept-language': 'it',
+      }),
+      headers: _agent,
+    );
+    final a = ((jsonDecode(g.body) as Map)['address'] as Map?) ?? const {};
+    final town = '${a['city'] ?? a['town'] ?? a['village'] ?? ''}'.trim();
+    if (town.isEmpty) return null;
+    await Connections.write(name, {
+      'citta': town,
+      'lat': '$lat',
+      'lon': '$lon',
+    });
+    townChanged.add(null);
+    return town;
+  }
+
+  /// Minutes by car from the user's town to [place] (OpenStreetMap: the
+  /// place found with Nominatim, the route with OSRM). Null when unknown.
+  Future<int?> travelMinutes(String place) async {
+    final home = await Connections.read(name);
+    if (home == null) return null;
+    final to = await _find(place);
+    if (to == null) return null;
+    final r = await _http
+        .get(
+          Uri.https(
+            'router.project-osrm.org',
+            '/route/v1/driving/'
+                '${home['lon']},${home['lat']};${to['lon']},${to['lat']}',
+            {'overview': 'false'},
+          ),
+          headers: _agent,
+        )
+        .timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) return null;
+    final routes = (jsonDecode(r.body) as Map)['routes'] as List?;
+    if (routes == null || routes.isEmpty) return null;
+    final secs = ((routes.first as Map)['duration'] as num).toDouble();
+    return (secs / 60).ceil();
   }
 
   static const _sky = {
