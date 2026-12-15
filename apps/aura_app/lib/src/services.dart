@@ -748,6 +748,14 @@ class AuraServices {
     }
     var settings = await AuraSettings.load(memory);
     look.value = (settings.look, settings.hue);
+    if (defaultTargetPlatform == TargetPlatform.windows && !kIsWeb) {
+      // Ctrl+Alt+A from any program (the Windows runner): Aura listens.
+      const MethodChannel('aura/hotkey').setMethodCallHandler((call) async {
+        if (call.method == 'pressed' && !micMuted.value) {
+          await voice?.activate();
+        }
+      });
+    }
     if (_desktop && await Connections.read(Weather.name) == null) {
       // No town yet: the PC's own position, if Windows allows it.
       unawaited(Weather().townFromPc().catchError((Object _) => null));

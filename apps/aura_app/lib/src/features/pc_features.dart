@@ -13,6 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../adapters/gpu_load_stub.dart'
+    if (dart.library.ffi) '../adapters/gpu_load.dart';
 import '../adapters/pc_tools.dart';
 import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
@@ -123,6 +125,80 @@ class PcFeatures {
         await brain.contextEvent(t);
       }),
     );
+    // --- The PC's health and the user's: memory or heat too high, too
+    // long at the screen, new messages on Telegram and WhatsApp ----------
+    var ramHigh = 0;
+    var warnedAt = DateTime(2000);
+    var active = 0; // seconds at the PC without a real break
+    var unread = <String, int>{};
+    _timers.add(
+      Timer.periodic(const Duration(seconds: 30), (_) async {
+        try {
+          final s = sys.sample();
+          final now = DateTime.now();
+          // Memory: twice in a row above 92%, then the heaviest program.
+          ramHigh = s.ramPercent >= 92 ? ramHigh + 1 : 0;
+          final hot = [
+            for (final g in GpuLoad.instance.sample())
+              if ((g.tempC ?? 0) >= 87) g,
+          ];
+          if ((ramHigh >= 2 || hot.isNotEmpty) &&
+              now.difference(warnedAt) > const Duration(minutes: 30)) {
+            warnedAt = now;
+            if (hot.isNotEmpty) {
+              _tell(
+                'La scheda video è a ${hot.first.tempC} gradi: '
+                'meglio darle respiro.',
+              );
+            } else {
+              final top = (await runPowerShell(
+                r"Get-Process | Sort-Object WorkingSet64 -Descending | "
+                r"Select-Object -First 1 | ForEach-Object { $_.ProcessName + "
+                r"'|' + [math]::Round($_.WorkingSet64/1GB,1) }",
+              )).trim().split('|');
+              _tell(
+                'La memoria è quasi piena (${s.ramPercent.round()}%)'
+                '${top.length == 2 ? ': ${top[0]} usa ${top[1].replaceAll('.', ',')} GB' : ''}.',
+              );
+            }
+          }
+          // Screen break: 90 minutes in front of the PC without 5 away.
+          if (s.idleSeconds >= 300) {
+            active = 0;
+          } else {
+            active += 30;
+            if (active >= 90 * 60) {
+              active = 0;
+              _tell(
+                'Sei al computer da un\'ora e mezza: cinque minuti di pausa '
+                'per gli occhi?',
+              );
+            }
+          }
+          // Telegram and WhatsApp show the unread count in their title.
+          final counts = <String, int>{};
+          for (final t in sys.windowTitles()) {
+            final m = RegExp(
+              r'^(?:\((\d+)\)\s*)?(Telegram|WhatsApp)(?:\s*\((\d+)\))?',
+            ).firstMatch(t);
+            if (m == null) continue;
+            final n = int.tryParse(m.group(1) ?? m.group(3) ?? '') ?? 0;
+            counts[m.group(2)!] = n;
+          }
+          for (final MapEntry(key: app, value: n) in counts.entries) {
+            if (n > (unread[app] ?? 0)) {
+              _tell(
+                n == 1
+                    ? 'Hai un messaggio nuovo su $app.'
+                    : 'Hai $n messaggi nuovi su $app.',
+              );
+            }
+          }
+          unread = counts;
+        } catch (_) {}
+      }),
+    );
+
     Future<void> guardCheck() async {
       try {
         for (final n in await guard.news()) {
@@ -295,6 +371,16 @@ class PcFeatures {
     ).firstMatch(body);
     final text = PcTools.htmlToText(main?.group(2) ?? body);
     return text.length > max ? text.substring(0, max) : text;
+  }
+
+  /// Said aloud, or only on screen while the user is busy (a call, a
+  /// film, a game).
+  void _tell(String text) {
+    if (brain.state.focusMode) {
+      brain.suggest(text);
+    } else {
+      unawaited(brain.speakUp(text));
+    }
   }
 
   // --- Copied or selected text ------------------------------------------

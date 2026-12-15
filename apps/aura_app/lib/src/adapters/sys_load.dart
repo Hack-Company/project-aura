@@ -112,6 +112,12 @@ typedef _ProcTimes =
     );
 typedef _CurProcN = IntPtr Function();
 typedef _CurProc = int Function();
+typedef _EnumProcN = Int32 Function(IntPtr, IntPtr);
+typedef _EnumWindowsN =
+    Int32 Function(Pointer<NativeFunction<_EnumProcN>>, IntPtr);
+typedef _EnumWindows = int Function(Pointer<NativeFunction<_EnumProcN>>, int);
+typedef _VisibleN = Int32 Function(IntPtr);
+typedef _Visible = int Function(int);
 typedef _SeqN = Uint32 Function();
 typedef _Seq = int Function();
 
@@ -131,6 +137,8 @@ class SysLoad {
   _Text? _title;
   _Seq? _clipSeq;
   _ProcTimes? _procTimes;
+  _EnumWindows? _enumWindows;
+  _Visible? _visible;
   _CurProc? _curProc;
   bool _bound = false;
 
@@ -151,6 +159,10 @@ class SysLoad {
       _clipSeq = u.lookupFunction<_SeqN, _Seq>('GetClipboardSequenceNumber');
       _procTimes = k.lookupFunction<_ProcTimesN, _ProcTimes>('GetProcessTimes');
       _curProc = k.lookupFunction<_CurProcN, _CurProc>('GetCurrentProcess');
+      _enumWindows = u.lookupFunction<_EnumWindowsN, _EnumWindows>(
+        'EnumWindows',
+      );
+      _visible = u.lookupFunction<_VisibleN, _Visible>('IsWindowVisible');
     } catch (_) {
       _times = null;
     }
@@ -183,6 +195,33 @@ class SysLoad {
       int v(_FileTime f) => (f.high << 32) | f.low;
       return (v(k.ref) + v(u.ref)) / 1e7; // 100 ns units
     });
+  }
+
+  /// Titles of the visible top-level windows ("Telegram (3)", ...).
+  List<String> windowTitles() {
+    _bind();
+    final enumW = _enumWindows, visible = _visible, title = _title;
+    if (enumW == null || visible == null || title == null) return const [];
+    final out = <String>[];
+    final buf = calloc<Uint16>(512);
+    int each(int hwnd, int _) {
+      if (visible(hwnd) == 0) return 1;
+      final n = title(hwnd, buf.cast(), 512);
+      if (n > 0) out.add(buf.cast<Utf16>().toDartString(length: n));
+      return 1;
+    }
+
+    final cb = NativeCallable<_EnumProcN>.isolateLocal(
+      each,
+      exceptionalReturn: 0,
+    );
+    try {
+      enumW(cb.nativeFunction, 0);
+    } finally {
+      cb.close();
+      calloc.free(buf);
+    }
+    return out;
   }
 
   /// Changes each time something is copied; 0 where unknown.
