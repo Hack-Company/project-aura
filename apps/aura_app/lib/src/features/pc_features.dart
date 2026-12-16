@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../adapters/gpu_load_stub.dart'
     if (dart.library.ffi) '../adapters/gpu_load.dart';
+import '../adapters/pc_monitor.dart';
 import '../adapters/pc_tools.dart';
 import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
@@ -71,7 +72,145 @@ class PcFeatures {
     ];
   }
 
+  /// End of the focus session in progress, if any.
+  DateTime? focusUntil;
+
+  static const callNotesKey = 'setting:callNotes';
+
+  /// Window titles that break a focus session.
+  static final distracting = RegExp(
+    r'youtube|instagram|facebook|tiktok|netflix|reddit|twitch|prime video|'
+    r'disney\+|x\.com|twitter|steam|epic games|9gag',
+    caseSensitive: false,
+  );
+
+  static String _hm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  late final _focusTool = FunctionTool(
+    name: 'concentrazione',
+    description:
+        'Sessione di concentrazione per un tot di minuti: Aura mette da '
+        'parte social, video e giochi che si aprono, tace le iniziative e '
+        'avvisa a fine sessione. "minuti": 0 per chiuderla.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'minuti': {'type': 'integer'},
+        'obiettivo': {'type': 'string', 'description': 'Su cosa lavora.'},
+      },
+      'required': ['minuti'],
+    },
+    run: (i) async {
+      final m = (i['minuti'] as num?)?.toInt() ?? 50;
+      if (m <= 0) {
+        focusUntil = null;
+        brain.estimator.set(brain.estimator.state.copyWith(focusMode: false));
+        return 'fatto: sessione chiusa';
+      }
+      final until = DateTime.now().add(Duration(minutes: m.clamp(5, 240)));
+      focusUntil = until;
+      brain.estimator.set(brain.estimator.state.copyWith(focusMode: true));
+      final goal = '${i['obiettivo'] ?? ''}'.trim();
+      await brain.reminders?.add(
+        until,
+        'Fine della sessione di concentrazione'
+        '${goal.isEmpty ? '' : ' su $goal'}: com\'è andata?',
+        timer: true,
+      );
+      return 'fatto: concentrazione fino alle ${_hm(until)}';
+    },
+  );
+
+  late final _callNotesTool = FunctionTool(
+    name: 'appunti_chiamate',
+    description:
+        'Attiva o spegne gli appunti automatici delle videochiamate: a fine '
+        'chiamata Aura dice i punti chiave e le cose da fare e salva il '
+        'verbale nei Documenti.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'attiva': {'type': 'boolean'},
+      },
+      'required': ['attiva'],
+    },
+    run: (i) async {
+      final on = i['attiva'] != false;
+      if (on) {
+        await _mem.remember(callNotesKey, 'true');
+      } else {
+        await _mem.forget(callNotesKey);
+      }
+      return on
+          ? 'fatto: da ora prendo appunti delle videochiamate (sento solo il '
+                'tuo microfono)'
+          : 'fatto: appunti delle chiamate spenti';
+    },
+  );
+
+  /// Topics the user cares about, from what Aura learned ("tifa Inter",
+  /// "appassionato di tecnologia"), plus the ones asked with
+  /// "mi interessa ...".
+  Future<List<String>> _interests() async {
+    final out = <String>[];
+    final saved = await _mem.recall('interests');
+    if (saved != null) out.addAll(saved.split('|').where((e) => e.isNotEmpty));
+    for (final e in (await _mem.all()).entries) {
+      if (!e.key.startsWith(AuraBrain.factPrefix)) continue;
+      final m = RegExp(
+        r'(?:tifa|tifoso (?:del|della|dell.)?|appassionat[oa] di|'
+        r'interessa(?:no)?|segue|ama) ([\wàèéìòù ]{3,30})',
+        caseSensitive: false,
+      ).firstMatch(e.value);
+      if (m != null) out.add(m.group(1)!.trim());
+    }
+    return out.toSet().take(3).toList();
+  }
+
+  late final _newsTool = FunctionTool(
+    name: 'notiziario',
+    description:
+        'Notiziario personalizzato di un minuto: le notizie principali più '
+        'quelle sui temi che interessano all\'utente. "interessi" per '
+        'aggiungere temi (es. "Inter, tecnologia").',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'interessi': {'type': 'string'},
+      },
+    },
+    run: (i) async {
+      final add = '${i['interessi'] ?? ''}'.trim();
+      if (add.isNotEmpty) {
+        final old = await _mem.recall('interests') ?? '';
+        await _mem.remember(
+          'interests',
+          {
+            ...old.split('|').where((e) => e.isNotEmpty),
+            ...add.split(RegExp(r',|\se\s')).map((e) => e.trim()),
+          }.where((e) => e.isNotEmpty).join('|'),
+        );
+      }
+      final parts = <String>[];
+      try {
+        parts.add('principali: ${await pc.news('principali')}');
+      } catch (_) {}
+      for (final t in await _interests()) {
+        try {
+          parts.add('$t: ${await pc.news(t)}');
+        } catch (_) {}
+      }
+      if (parts.isEmpty) return 'notizie non disponibili ora';
+      return '${parts.join(' || ')}\nRiassumi in al massimo un minuto: due '
+          'notizie principali e una per tema, citando la fonte.';
+    },
+  );
+
   List<AuraTool> get tools => [
+    _newsTool,
+    _focusTool,
+    _callNotesTool,
     DocIndex.tool(() => docs.index),
     meeting.tool((done) => unawaited(brain.speakUp(done))),
     translationTool(brain),
@@ -83,7 +222,6 @@ class PcFeatures {
     style.tool,
     _readAloudTool,
     _textTool,
-    ...Diary(_mem).tools,
     ...guard.tools,
     ...WindowCommands().tools,
   ];
@@ -212,6 +350,50 @@ class PcFeatures {
     );
     _timers.add(
       Timer.periodic(const Duration(hours: 6), (_) => unawaited(guardCheck())),
+    );
+    // --- Focus coach: during a session, distractions are minimized -----
+    var nudged = DateTime(2000);
+    _timers.add(
+      Timer.periodic(const Duration(seconds: 5), (_) {
+        final until = focusUntil;
+        if (until == null) return;
+        if (DateTime.now().isAfter(until)) {
+          focusUntil = null;
+          brain.estimator.set(brain.estimator.state.copyWith(focusMode: false));
+          return;
+        }
+        final t = sys.foregroundTitle();
+        if (t.isEmpty || !distracting.hasMatch(t)) return;
+        sys.minimizeForeground();
+        if (DateTime.now().difference(nudged) > const Duration(minutes: 2)) {
+          nudged = DateTime.now();
+          _tell(
+            'Sei in concentrazione fino alle ${_hm(until)}: l\'ho messa da '
+            'parte per ora.',
+          );
+        }
+      }),
+    );
+    // --- Call notes: when another app takes the microphone (a call) ---
+    var auto = false, freeChecks = 0;
+    _timers.add(
+      Timer.periodic(const Duration(seconds: 20), (_) async {
+        try {
+          if (await _mem.recall(callNotesKey) != 'true') return;
+          final inCall = await PcMonitor.microphoneInUseByOthers();
+          if (inCall && !meeting.running) {
+            auto = true;
+            freeChecks = 0;
+            meeting.start((done) => unawaited(brain.speakUp(done)));
+          } else if (!inCall && auto && meeting.running) {
+            // Two quiet checks in a row: the call is really over.
+            if (++freeChecks >= 2) {
+              auto = false;
+              unawaited(meeting.stop());
+            }
+          }
+        } catch (_) {}
+      }),
     );
   }
 

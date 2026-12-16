@@ -108,7 +108,11 @@ class MotionSource implements ContextSource {
 /// data lands). Raw values are high sensitivity: they stay on the phone.
 class HealthSource implements ContextSource {
   final _health = Health();
-  static const _types = [HealthDataType.HEART_RATE, HealthDataType.SLEEP_ASLEEP];
+  static const _types = [
+    HealthDataType.HEART_RATE,
+    HealthDataType.SLEEP_ASLEEP,
+    HealthDataType.STEPS,
+  ];
 
   @override
   SignalKind get kind => SignalKind.heartRate;
@@ -147,12 +151,40 @@ class HealthSource implements ContextSource {
         final asleep = points.any((p) =>
             p.type == HealthDataType.SLEEP_ASLEEP &&
             now.difference(p.dateTo) < const Duration(minutes: 10));
+        // Last night's sleep and today's steps: a tired, still user gets
+        // fewer interruptions (see StateEstimator).
+        double? sleptHours;
+        int? steps;
+        try {
+          final night = await _health.getHealthDataFromTypes(
+              types: const [HealthDataType.SLEEP_ASLEEP],
+              startTime: DateTime(now.year, now.month, now.day - 1, 18),
+              endTime: now);
+          if (night.isNotEmpty) {
+            final minutes = night.fold<int>(
+                0, (a, p) => a + p.dateTo.difference(p.dateFrom).inMinutes);
+            sleptHours = minutes / 60;
+          }
+          steps = await _health.getTotalStepsInInterval(
+              DateTime(now.year, now.month, now.day), now);
+        } catch (_) {}
         out.add(ContextSignal(
           kind: SignalKind.sleep,
           at: now,
-          summary: asleep ? 'Dorme' : 'Sveglio',
+          summary: asleep
+              ? 'Dorme'
+              : [
+                  'Sveglio',
+                  if (sleptHours != null)
+                    'stanotte ${sleptHours.toStringAsFixed(1)} ore di sonno',
+                  if (steps != null) '$steps passi oggi',
+                ].join(', '),
           sensitivity: Sensitivity.high,
-          data: {'asleep': asleep},
+          data: {
+            'asleep': asleep,
+            'sleptHours': ?sleptHours,
+            'steps': ?steps,
+          },
         ));
         return out;
       });

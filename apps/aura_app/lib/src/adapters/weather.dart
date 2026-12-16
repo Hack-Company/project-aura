@@ -45,6 +45,22 @@ class Weather {
     };
   }
 
+  /// Coordinates of a place for reminders tied to it: "casa" is the
+  /// user's own town (or the address saved as home), anything else is
+  /// looked up on OpenStreetMap.
+  Future<(double, double)?> coords(String place) async {
+    final p = place.trim().toLowerCase();
+    Map<String, String>? c;
+    if (RegExp(r'^(a |in )?casa( mia)?$').hasMatch(p)) {
+      c = await Connections.read('casa') ?? await Connections.read(name);
+    } else {
+      c = await _find(place);
+    }
+    final lat = double.tryParse(c?['lat'] ?? ''),
+        lon = double.tryParse(c?['lon'] ?? '');
+    return lat == null || lon == null ? null : (lat, lon);
+  }
+
   /// Finds [town] and saves it as the user's town.
   Future<String> setTown(String town) async {
     final place = await _find(town);
@@ -162,17 +178,113 @@ class Weather {
           ? 'non so in che città sei: sceglila toccando il widget Meteo o in Impostazioni › Collegamenti'
           : 'non trovo "$asked"';
     }
-    final r = await _http.get(
-      Uri.https('api.met.no', '/weatherapi/locationforecast/2.0/compact', {
-        'lat': double.parse(c['lat']!).toStringAsFixed(3),
-        'lon': double.parse(c['lon']!).toStringAsFixed(3),
-      }),
-      headers: _agent,
-    );
-    if (r.statusCode != 200) {
-      return 'meteo non disponibile ora (servizio meteo: errore ${r.statusCode})';
+    final lat = double.parse(c['lat']!).toStringAsFixed(3);
+    final lon = double.parse(c['lon']!).toStringAsFixed(3);
+    Object? why;
+    try {
+      final r = await _http
+          .get(
+            Uri.https(
+              'api.met.no',
+              '/weatherapi/locationforecast/2.0/compact',
+              {'lat': lat, 'lon': lon},
+            ),
+            headers: _agent,
+          )
+          .timeout(const Duration(seconds: 15));
+      if (r.statusCode == 200) {
+        return summarize(c['citta']!, jsonDecode(r.body) as Map);
+      }
+      why = 'MET Norway: errore ${r.statusCode}';
+    } catch (e) {
+      why = e;
     }
-    return summarize(c['citta']!, jsonDecode(r.body) as Map);
+    // Second free service, so one outage does not leave the widget empty.
+    try {
+      final r = await _http
+          .get(
+            Uri.https('api.open-meteo.com', '/v1/forecast', {
+              'latitude': lat,
+              'longitude': lon,
+              'current': 'temperature_2m,weather_code',
+              'hourly': 'temperature_2m,weather_code',
+              'forecast_days': '1',
+              'timezone': 'auto',
+            }),
+            headers: _agent,
+          )
+          .timeout(const Duration(seconds: 15));
+      if (r.statusCode == 200) {
+        return summarizeOpenMeteo(c['citta']!, jsonDecode(r.body) as Map);
+      }
+      why = '$why; Open-Meteo: errore ${r.statusCode}';
+    } catch (e) {
+      why = '$why; $e';
+    }
+    return 'meteo non disponibile ora ($why)';
+  }
+
+  /// "Fuori piove: prendi l'ombrello." when today's forecast has rain,
+  /// snow or storms; null otherwise (nothing that changes plans).
+  Future<String?> planNote() async {
+    final f = await forecast();
+    final m = RegExp(
+      r'pioggia forte|pioggia|pioviggine|rovesci|neve|temporali',
+    ).firstMatch(f);
+    if (m == null) return null;
+    final what = m.group(0)!;
+    return what == 'neve'
+        ? 'Occhio: è prevista neve, calcola più tempo per il tragitto.'
+        : 'Occhio: è prevista $what, prendi l\'ombrello.';
+  }
+
+  /// WMO weather codes, as Open-Meteo sends them.
+  static String wmo(int code) => switch (code) {
+    0 => 'sereno',
+    1 || 2 => 'poco nuvoloso',
+    3 => 'nuvoloso',
+    45 || 48 => 'nebbia',
+    51 || 53 || 55 || 56 || 57 => 'pioviggine',
+    61 || 66 || 80 => 'pioggia leggera',
+    63 || 81 => 'pioggia',
+    65 || 67 || 82 => 'pioggia forte',
+    71 || 77 || 85 => 'neve leggera',
+    73 || 75 || 86 => 'neve',
+    95 || 96 || 99 => 'temporali',
+    _ => 'variabile',
+  };
+
+  static String summarizeOpenMeteo(String town, Map json) {
+    final cur = json['current'] as Map?;
+    final hourly = json['hourly'] as Map?;
+    final temps = [
+      for (final t in (hourly?['temperature_2m'] as List? ?? const []))
+        if (t != null) (t as num).toDouble(),
+    ];
+    final now = (cur?['temperature_2m'] as num?)?.toDouble();
+    if (now == null && temps.isEmpty) {
+      return '$town: previsioni non disponibili';
+    }
+    final first = wmo((cur?['weather_code'] as num?)?.toInt() ?? -1);
+    String? later;
+    final codes = hourly?['weather_code'] as List? ?? const [];
+    final times = hourly?['time'] as List? ?? const [];
+    final hourNow = DateTime.now().hour;
+    for (var i = 0; i < codes.length && i < times.length; i++) {
+      final at = DateTime.tryParse('${times[i]}');
+      if (at == null || at.hour <= hourNow || codes[i] == null) continue;
+      final s = wmo((codes[i] as num).toInt());
+      if (s != first) {
+        later = s;
+        break;
+      }
+    }
+    final all = [?now, ...temps];
+    final min = all.reduce((a, b) => a < b ? a : b).round();
+    final max = all.reduce((a, b) => a > b ? a : b).round();
+    return '$town: ora ${(now ?? temps.first).round()} gradi, $first; '
+        'oggi tra $min e $max gradi'
+        '${later == null ? '' : ', più tardi $later'} (dati Open-Meteo)';
   }
 
   static String summarize(String town, Map json, {DateTime? now}) {

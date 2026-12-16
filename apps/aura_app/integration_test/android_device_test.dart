@@ -469,7 +469,7 @@ void main() {
     final timer = brain.reminders!.tools.firstWhere((x) => x.name == 'timer');
     expect(
       await timer.run({'secondi': 1, 'etichetta': 'di prova'}),
-      'timer avviato',
+      startsWith('fatto: timer'),
     );
     await Future<void>.delayed(const Duration(seconds: 2));
     final before = said.length;
@@ -499,7 +499,7 @@ class _HomeBrain implements LlmClient {
     final timer = r.tools.where((t) => t.name == 'timer').firstOrNull;
     if (timer != null) {
       final out = await timer.run({'secondi': 60, 'etichetta': 'prova'});
-      if (out == 'timer avviato') onTimer();
+      if (out.startsWith('fatto: timer')) onTimer();
     }
     yield const LlmDelta('Ci penso io dal PC: timer avviato. ');
   }

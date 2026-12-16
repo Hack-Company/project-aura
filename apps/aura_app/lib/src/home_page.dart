@@ -144,6 +144,20 @@ class _HomePageState extends State<HomePage> {
         ),
       )
       ..add(
+        // A question asked on the phone, answered here: shown in the chat.
+        _brain.absorbed.listen((qa) {
+          setState(() {
+            _log
+              ..add(
+                AuraOutput('› (dal telefono) ${qa.$1}', OutputChannel.silent),
+              )
+              ..add(AuraOutput(qa.$2, OutputChannel.silent));
+          });
+          _chatChanged();
+          _followChat();
+        }),
+      )
+      ..add(
         _brain.outputs.listen((o) {
           if (_newTurn && !o.proactive) voiceTrace.mark('prima frase');
           setState(() => _addOutput(o));

@@ -496,6 +496,21 @@ class MailWatcher implements ContextSource {
         if (before == null) return; // first look: what was already there
         for (final m in now) {
           if (before.contains('${m.from}|${m.subject}|${m.date}')) continue;
+          // Courier news ("in consegna oggi") said as such.
+          final parcel = LifeKit.parcelNews(m.from, m.subject);
+          if (parcel != null) {
+            c.add(
+              ContextSignal(
+                kind: SignalKind.custom,
+                at: DateTime.now(),
+                summary: parcel,
+                urgency: 0.7,
+                sensitivity: Sensitivity.low,
+                source: 'pc',
+              ),
+            );
+            continue;
+          }
           c.add(
             ContextSignal(
               kind: SignalKind.email,

@@ -21,7 +21,7 @@ void main() {
     final timer = brain.reminders!.tools.firstWhere((t) => t.name == 'timer');
     expect(
       await timer.run({'secondi': 300, 'etichetta': 'della pasta'}),
-      'timer avviato',
+      startsWith('fatto: timer'),
     );
     await brain.tick();
     expect(tts.spoken, isEmpty);

@@ -26,7 +26,7 @@ class AuraActions(private val activity: Activity) : MethodChannel.MethodCallHand
                 "message" -> message(call.argument<String>("who") ?: "", call.argument<String>("text") ?: "",
                     call.argument<String>("app") ?: "sms")
                 "open" -> openApp(call.argument<String>("name") ?: "")
-                "navigate" -> navigate(call.argument<String>("to") ?: "")
+                "navigate" -> navigate(call.argument<String>("to") ?: "", call.argument<String>("mode") ?: "d")
                 else -> return result.notImplemented()
             }
         } catch (e: Exception) {
@@ -112,9 +112,13 @@ class AuraActions(private val activity: Activity) : MethodChannel.MethodCallHand
         return if (start(i)) "apro ${match.second}" else "non riesco ad aprire ${match.second}"
     }
 
-    private fun navigate(to: String): String {
-        val ok = start(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${Uri.encode(to)}"))) ||
+    /** [mode]: d car, w walking, b bike (Google Maps turn-by-turn, spoken
+     *  in the earbuds when they are connected). */
+    private fun navigate(to: String, mode: String): String {
+        val m = if (mode in listOf("d", "w", "b")) mode else "d"
+        val ok = start(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${Uri.encode(to)}&mode=$m"))) ||
             start(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(to)}")))
-        return if (ok) "navigatore avviato verso $to" else "nessun navigatore disponibile"
+        val how = when (m) { "w" -> "a piedi "; "b" -> "in bici "; else -> "" }
+        return if (ok) "navigatore ${how}avviato verso $to: le indicazioni arrivano in cuffia" else "nessun navigatore disponibile"
     }
 }

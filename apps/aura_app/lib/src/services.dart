@@ -8,6 +8,7 @@ import 'dart:io' show Platform;
 import 'package:aura_cloud/aura_cloud.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
@@ -124,6 +125,20 @@ class AuraServices {
         )
       : null;
 
+  Timer? _pcSync;
+
+  /// Phone: picks up the conversation from the PC at home and exchanges
+  /// the shared lists. Quietly does nothing away from home or unpaired.
+  Future<void> _syncWithPc() async {
+    try {
+      if ((await HomeLinkNet.saved())?['code'] == null) return;
+      final turns = await _homeClient.recent();
+      brain.absorbTurns(turns);
+      final merged = await _homeClient.sync(await SharedSync.mine(memory));
+      await SharedSync.merge(memory, merged);
+    } catch (_) {}
+  }
+
   Future<String?> _setHomeServer(bool on) async {
     if (!on) {
       await _homeServer?.stop();
@@ -140,6 +155,10 @@ class AuraServices {
       HomeLinkHost(
         brain: () => brain.current,
         name: Platform.environment['COMPUTERNAME'] ?? 'PC di casa',
+        // What is said on the phone goes on here, and lists are shared.
+        onPhoneTurn: this.brain.absorb,
+        recent: () => this.brain.history,
+        syncShared: (phone) => SharedSync.merge(memory, phone),
       ),
     );
     await server.start(code);
@@ -228,6 +247,9 @@ class AuraServices {
     final cloudLlm = _cloudLlm();
     final llm = SwitchableLlmClient(cloudLlm);
     final brain = _brain(tts: tts, llm: llm);
+    brain.life
+      ?..findPlace = Weather().coords
+      ..whereAmI = _mobile ? _whereAmI : null;
     final models = ModelStore();
     if (_desktop) {
       // PC: same wake word and loop; Linux has no system recognizer, so
@@ -267,7 +289,19 @@ class AuraServices {
             );
           },
         );
-        calendar = IcsCalendar(travel: Weather().travelMinutes);
+        calendar = IcsCalendar(
+          travel: Weather().travelMinutes,
+          weatherNote: Weather().planNote,
+          about: (title) async {
+            final r = await brain.life?.searchMemory(title);
+            if (r == null ||
+                r.startsWith('non trovo') ||
+                r.startsWith('dimmi')) {
+              return null;
+            }
+            return 'Per prepararti, ricordo: ${r.split(' | ').take(2).join('; ')}.';
+          },
+        );
         mail = ImapMail();
         // Good morning with real data: weather, today's agenda, new email.
         brain.briefingFacts = () async {
@@ -385,6 +419,29 @@ class AuraServices {
       wake: wake,
       button: button,
     );
+  }
+
+  /// The phone's position for reminders tied to a place: only when the
+  /// user already allowed it (never asks from here), coarse is enough.
+  static Future<(double, double)?> _whereAmI() async {
+    try {
+      final p = await Geolocator.checkPermission();
+      if (p != LocationPermission.always &&
+          p != LocationPermission.whileInUse) {
+        return null;
+      }
+      final pos =
+          await Geolocator.getLastKnownPosition() ??
+          await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.low,
+              timeLimit: Duration(seconds: 20),
+            ),
+          );
+      return (pos.latitude, pos.longitude);
+    } catch (_) {
+      return null;
+    }
   }
 
   static TextToSpeech _systemTts() =>
@@ -611,7 +668,8 @@ class AuraServices {
     // 0.9.1: on a card with less than 8 GB the 9B is split with the
     // processor and answers slowly and badly; the user chose the 4B fully
     // on the card. Done once: the 9B can still be picked again.
-    const moved = 'migr:091-brain4b';
+    // 0.9.2: redone, the 0.9.1 check read a 4 GB laptop card as 12 GB.
+    const moved = 'migr:092-brain4b';
     if (_desktop && await memory.recall(moved) == null) {
       await memory.remember(moved, 'true');
       final hw = await PcHardware.detect();
@@ -762,6 +820,8 @@ class AuraServices {
     }
     final rem = brain.reminders;
     if (rem != null) dashboard.pendingReminders = rem.pending;
+    final life = brain.life;
+    if (life != null) dashboard.readShopping = () => life.listItems('spesa');
     dashboard.start();
     if (_desktop && autoInstall) await _startImprover();
     await features?.start();
@@ -825,6 +885,13 @@ class AuraServices {
       _night();
       unawaited(brain.tick().catchError((Object _) {}));
     });
+    if (_mobile) {
+      unawaited(_syncWithPc());
+      _pcSync = Timer.periodic(
+        const Duration(minutes: 5),
+        (_) => unawaited(_syncWithPc()),
+      );
+    }
     // Background listening: arm the media session (Android foreground
     // service with the microphone type) only once the mic is allowed,
     // otherwise Android 14 refuses to start the service.
@@ -868,6 +935,7 @@ class AuraServices {
       await step('sorgente', s.cancel);
     }
     _ticker?.cancel();
+    _pcSync?.cancel();
     improver?.stop();
     await _homeServer?.stop();
     features?.stop();

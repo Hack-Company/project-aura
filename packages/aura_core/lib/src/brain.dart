@@ -16,6 +16,8 @@ import 'ports.dart';
 import 'proactivity.dart';
 import 'redactor.dart';
 import 'features/context_reminders.dart';
+import 'features/diary.dart';
+import 'features/life.dart';
 import 'reminders.dart';
 import 'router.dart';
 import 'sentence_chunker.dart';
@@ -80,6 +82,41 @@ class AuraBrain {
   AuraPhase get phase => _current;
   UserState get state => estimator.state;
   List<Turn> get history => List.unmodifiable(_history);
+
+  final _absorbed = StreamController<(String, String)>.broadcast();
+
+  /// Turns that happened on another device (the phone through the PC at
+  /// home), shown in the chat here.
+  Stream<(String, String)> get absorbed => _absorbed.stream;
+
+  /// Takes in a question and answer from another device, so the talk can
+  /// go on here ("e poi?").
+  void absorb(String question, String answer) {
+    final now = clock.now();
+    _history
+      ..add(Turn(TurnRole.user, question, at: now))
+      ..add(Turn(TurnRole.aura, answer, at: now));
+    while (_history.length > historyLimit * 2) {
+      _history.removeAt(0);
+    }
+    _absorbed.add((question, answer));
+  }
+
+  /// Takes in the last turns of another device, skipping those already
+  /// here; returns how many were new.
+  int absorbTurns(List<Turn> turns) {
+    var n = 0;
+    for (final t in turns) {
+      if (_history.any((h) => h.text == t.text && h.role == t.role)) continue;
+      _history.add(t);
+      n++;
+    }
+    _history.sort((a, b) => a.at.compareTo(b.at));
+    while (_history.length > historyLimit * 2) {
+      _history.removeAt(0);
+    }
+    return n;
+  }
   List<ContextSignal> get held => List.unmodifiable(_held);
 
   void _setPhase(AuraPhase p) {
@@ -328,6 +365,18 @@ class AuraBrain {
   late final Reminders? reminders =
       memory == null ? null : Reminders(memory!, clock: clock);
 
+  /// Lists, expenses, habits, places, parcels, driving: see [LifeKit].
+  late final LifeKit? life = memory == null
+      ? null
+      : (LifeKit(memory!, reminders!, now: clock.now)
+        ..onDriving = (on) =>
+            estimator.set(estimator.state.copyWith(driving: on)));
+
+  /// The voice diary, summarized in the evening.
+  late final Diary? diary =
+      memory == null ? null : Diary(memory!, now: clock.now);
+  DateTime _placesAt = DateTime(2000), _renewalsAt = DateTime(2000);
+
   /// Morning and evening summaries, on her own initiative. Off until a real
   /// model is connected (the services turn it on).
   bool briefings = false;
@@ -417,6 +466,14 @@ class AuraBrain {
     if (soon.isNotEmpty) parts.add('promemoria in arrivo: ${soon.join('; ')}');
     final n = await notes();
     if (n.isNotEmpty) parts.add('note aperte: ${n.take(6).join('; ')}');
+    try {
+      parts.addAll(await life?.eveningFacts() ?? const []);
+      final today = await diary?.read(now);
+      if (today != null && today.trim().isNotEmpty) {
+        parts.add('diario di oggi (riassumilo in una frase): '
+            '${today.replaceAll('\n', ' ')}');
+      }
+    } catch (_) {}
     for (final t in tools) {
       if (t.name != 'agenda') continue;
       try {
@@ -480,6 +537,22 @@ class AuraBrain {
     await _maybeBriefing();
     final r = reminders;
     if (r == null) return;
+    final now = clock.now();
+    final l = life;
+    if (l != null && now.difference(_placesAt).inSeconds >= 60) {
+      _placesAt = now;
+      try {
+        for (final text in await l.checkPlaces()) {
+          await r.add(now, text);
+        }
+      } catch (_) {}
+    }
+    if (l != null && now.difference(_renewalsAt).inHours >= 12) {
+      _renewalsAt = now;
+      try {
+        await l.scheduleRenewals();
+      } catch (_) {}
+    }
     for (final due in await r.takeDue()) {
       await onSignal(ContextSignal(
         kind: SignalKind.custom,
@@ -686,7 +759,13 @@ class AuraBrain {
   /// asked "cosa sai fare" list things they cannot do.
   String abilitiesLine() {
     final names = {
-      for (final t in [...tools, ...?reminders?.tools]) t.name,
+      for (final t in [
+        ...tools,
+        ...?reminders?.tools,
+        ...?life?.tools,
+        ...?diary?.tools,
+      ])
+        t.name,
       if (memory != null) 'ricorda',
     };
     final can = <String>{
@@ -889,6 +968,11 @@ class AuraBrain {
 
   /// Actions used during the current answer, in order.
   final _used = <String>[];
+  static final _informative = RegExp(
+    r'leggi|cerca|meteo|agenda|notizi|riassun|tradu|testo|document|file|'
+    r'stato|email|ricord|web|calend|riepilog|^abbonamenti$|abitudini_oggi|'
+    r'diario',
+  );
 
   List<AuraTool> _recorded(List<AuraTool> list) => [
         for (final t in list)
@@ -925,6 +1009,8 @@ class AuraBrain {
           if (memory != null) _rememberTool,
           if (memory != null) _noteTool,
           ...?reminders?.tools,
+          ...?life?.tools,
+          ...?diary?.tools,
         ]),
         toolsDisabled: toolsDisabled,
         preferredTools: toolsDisabled ? const [] : _preferred(),
@@ -987,22 +1073,30 @@ class AuraBrain {
         },
         cancelOnError: true,
       );
-      final limit = task != null
-          ? initiativeSentences
-          : night
-              ? 3
-              : maxSentences;
-      final talk = task != null
-          ? initiativeTalk
-          : night
-              ? const Duration(seconds: 25)
-              : maxTalk;
+      final driving = estimator.state.driving;
+      final limit = driving
+          ? 1
+          : task != null
+              ? initiativeSentences
+              : night
+                  ? 3
+                  : maxSentences;
+      final talk = driving
+          ? const Duration(seconds: 12)
+          : task != null
+              ? initiativeTalk
+              : night
+                  ? const Duration(seconds: 25)
+                  : maxTalk;
       var spoken = 0;
       DateTime? talkStart;
       try {
         while (gen == _generation) {
           // Enough said: the rest of the answer is dropped.
-          if (spoken >= limit ||
+          // After an action ("timer di 12 minuti") a short confirmation
+          // is enough; answers that read or search keep the normal limit.
+          final acted = _used.any((t) => !_informative.hasMatch(t));
+          if (spoken >= (acted && limit > 2 ? 2 : limit) ||
               (talkStart != null &&
                   clock.now().difference(talkStart) > talk)) {
             break;

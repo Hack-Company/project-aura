@@ -118,6 +118,8 @@ typedef _EnumWindowsN =
 typedef _EnumWindows = int Function(Pointer<NativeFunction<_EnumProcN>>, int);
 typedef _VisibleN = Int32 Function(IntPtr);
 typedef _Visible = int Function(int);
+typedef _ShowN = Int32 Function(IntPtr, Int32);
+typedef _Show = int Function(int, int);
 typedef _SeqN = Uint32 Function();
 typedef _Seq = int Function();
 
@@ -139,6 +141,7 @@ class SysLoad {
   _ProcTimes? _procTimes;
   _EnumWindows? _enumWindows;
   _Visible? _visible;
+  _Show? _show;
   _CurProc? _curProc;
   bool _bound = false;
 
@@ -163,6 +166,7 @@ class SysLoad {
         'EnumWindows',
       );
       _visible = u.lookupFunction<_VisibleN, _Visible>('IsWindowVisible');
+      _show = u.lookupFunction<_ShowN, _Show>('ShowWindow');
     } catch (_) {
       _times = null;
     }
@@ -180,6 +184,19 @@ class SysLoad {
       final n = title(h, buf, 512);
       return n <= 0 ? '' : buf.toDartString(length: n);
     });
+  }
+
+  /// Minimizes the window in front (focus sessions); false if it could
+  /// not.
+  bool minimizeForeground() {
+    _bind();
+    final fg = _fg, show = _show;
+    if (fg == null || show == null) return false;
+    final h = fg();
+    if (h == 0) return false;
+    const swMinimize = 6;
+    show(h, swMinimize);
+    return true;
   }
 
   /// CPU time this app has used so far (all its threads), in seconds;

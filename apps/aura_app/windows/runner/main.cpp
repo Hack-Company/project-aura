@@ -5,6 +5,14 @@
 #include "flutter_window.h"
 #include "utils.h"
 
+// On laptops with two graphics cards, ask the drivers to run Aura on the
+// dedicated one: its animations then stop loading the integrated chip,
+// which also drives the screen.
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // Attach to console when present (e.g., 'flutter run') or create a

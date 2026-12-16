@@ -105,7 +105,13 @@ class ModelUpgradeJob implements ImprovementJob {
       final c = CatalogBrain.fromJson(
         (jsonDecode(raw) as Map).cast<String, Object?>(),
       );
-      if (c != null && await m.isReady(c.model)) return c.model;
+      // One that no longer fits this PC (or was picked from a wrong memory
+      // reading) is ignored: the brain the hardware can hold comes first.
+      if (c != null &&
+          c.fits(await PcHardware.detect()) &&
+          await m.isReady(c.model)) {
+        return c.model;
+      }
     } catch (_) {}
     return null;
   }

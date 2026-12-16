@@ -38,7 +38,15 @@ void main() {
     final brain = services.brain;
     // The watchers (clipboard, front window, PC guard) of services.start().
     await services.features!.start();
-    final tools = {for (final x in brain.tools) x.name: x};
+    // The diary and the 0.9.2 helpers live in the brain, on every device.
+    final tools = {
+      for (final x in [
+        ...brain.tools,
+        ...?brain.diary?.tools,
+        ...?brain.life?.tools,
+      ])
+        x.name: x,
+    };
     Future<String> run(String name, [Map<String, Object?> i = const {}]) async {
       final out = await tools[name]!.run(i);
       print(
@@ -55,6 +63,9 @@ void main() {
         'cronologia_appunti', 'promemoria_contesto', 'pomodoro',
         'ricerca_approfondita', 'riordina_file', 'bozza_messaggio',
         'leggi_ad_alta_voce', 'diario', 'controllo_pc', 'gestisci_finestre',
+        'lista_aggiungi', 'registra_spesa', 'abbonamento', 'abitudine',
+        'cerca_ricordi', 'modalita_guida', 'concentrazione', 'notiziario',
+        'appunti_chiamate',
       ]),
     );
 

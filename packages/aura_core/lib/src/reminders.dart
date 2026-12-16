@@ -58,6 +58,18 @@ class Reminders {
     return due;
   }
 
+  static String _span(int s) {
+    if (s < 60) return '$s secondi';
+    final m = s ~/ 60, r = s % 60;
+    final mins = m == 1 ? '1 minuto' : '$m minuti';
+    if (m >= 60) {
+      final h = m ~/ 60, mm = m % 60;
+      final hours = h == 1 ? "un'ora" : '$h ore';
+      return mm == 0 ? hours : '$hours e $mm minuti';
+    }
+    return r == 0 ? mins : '$mins e $r secondi';
+  }
+
   late final List<AuraTool> tools = [
     FunctionTool(
       name: 'timer',
@@ -77,13 +89,23 @@ class Reminders {
       run: (i) async {
         final s = (i['secondi'] as num?)?.toInt() ?? 0;
         if (s <= 0) return 'durata non valida';
-        final label = '${i['etichetta'] ?? ''}'.trim();
+        var label = '${i['etichetta'] ?? ''}'.trim();
+        // Small models fill the label with filler words.
+        if (RegExp(r'^(il |un )?(timer|tempo|conto alla rovescia|minuti?)$',
+                caseSensitive: false)
+            .hasMatch(label)) {
+          label = '';
+        }
+        final at = clock.now().add(Duration(seconds: s));
         await add(
-          clock.now().add(Duration(seconds: s)),
+          at,
           label.isEmpty ? 'Il timer è finito.' : 'Il timer $label è finito.',
           timer: true,
         );
-        return 'timer avviato';
+        final hm = '${at.hour.toString().padLeft(2, '0')}:'
+            '${at.minute.toString().padLeft(2, '0')}';
+        return 'fatto: timer di ${_span(s)} avviato, scade alle $hm. '
+            'Confermalo in una frase breve.';
       },
     ),
     FunctionTool(

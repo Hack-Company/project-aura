@@ -69,7 +69,8 @@ class PhoneActions {
     ),
     FunctionTool(
       name: 'messaggio',
-      description: 'Prepara un SMS o un messaggio WhatsApp a un contatto: '
+      description:
+          'Prepara un SMS o un messaggio WhatsApp a un contatto: '
           'l\'utente deve solo toccare invia. Scrivi il testo come lo '
           'scriverebbe lui.',
       inputSchema: const {
@@ -84,11 +85,13 @@ class PhoneActions {
         },
         'required': ['chi', 'testo'],
       },
-      run: (i) async => await _ask([Permission.contacts]) ?? await _call('message', {
-        'who': '${i['chi'] ?? ''}',
-        'text': '${i['testo'] ?? ''}',
-        'app': '${i['app'] ?? 'sms'}',
-      }),
+      run: (i) async =>
+          await _ask([Permission.contacts]) ??
+          await _call('message', {
+            'who': '${i['chi'] ?? ''}',
+            'text': '${i['testo'] ?? ''}',
+            'app': '${i['app'] ?? 'sms'}',
+          }),
     ),
     FunctionTool(
       name: 'apri_app',
@@ -104,15 +107,28 @@ class PhoneActions {
     ),
     FunctionTool(
       name: 'naviga',
-      description: 'Avvia il navigatore verso un indirizzo o un luogo.',
+      description:
+          'Avvia il navigatore verso un indirizzo o un luogo, in '
+          'auto, a piedi o in bici; le indicazioni arrivano in cuffia.',
       inputSchema: const {
         'type': 'object',
         'properties': {
           'destinazione': {'type': 'string'},
+          'mezzo': {
+            'type': 'string',
+            'enum': ['auto', 'piedi', 'bici'],
+          },
         },
         'required': ['destinazione'],
       },
-      run: (i) => _call('navigate', {'to': '${i['destinazione'] ?? ''}'}),
+      run: (i) => _call('navigate', {
+        'to': '${i['destinazione'] ?? ''}',
+        'mode': switch ('${i['mezzo'] ?? ''}') {
+          'piedi' => 'w',
+          'bici' => 'b',
+          _ => 'd',
+        },
+      }),
     ),
   ];
 }
