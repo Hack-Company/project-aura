@@ -68,7 +68,11 @@ void main() {
     await server.start(code);
     addTearDown(server.stop);
     // No last address and no broadcast reply: only the told addresses.
-    var saved = <String, String>{'code': code, 'addrs': '127.0.0.1'};
+    var saved = <String, String>{
+      'code': code,
+      'manual': '10.255.255.1',
+      'addrs': '127.0.0.1',
+    };
     final connector = HomeLinkConnector(
       load: () async => saved,
       store: (v) async => saved = v,

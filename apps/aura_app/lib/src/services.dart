@@ -219,7 +219,7 @@ class AuraServices {
     }
     final saved = await HomeLinkNet.saved();
     final code = saved?['code'] ?? LinkCipher.newCode();
-    await HomeLinkNet.save({'code': code, 'on': 'true'});
+    await HomeLinkNet.save({...?saved, 'code': code, 'on': 'true'});
     final brain = llm;
     if (brain == null) return code;
     final server = _homeServer ??= HomeLinkServer(
@@ -235,6 +235,7 @@ class AuraServices {
       gateway: _gateway,
     );
     await server.start(code);
+    unawaited(HomeLinkNet.openFirewall());
     return code;
   }
 
