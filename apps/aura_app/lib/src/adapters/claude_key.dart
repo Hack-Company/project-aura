@@ -12,7 +12,7 @@ import 'secure_store.dart';
 
 class CloudConfig {
   const CloudConfig({
-    this.provider = 'claude',
+    this.provider = 'groq',
     this.baseUrl = '',
     this.modelFast = '',
     this.modelSmart = '',
@@ -39,7 +39,7 @@ class CloudConfig {
   };
 
   static CloudConfig fromJson(Map<String, Object?> j) => CloudConfig(
-    provider: j['provider'] as String? ?? 'claude',
+    provider: j['provider'] as String? ?? 'groq',
     baseUrl: j['baseUrl'] as String? ?? '',
     modelFast: j['modelFast'] as String? ?? '',
     modelSmart: j['modelSmart'] as String? ?? '',
@@ -127,6 +127,34 @@ class ClaudeKey {
       modelSmart: c.smart,
       name: c.info.id == 'custom' ? 'il servizio online' : c.info.name,
     );
+  }
+
+  /// The free services, in the order they stand in for each other.
+  static const freeOrder = ['groq', 'cerebras', 'gemini'];
+
+  /// The chosen service, then any other free service with a saved key:
+  /// when one hits its daily limit the next answers (the PC's own brain
+  /// stays the last resort).
+  static Future<LlmClient?> chain({bool webSearch = true}) async {
+    final main = await client(webSearch: webSearch);
+    if (main == null) return null;
+    final chosen = (await config()).provider;
+    LlmClient? tail;
+    for (final id in freeOrder.reversed) {
+      if (id == chosen) continue;
+      final key = await keyFor(id);
+      if (key == null) continue;
+      final p = CloudProvider.byId(id);
+      final c = OpenAiCompatLlmClient(
+        apiKey: () async => key,
+        baseUrl: p.baseUrl,
+        modelFast: p.modelFast,
+        modelSmart: p.modelSmart,
+        name: p.name,
+      );
+      tail = tail == null ? c : FallbackLlmClient(c, tail);
+    }
+    return tail == null ? main : FallbackLlmClient(main, tail);
   }
 
   /// Settings changed: forget cached values (tests, provider switch).

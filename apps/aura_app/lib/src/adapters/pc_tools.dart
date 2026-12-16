@@ -226,6 +226,27 @@ class PcTools {
     return 'volume al $p%';
   }
 
+  /// Screen brightness of a laptop's own screen (external monitors do not
+  /// take it through Windows).
+  Future<String> setBrightness(int percent) async {
+    final p = percent.clamp(5, 100);
+    final out = await _ps(
+      r"try { (Get-WmiObject -Namespace root/WMI -Class "
+      r"WmiMonitorBrightnessMethods -ErrorAction Stop).WmiSetBrightness(1, "
+      r"[int]$env:AURA_ARG) | Out-Null; 'ok' } catch { 'no' }",
+      arg: '$p',
+    );
+    return out.trim() == 'ok'
+        ? 'luminosità al $p%'
+        : 'questo schermo non si regola da Windows (monitor esterno?)';
+  }
+
+  /// Locks the PC (Win+L).
+  Future<String> lockScreen() async {
+    await Process.run('rundll32.exe', ['user32.dll,LockWorkStation']);
+    return 'PC bloccato';
+  }
+
   /// What is playing, from the titles of the media players' windows.
   Future<String> nowPlaying() async {
     final out = await _ps(
@@ -577,6 +598,25 @@ class PcTools {
       },
       run: (i) =>
           _safe(() => setVolume(int.tryParse('${i['percentuale']}') ?? 50)),
+    ),
+    FunctionTool(
+      name: 'luminosita',
+      description: 'Imposta la luminosità dello schermo del portatile (5-100).',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'percentuale': {'type': 'integer'},
+        },
+        'required': ['percentuale'],
+      },
+      run: (i) =>
+          _safe(() => setBrightness(int.tryParse('${i['percentuale']}') ?? 60)),
+    ),
+    FunctionTool(
+      name: 'blocca_pc',
+      description: 'Blocca il computer (schermata di blocco, come Win+L).',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) => _safe(lockScreen),
     ),
     FunctionTool(
       name: 'cosa_suona',

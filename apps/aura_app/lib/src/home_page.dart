@@ -1,3 +1,5 @@
+import 'chat_panel.dart';
+import 'command_history.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -182,6 +184,7 @@ class _HomePageState extends State<HomePage> {
         // What was heard by voice shows up in the chat like typed text.
         ..add(
           voice.heard.listen((t) {
+            unawaited(_history.add(t));
             setState(() {
               _newTurn = true;
               _log.add(AuraOutput('› $t', OutputChannel.silent));
@@ -270,7 +273,15 @@ class _HomePageState extends State<HomePage> {
     final text = _input.text;
     _input.clear();
     _inputFocus.requestFocus(); // keep typing without clicking again
+    await _ask(text);
+  }
+
+  late final _history = CommandHistory(widget.services.brain.memory);
+
+  /// Asks Aura as if typed: the box, the history, the copied-text offer.
+  Future<void> _ask(String text) async {
     if (text.trim().isEmpty) return;
+    unawaited(_history.add(text));
     _newTurn = true;
     setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
     _chatChanged();
@@ -310,40 +321,55 @@ class _HomePageState extends State<HomePage> {
             final wide = box.maxWidth >= 1100 && box.maxHeight >= 620;
             return Scaffold(
               backgroundColor: const Color(0xFF03040A),
-              body: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Screen readers hear what Aura is doing.
-                  Semantics(
-                    label: 'Aura',
-                    value: switch (_phase) {
-                      AuraPhase.listening => 'ti ascolta',
-                      AuraPhase.thinking => 'sta pensando',
-                      AuraPhase.speaking => 'sta parlando',
-                      _ => 'a riposo',
-                    },
-                    liveRegion: true,
-                    child: AuraStage(
-                    look: look.$1,
-                    hue: look.$2,
-                    phase: _phase,
-                    core: (size) => wide
-                        ? (
-                            center: Offset(size.width / 2, size.height * 0.40),
-                            scale: _min(size.height * 0.92, size.width * 0.5),
-                          )
-                        : (
-                            center: Offset(size.width / 2, size.height * 0.27),
-                            scale: _min(size.height * 0.62, size.width * 0.95),
-                          ),
-                  ),
-                  ),
-                  SafeArea(
-                    child: wide
-                        ? _wideLayout(context, box, palette, look.$1)
-                        : _narrowLayout(context, palette, look.$1),
-                  ),
-                ],
+              // One shared backdrop pass for every glass panel.
+              body: BackdropGroup(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Screen readers hear what Aura is doing.
+                    Semantics(
+                      label: 'Aura',
+                      value: switch (_phase) {
+                        AuraPhase.listening => 'ti ascolta',
+                        AuraPhase.thinking => 'sta pensando',
+                        AuraPhase.speaking => 'sta parlando',
+                        _ => 'a riposo',
+                      },
+                      liveRegion: true,
+                      child: AuraStage(
+                        look: look.$1,
+                        hue: look.$2,
+                        phase: _phase,
+                        core: (size) => wide
+                            ? (
+                                center: Offset(
+                                  size.width / 2,
+                                  size.height * 0.40,
+                                ),
+                                scale: _min(
+                                  size.height * 0.92,
+                                  size.width * 0.5,
+                                ),
+                              )
+                            : (
+                                center: Offset(
+                                  size.width / 2,
+                                  size.height * 0.27,
+                                ),
+                                scale: _min(
+                                  size.height * 0.62,
+                                  size.width * 0.95,
+                                ),
+                              ),
+                      ),
+                    ),
+                    SafeArea(
+                      child: wide
+                          ? _wideLayout(context, box, palette, look.$1)
+                          : _narrowLayout(context, palette, look.$1),
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -528,10 +554,8 @@ class _HomePageState extends State<HomePage> {
             if (!context.mounted) return;
             await Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => PrivacyPage(
-                  store: services.memory,
-                  brain: services.brain,
-                ),
+                builder: (_) =>
+                    PrivacyPage(store: services.memory, brain: services.brain),
               ),
             );
             await _brain.init();
@@ -580,64 +604,64 @@ class _HomePageState extends State<HomePage> {
             blendMode: BlendMode.dstIn,
             child: _HoverScrollbar(
               controller: _scroll,
-              child: ListView.builder(
-                controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
-                itemCount: _log.length,
-                itemBuilder: (_, i) {
-                  final o = _log[i];
-                  final mine = o.text.startsWith('› ');
-                  return Align(
-                    alignment: mine
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 600),
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 5),
-                        padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
-                        decoration: BoxDecoration(
-                          color: mine
-                              ? Colors.white.withValues(alpha: 0.07)
-                              : palette.panel,
-                          border: Border.all(
-                            color: mine
-                                ? Colors.white.withValues(alpha: 0.12)
-                                : palette.edge,
-                          ),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (!mine && o.proactive)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: Text(
-                                  'DI MIA INIZIATIVA',
-                                  style: TextStyle(
-                                    color: palette.a,
-                                    fontSize: 10,
-                                    letterSpacing: 2.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            Text(
-                              mine ? o.text.substring(2) : o.text,
-                              style: const TextStyle(height: 1.4, fontSize: 15),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
+              child: SelectionArea(
+                child: ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
+                  itemCount: _log.length,
+                  itemBuilder: (_, i) =>
+                      ChatBubble(output: _log[i], palette: palette),
+                ),
               ),
             ),
           ),
         ),
+        if (widget.services.features?.copiedOffer case final offer?)
+          ValueListenableBuilder(
+            valueListenable: offer,
+            builder: (_, text, _) => text == null
+                ? const SizedBox.shrink()
+                : Padding(
+                    key: const Key('copied-offer'),
+                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Icon(Icons.content_paste, size: 16),
+                        const Text(
+                          'Hai copiato un testo lungo:',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                        ActionChip(
+                          key: const Key('copied-summary'),
+                          label: const Text('Riassumilo'),
+                          onPressed: () {
+                            offer.value = null;
+                            _ask('Riassumi il testo copiato');
+                          },
+                        ),
+                        ActionChip(
+                          key: const Key('copied-translate'),
+                          label: const Text('Traducilo'),
+                          onPressed: () {
+                            offer.value = null;
+                            _ask(
+                              'Traduci il testo copiato (in italiano, o in '
+                              'inglese se è già in italiano)',
+                            );
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Lascia stare',
+                          iconSize: 16,
+                          icon: const Icon(Icons.close),
+                          onPressed: () => offer.value = null,
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
           child: Row(
@@ -666,6 +690,27 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
+              ),
+              IconButton(
+                key: const Key('history-open'),
+                tooltip: 'Richieste recenti',
+                icon: const Icon(Icons.history),
+                onPressed: () => showCommandHistory(
+                  context,
+                  history: _history,
+                  palette: palette,
+                  onPick: _ask,
+                ),
+              ),
+              IconButton(
+                key: const Key('chat-open'),
+                tooltip: 'Apri la chat',
+                onPressed: () => openChatPanel(
+                  context,
+                  log: List.of(_log),
+                  palette: palette,
+                ),
+                icon: const Icon(Icons.open_in_full),
               ),
               if (services.voice != null)
                 IconButton(

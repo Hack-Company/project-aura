@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:aura_core/aura_core.dart';
 import 'package:llamadart/llamadart.dart';
 
+import '../game_mode.dart';
 import 'crash_guard.dart';
 import 'model_store.dart';
 
@@ -187,7 +188,7 @@ class LocalLlmClient implements LlmClient {
 
   Future<LlamaEngine> _loadModel() async {
     final file = await _models.path(model, model.files.first);
-    if (gpu && !await CrashGuard.isOff(gpuStep)) {
+    if (gpu && !gameMode.value && !await CrashGuard.isOff(gpuStep)) {
       // A GPU driver can take the whole app down instead of throwing: the
       // step is guarded, so a crash makes the next start use the CPU.
       final size = await File(file).length();
@@ -242,7 +243,9 @@ class LocalLlmClient implements LlmClient {
           _gpuLoaded = layers < 0;
           device = layers < 0
               ? 'scheda video'
-              : 'scheda video ($layers livelli) e processore';
+              : 'scheda video ($layers livelli su $count) e processore'
+                    '${layers < count * 3 ~/ 4 ? ': lento, il cervello non '
+                              'sta nella scheda, meglio uno più piccolo' : ''}';
           status = '${model.title} su $device';
           AuraLog.write('cervello: $status');
           return engine;
@@ -374,16 +377,17 @@ class LocalLlmClient implements LlmClient {
       if (context.isNotEmpty) context,
       if (request.notes.isNotEmpty) request.notes,
     ].join('; ');
+    final turns = recentForLocal(request.turns);
     final messages = <LlamaChatMessage>[
       LlamaChatMessage.fromText(role: LlamaChatRole.system, text: system),
-      for (final (i, t) in request.turns.indexed)
+      for (final (i, t) in turns.indexed)
         LlamaChatMessage.fromText(
           role: t.role == TurnRole.user
               ? LlamaChatRole.user
               : LlamaChatRole.assistant,
           // Small models ignore facts far up in the system prompt: repeat
           // them right under the question being answered.
-          text: i == request.turns.length - 1 && t.role == TurnRole.user
+          text: i == turns.length - 1 && t.role == TurnRole.user
               ? '${t.text}\n\n(Note per rispondere: '
                     '${[if (notes.isNotEmpty) notes, _answerRule].join('; ')}.)'
               : t.text,
@@ -593,6 +597,16 @@ const _answerRule =
 /// Words that call for each action. On the processor every tool described
 /// costs seconds of reading, so only the ones the sentence hints at go in.
 const _toolHints = <String, List<String>>{
+  'luminosita': ['luminosit', 'luce dello schermo', 'schermo più'],
+  'blocca_pc': ['blocca', 'blocco'],
+  'modalita_gioco': ['gioco', 'giocare', 'gaming', 'gioca'],
+  'promemoria_da_schermo': [
+    'questa mail',
+    'questa pagina',
+    'questo documento',
+    'questa cosa',
+    'ricordami',
+  ],
   'apri_app': ['apri', 'avvia', 'lancia', 'programma', 'app'],
   'apri_sito': ['sito', 'pagina', 'apri', 'www', '.com', '.it', 'youtube'],
   'naviga': [
@@ -637,9 +651,20 @@ const _toolHints = <String, List<String>>{
   'trova_buco': ['buco', 'libero', 'tempo libero', 'quando posso'],
   'pianifica_giornata': ['organizz', 'pianific', 'piano della giornata'],
   'riassunto_gruppi': ['gruppo', 'gruppi', 'chat di gruppo'],
-  'trova_file_per_contenuto': ['trova il file', 'trova il documento', 'dove parlavo', 'file dove'],
+  'trova_file_per_contenuto': [
+    'trova il file',
+    'trova il documento',
+    'dove parlavo',
+    'file dove',
+  ],
   'foto_scontrino': ['scontrino', 'fotograf', 'foto', 'bolletta'],
-  'documento': ['document', 'dett', 'scrivi una lettera', 'verbale', 'salva il'],
+  'documento': [
+    'document',
+    'dett',
+    'scrivi una lettera',
+    'verbale',
+    'salva il',
+  ],
   'traffico': ['traffico', 'quanto ci metto', 'coda', 'in macchina'],
   'trova_telefono': ['telefono', 'cellulare', 'squill'],
   'cerca_ricordi': [
@@ -1070,4 +1095,30 @@ Future<int?> ggufBlockCount(String path) async {
   } finally {
     await f.close();
   }
+}
+
+/// The turns a local model sees: the last three exchanges, without
+/// repeated answers. Small models copy what they read above the question:
+/// with ten "ho impostato il timer di 12 minuti" in view, they said it
+/// again to anything. Fewer turns also mean a faster first word.
+List<Turn> recentForLocal(List<Turn> turns, {int keep = 6}) {
+  final last = turns.length > keep ? turns.sublist(turns.length - keep) : turns;
+  final seen = <String>{};
+  final out = <Turn>[];
+  var dropQuestion = false;
+  for (final t in last.reversed) {
+    if (t.role == TurnRole.user && dropQuestion) {
+      dropQuestion = false;
+      continue;
+    }
+    dropQuestion = false;
+    final k = t.text.trim().toLowerCase();
+    // An answer already given later on is dropped with its question.
+    if (t.role == TurnRole.aura && !seen.add(k)) {
+      dropQuestion = true;
+      continue;
+    }
+    out.add(t);
+  }
+  return out.reversed.toList();
 }

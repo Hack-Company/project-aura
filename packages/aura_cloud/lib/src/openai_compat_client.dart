@@ -58,8 +58,10 @@ class CloudProvider {
       id: 'gemini',
       name: 'Google Gemini',
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-      modelFast: 'gemini-2.5-flash',
-      modelSmart: 'gemini-2.5-pro',
+      // Aliases that follow Google's newest Flash: free of charge with a
+      // free key from AI Studio (Pro is not in the free tier).
+      modelFast: 'gemini-flash-latest',
+      modelSmart: 'gemini-flash-latest',
       keyHint: 'aistudio.google.com',
     ),
     CloudProvider(
@@ -82,9 +84,17 @@ class CloudProvider {
       id: 'groq',
       name: 'Groq',
       baseUrl: 'https://api.groq.com/openai/v1',
-      modelFast: 'llama-3.3-70b-versatile',
-      modelSmart: 'llama-3.3-70b-versatile',
+      modelFast: 'openai/gpt-oss-120b',
+      modelSmart: 'openai/gpt-oss-120b',
       keyHint: 'console.groq.com',
+    ),
+    CloudProvider(
+      id: 'cerebras',
+      name: 'Cerebras',
+      baseUrl: 'https://api.cerebras.ai/v1',
+      modelFast: 'gpt-oss-120b',
+      modelSmart: 'gpt-oss-120b',
+      keyHint: 'cloud.cerebras.ai',
     ),
     CloudProvider(
       id: 'deepseek',

@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'dashboard.dart';
 import 'look_palette.dart';
 import 'panels.dart';
+import 'weather_scene.dart';
 
 enum WidgetSide { left, right }
 
@@ -236,7 +237,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (d.weatherText != null)
-                Text(d.weatherText!, style: const TextStyle(height: 1.4)),
+                WeatherView(text: d.weatherText!),
               if (d.weatherError != null)
                 Text(d.weatherError!, style: _muted)
               else if (d.weatherText == null)

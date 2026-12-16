@@ -105,11 +105,25 @@ class OfflineSpeechToText implements SpeechToText {
       await _syncSpeaker(worker);
       worker.reset();
       final timeout = Timer(maxListen, () => worker.flush());
-      out.onCancel = () => timeout.cancel();
+      // Safety net: a recognizer that never answers must not leave Aura
+      // deaf (the wake word stays paused while she listens).
+      final hard = Timer(maxListen + const Duration(seconds: 15), () async {
+        worker.reset();
+        await _stopMic();
+        if (!out.isClosed) await out.close();
+      });
+      out.onCancel = () {
+        timeout.cancel();
+        hard.cancel();
+      };
       final mic = shared;
       if (mic != null && mic.running) {
         _ownMic = false;
         _mic = mic.audio.listen(worker.feed);
+        // What was said between "Aura" and now goes in first.
+        for (final x in mic.takeSinceWake()) {
+          worker.feed(x);
+        }
       } else {
         _ownMic = true;
         final audio = await _recorder.startStream(
@@ -133,6 +147,7 @@ class OfflineSpeechToText implements SpeechToText {
       out.add(const Transcript('…', isFinal: false));
       final text = await worker.result;
       timeout.cancel();
+      hard.cancel();
       await _stopMic();
       if (!out.isClosed) {
         if (text.trim().isNotEmpty) {

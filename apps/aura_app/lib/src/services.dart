@@ -21,6 +21,7 @@ import 'adapters/device_context.dart';
 import 'adapters/encrypted_memory.dart';
 import 'adapters/kokoro_tts.dart';
 import 'adapters/local_llm.dart';
+import 'prism/glass.dart';
 import 'adapters/browser_bridge.dart';
 import 'adapters/claude_key.dart';
 import 'adapters/store.dart';
@@ -219,7 +220,7 @@ class AuraServices {
     }
     final saved = await HomeLinkNet.saved();
     final code = saved?['code'] ?? LinkCipher.newCode();
-    await HomeLinkNet.save({'code': code, 'on': 'true'});
+    await HomeLinkNet.save({...?saved, 'code': code, 'on': 'true'});
     final brain = llm;
     if (brain == null) return code;
     final server = _homeServer ??= HomeLinkServer(
@@ -235,6 +236,7 @@ class AuraServices {
       gateway: _gateway,
     );
     await server.start(code);
+    unawaited(HomeLinkNet.openFirewall());
     return code;
   }
 
@@ -345,6 +347,7 @@ class AuraServices {
       Dashboard? dashboard;
       PcFeatures? features;
       VoiceController? voiceRef;
+      AuraServices? selfRef;
       if (windows) {
         final pc = PcTools();
         final routines = Routines(
@@ -406,7 +409,13 @@ class AuraServices {
           weather: weather,
           pc: pc,
         );
-        features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef);
+        features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef)
+          ..onGameMode = (on) async {
+            glassBlur.value = !on;
+            // The brain reloads at the next question: on the processor
+            // while a game runs, back on the card afterwards.
+            await selfRef?._localLlm?.dispose();
+          };
         brain.tools.addAll([
           if (brain.memory != null)
             voiceDocsFor(brain.memory!, openOnPc: pc.openPath).tool,
@@ -431,7 +440,7 @@ class AuraServices {
         wakeWord: FallbackWakeWord(wake, SherpaWakeWord()),
       );
       voiceRef = voice;
-      return AuraServices._(
+      return selfRef = AuraServices._(
         brain,
         voice,
         [
@@ -559,10 +568,12 @@ class AuraServices {
     // provider) is the real cloud until the gateway exists; without either,
     // the cloud is the demo stand-in.
     final conf = await ClaudeKey.config();
-    final sig = '${jsonEncode(conf.toJson())}|${await ClaudeKey.ready()}';
+    final sig =
+        '${jsonEncode(conf.toJson())}|${await ClaudeKey.ready()}|'
+        '${[for (final id in ClaudeKey.freeOrder) await ClaudeKey.keyFor(id) != null]}';
     if (sig != _onlineSig) {
       _onlineSig = sig;
-      _online = await ClaudeKey.client();
+      _online = await ClaudeKey.chain();
     }
     final claude = _online;
     final realCloud = _gateway.isNotEmpty || claude != null;
@@ -792,6 +803,24 @@ class AuraServices {
       final hw = await PcHardware.detect();
       if (hw.usableGpu && hw.vramGb < 7.5) {
         await memory.forget(smartBrainKey);
+      }
+    }
+    // 0.9.4: the 9B on a 4 GB card kept three quarters of its layers on
+    // the processor: 8 s to the first sentence and the RAM full. The user
+    // chose the 4B fully on the card; done once, the 9B stays selectable.
+    const fast = 'migr:094-fast';
+    if (_desktop && await memory.recall(fast) == null) {
+      await memory.remember(fast, 'true');
+      final hw = await PcHardware.detect();
+      if (hw.usableGpu &&
+          hw.vramGb < 7.5 &&
+          await memory.recall(smartBrainKey) != null) {
+        await memory.forget(smartBrainKey);
+        brain.notice(
+          'Sono passata al cervello 4B: sta tutto sulla scheda video e '
+          'risponde molto più in fretta. Il 9B resta in Impostazioni › '
+          'Cervello.',
+        );
       }
     }
     final pick = _desktop ? await memory.recall(smartBrainKey) : null;

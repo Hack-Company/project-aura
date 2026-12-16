@@ -1,9 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'glass.dart';
 import 'look_palette.dart';
 
-/// A glass panel of the home dashboard: no blur (it would be redone at
-/// every frame of the scene behind), just a tinted fill and a lit edge.
 /// Marks a fixed-size card (the phone strip): the panels inside fill it.
 class PanelFit extends InheritedWidget {
   const PanelFit({super.key, required super.child});
@@ -15,6 +14,8 @@ class PanelFit extends InheritedWidget {
   bool updateShouldNotify(PanelFit oldWidget) => false;
 }
 
+/// A glass panel of the home dashboard ([Glass]: blurred scene behind,
+/// tint and lit edge).
 class GlassPanel extends StatelessWidget {
   const GlassPanel({
     super.key,
@@ -32,15 +33,12 @@ class GlassPanel extends StatelessWidget {
     // In a fixed-size card (the phone strip) the panel fills the card and
     // its content scrolls inside the frame, which then never gets cut.
     if (PanelFit.of(context)) {
-      return Container(
+      return Glass(
+        palette: palette,
         width: double.infinity,
         height: double.infinity,
+        radius: 16,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        decoration: BoxDecoration(
-          color: palette.panel,
-          border: Border.all(color: palette.edge),
-          borderRadius: BorderRadius.circular(16),
-        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -67,15 +65,12 @@ class GlassPanel extends StatelessWidget {
         ),
       );
     }
-    return Container(
+    return Glass(
+      palette: palette,
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 18),
       padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
-      decoration: BoxDecoration(
-        color: palette.panel,
-        border: Border.all(color: palette.edge),
-        borderRadius: BorderRadius.circular(18),
-      ),
+      radius: 18,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

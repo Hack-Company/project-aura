@@ -114,6 +114,16 @@ class AuraWakeWord implements WakeWordEngine {
   /// the microphone costs time after every "Aura".
   bool shareMic = false;
 
+  List<Float32List>? _sinceWake;
+
+  /// The audio heard since "Aura" was detected, once: the words said
+  /// right after it, while the recognizer was starting, are not lost.
+  List<Float32List> takeSinceWake() {
+    final w = _sinceWake ?? const <Float32List>[];
+    _sinceWake = null;
+    return w;
+  }
+
   /// Raw 16 kHz microphone samples while the microphone is open.
   Stream<Float32List> get audio => _audio.stream;
   final _levels = StreamController<double>.broadcast();
@@ -200,6 +210,7 @@ class AuraWakeWord implements WakeWordEngine {
       if (m is SendPort) {
         ready.complete(m);
       } else if (m == 'wake') {
+        _sinceWake = [];
         _detections.add(null);
         if (!training) _activations.add(ActivationSource.wakeWord);
       } else if (m is double) {
@@ -244,6 +255,11 @@ class AuraWakeWord implements WakeWordEngine {
     _mic = audio.listen((b) {
       final x = SherpaWakeWord.pcm16ToFloat32(b);
       if (_audio.hasListener) _audio.add(x);
+      final w = _sinceWake;
+      if (w != null) {
+        // Keep at most ~4 s: the recognizer takes it within a moment.
+        if (w.length < 50) w.add(x);
+      }
       if (_detecting) _toWorker?.send(x);
     });
   }

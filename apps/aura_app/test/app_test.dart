@@ -34,6 +34,8 @@ void main() {
   testWidgets('settings: notification categories and build version', (
     tester,
   ) async {
+    SettingsSection.openAll = true;
+    addTearDown(() => SettingsSection.openAll = false);
     final services = AuraServices.create(llm: FakeLlm(delay: Duration.zero));
     await tester.pumpWidget(AuraApp(services: services));
     expect(find.byTooltip('Simula un evento'), findsNothing);
@@ -43,7 +45,7 @@ void main() {
       find.byKey(const Key('build-version')),
       200,
     );
-    expect(find.text('AuraOS 0.9.3 “Lumen”\nsviluppo'), findsOneWidget);
+    expect(find.text('AuraOS 0.9.4 “Lumen”\nsviluppo'), findsOneWidget);
     await tester.tap(find.byKey(const Key('notify-categories')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('notify-battery')));
@@ -53,7 +55,7 @@ void main() {
     expect(services.brain.mutedKinds, contains(SignalKind.battery));
   });
 
-  testWidgets('settings full screen: sections side by side', (tester) async {
+  testWidgets('settings: glass panels that open on tap', (tester) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -61,13 +63,16 @@ void main() {
     await tester.pumpWidget(AuraApp(services: services));
     await tester.tap(find.byKey(const Key('settings')));
     await tester.pumpAndSettle();
-    final xs = {
-      for (final k in ['section-character', 'section-system'])
-        tester.getTopLeft(find.byKey(Key(k))).dx,
-    };
-    expect(xs.length, 2, reason: 'two columns, not one long list');
-    expect(SettingsColumns.columnsFor(1920), 3);
-    expect(SettingsColumns.columnsFor(800), 1);
+    // One list, closed panels: the version is hidden until System opens.
+    expect(find.byKey(const Key('build-version')), findsNothing);
+    await tester.tap(find.byKey(const Key('section-system-header')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('build-version')),
+      200,
+    );
+    expect(find.byKey(const Key('build-version')), findsOneWidget);
+    expect(find.byType(Crystal), findsOneWidget);
   });
 
   testWidgets('onboarding walks through and lands on home', (tester) async {

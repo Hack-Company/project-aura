@@ -89,7 +89,7 @@ class IntentRouter {
       r'(parla|parli) (più piano|più basso|a voce più bassa|più sottovoce)|abbassa (la tua voce|il volume della tua voce|la voce)|(sei|parli) troppo forte');
   /// "dimentica le sciure", "non parlare più di calcio": a topic to drop.
   static final _avoid = RegExp(
-      r"^(?:(?:ehi|ok)?\s*aura,?\s*)?(?:dimentica(?:ti)?|scordati|non (?:parlare|parlarmi|nominare) più)\s+(?:(?:di|degli|dei|delle|della|dello|del|dell'|le|i|gli|la|il|lo|l')\s*)?(.+?)[.!]*$",
+      r"^(?:(?:ehi|ok)?\s*aura,?\s*)?(?:dimentica(?:ti)?|scordati|non (?:parlare|parlarmi|nominare|dire|usare) (?:mai )?più|non (?:dire|usare|nominare) mai|smetti(?:la)? di (?:dire|parlare di|nominare))\s+(?:(?:di|degli|dei|delle|della|dello|del|dell'|le|i|gli|la|il|lo|l')\s*)?(.+?)[.!]*$",
       caseSensitive: false);
   /// "annota comprare il latte", "prendi nota: ...": a quick note.
   static final _note = RegExp(

@@ -15,8 +15,13 @@ void main() {
     for (var i = 12000; i < 16800; i++) {
       x[i] = 0.3;
     }
-    final y = withNaturalPause(x, rate, 0.1);
+    final y = withNaturalPause(x, rate, 0.1, leadIn: 0);
     // Voice + 20 ms before + 40 ms after + 0.1 s pause.
     expect(y.length / rate, closeTo(0.2 + 0.02 + 0.04 + 0.1, 0.01));
+    // Windows drops the start of a clip: 0.15 s of quiet goes first, and
+    // comes off the pause at the end (never under 30 ms).
+    final z = withNaturalPause(x, rate, 0.2);
+    expect(z.sublist(0, (rate * 0.15).round()).every((v) => v == 0), isTrue);
+    expect(z.length / rate, closeTo(0.15 + 0.2 + 0.02 + 0.04 + 0.05, 0.01));
   });
 }

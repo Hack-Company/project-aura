@@ -51,6 +51,55 @@ class _HomeLinkTileState extends State<HomeLinkTile> {
     }
   }
 
+  /// Fuori casa: the PC's Tailscale address (shown in the PC's settings),
+  /// tried first. Empty clears it.
+  Future<void> _askAddress() async {
+    final saved = await HomeLinkNet.saved() ?? {};
+    if (!mounted) return;
+    final field = TextEditingController(text: saved['manual'] ?? '');
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Indirizzo del PC'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Di solito non serve: il telefono lo impara da solo a casa. '
+              'Per Tailscale scrivi l\'indirizzo 100.x.x.x che il PC mostra '
+              'in Impostazioni › Cervello.',
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('homelink-address-field'),
+              controller: field,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(hintText: '100.101.102.103'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, field.text.trim()),
+            child: const Text('Salva e prova'),
+          ),
+        ],
+      ),
+    );
+    field.dispose();
+    if (value == null) return;
+    await HomeLinkNet.save({...saved, 'manual': value});
+    await _run(() async {
+      final name = await widget.control.probe!();
+      _status = 'Collegata a $name.';
+    });
+  }
+
   @override
   Widget build(BuildContext context) =>
       widget.control.isPc ? _pc(context) : _phone(context);
@@ -89,9 +138,21 @@ class _HomeLinkTileState extends State<HomeLinkTile> {
         ),
         const Text(
           'Sul telefono: Impostazioni › Cervello › PC di casa, e scrivi '
-          'questo codice. Se Windows chiede se consentire la rete, scegli '
-          '"reti private".',
+          'questo codice. Se Windows chiede il permesso da amministratore, '
+          'accetta: apre la porta di Aura solo per casa e per Tailscale.',
           style: _muted,
+        ),
+        FutureBuilder<List<String>>(
+          future: HomeLinkNet.addresses(),
+          builder: (context, snap) {
+            final a = snap.data ?? const <String>[];
+            if (a.isEmpty) return const SizedBox.shrink();
+            return SelectableText(
+              'Indirizzi di questo PC: ${[for (final x in a) HomeLinkNet.isTailnet(x) ? '$x (Tailscale)' : x].join(', ')}',
+              key: const Key('homelink-addrs'),
+              style: _muted,
+            );
+          },
         ),
       ],
       if (_status != null) Text(_status!, style: _muted),
@@ -165,6 +226,11 @@ class _HomeLinkTileState extends State<HomeLinkTile> {
                       _status = 'Collegata a $name.';
                     }),
               child: const Text('Prova'),
+            ),
+            TextButton(
+              key: const Key('homelink-address'),
+              onPressed: _busy ? null : _askAddress,
+              child: const Text('Indirizzo del PC'),
             ),
             TextButton(
               onPressed: _busy

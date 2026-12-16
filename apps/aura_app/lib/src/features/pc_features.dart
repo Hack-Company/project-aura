@@ -9,12 +9,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../adapters/gpu_load_stub.dart'
     if (dart.library.ffi) '../adapters/gpu_load.dart';
+import '../game_mode.dart';
 import '../adapters/pc_monitor.dart';
 import '../adapters/pc_tools.dart';
 import '../adapters/sys_load_stub.dart'
@@ -71,6 +73,10 @@ class PcFeatures {
         Directory('$home$s$n'),
     ];
   }
+
+  /// The last long text copied, until the user takes or dismisses the
+  /// offer to summarize or translate it.
+  final copiedOffer = ValueNotifier<String?>(null);
 
   /// End of the focus session in progress, if any.
   DateTime? focusUntil;
@@ -207,9 +213,101 @@ class PcFeatures {
     },
   );
 
+  /// Frees the graphics card (set by the app: the brain reloads on the
+  /// processor).
+  Future<void> Function(bool on)? onGameMode;
+
+  Future<String> setGameMode(bool on, {bool auto = false}) async {
+    if (gameMode.value == on) return on ? 'già attiva' : 'già spenta';
+    gameMode.value = on;
+    _autoGame = on && auto;
+    brain.estimator.set(brain.estimator.state.copyWith(focusMode: on));
+    await onGameMode?.call(on);
+    return on
+        ? 'fatto: modalità gioco attiva. Scheda video libera, animazioni '
+              'ferme, parlo solo se è importante'
+        : 'fatto: modalità gioco spenta';
+  }
+
+  bool _autoGame = false;
+  int _awayFromGame = 0;
+
+  /// Games, by window title or program, that turn game mode on by itself.
+  static final games = RegExp(
+    r'league of legends|valorant|'
+    r'fortnite|minecraft|counter-strike|cs2|dota|gta|call of duty|'
+    r'apex legends|overwatch|elden ring|cyberpunk|roblox|rocket league|'
+    r'fifa|ea sports fc|the sims|assassin.s creed|hogwarts legacy|'
+    r'baldur.s gate|warzone|pubg|genshin impact',
+    caseSensitive: false,
+  );
+
+  late final _gameTool = FunctionTool(
+    name: 'modalita_gioco',
+    description:
+        'Modalità gioco: libera la scheda video per i giochi, ferma le '
+        'animazioni e parla solo per cose importanti. "attiva": true/false.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'attiva': {'type': 'boolean'},
+      },
+      'required': ['attiva'],
+    },
+    run: (i) => setGameMode(i['attiva'] != false),
+  );
+
+  /// "Ricordami questa mail domani": the reminder carries what was on
+  /// screen (window title and any selected text), so it makes sense later.
+  late final _screenReminderTool = FunctionTool(
+    name: 'promemoria_da_schermo',
+    description:
+        'Promemoria su quello che l\'utente ha davanti ora sul PC ("questa '
+        'mail", "questa pagina", "questo documento"): Aura annota la finestra '
+        'aperta e il testo selezionato e lo ricorda al momento indicato.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'quando': {
+          'type': 'string',
+          'description': 'Data e ora locali, formato AAAA-MM-GGTHH:MM.',
+        },
+        'nota': {'type': 'string', 'description': 'Cosa fare, se detto.'},
+      },
+      'required': ['quando'],
+    },
+    run: (i) async {
+      final rem = brain.reminders;
+      if (rem == null) return 'promemoria non disponibili';
+      final at = DateTime.tryParse('${i['quando']}');
+      if (at == null) return 'data non valida';
+      if (at.isBefore(DateTime.now())) return 'quel momento è già passato';
+      final title = lastOtherWindow;
+      var picked = '';
+      try {
+        picked = (await pc.selectedText()).trim();
+      } catch (_) {}
+      if (picked.length > 160) picked = '${picked.substring(0, 160)}…';
+      final note = '${i['nota'] ?? ''}'.trim();
+      final what = [
+        if (note.isNotEmpty) note else 'riprendi quello che avevi aperto',
+        if (title.isNotEmpty) 'era aperto: $title',
+        if (picked.isNotEmpty) 'testo: "$picked"',
+      ].join(' — ');
+      await rem.add(at, what);
+      return 'promemoria salvato per ${_hm(at)}'
+          '${title.isEmpty ? '' : ' su "$title"'}';
+    },
+  );
+
+  /// The last window in front that was not Aura's own.
+  String lastOtherWindow = '';
+
   List<AuraTool> get tools => [
     _newsTool,
     _focusTool,
+    _gameTool,
+    _screenReminderTool,
     _callNotesTool,
     DocIndex.tool(() => docs.index),
     DocIndex.findTool(() => docs.index),
@@ -249,6 +347,10 @@ class PcFeatures {
           final d = await Clipboard.getData(Clipboard.kTextPlain);
           final t = d?.text;
           if (t != null) await clipboard.add(t);
+          // A long text copied: Aura offers to summarize or translate it.
+          if (t != null && t.trim().length >= 400) {
+            copiedOffer.value = t.trim();
+          }
         } catch (_) {}
       }),
     );
@@ -262,6 +364,24 @@ class PcFeatures {
     );
     _timers.add(
       Timer.periodic(const Duration(seconds: 4), (_) async {
+        final t0 = sys.foregroundTitle();
+        if (t0.isNotEmpty && !RegExp(r'^Aura(OS)?$').hasMatch(t0.trim())) {
+          lastOtherWindow = t0;
+        }
+        // A game in front: game mode on by itself, off once it is gone.
+        if (t0.isNotEmpty && games.hasMatch(t0) && !gameMode.value) {
+          await setGameMode(true, auto: true);
+          _tell(
+            'Modalità gioco: ti lascio la scheda video. Buon divertimento.',
+          );
+        } else if (_autoGame &&
+            t0.isNotEmpty &&
+            !games.hasMatch(t0) &&
+            ++_awayFromGame >= 30) {
+          _awayFromGame = 0;
+          await setGameMode(false);
+        }
+        if (t0.isNotEmpty && games.hasMatch(t0)) _awayFromGame = 0;
         if (!waiting) return;
         final t = sys.foregroundTitle();
         if (t.isEmpty || t == title) return;
@@ -315,15 +435,23 @@ class PcFeatures {
             }
           }
           // Screen break: 90 minutes in front of the PC without 5 away.
+          // Smart pause: never in the middle of a game, a focus session or
+          // a meeting; at a natural stop (a few seconds without typing),
+          // or at the latest 30 minutes later.
           if (s.idleSeconds >= 300) {
             active = 0;
           } else {
             active += 30;
-            if (active >= 90 * 60) {
+            final busy =
+                gameMode.value || focusUntil != null || meeting.running;
+            final natural = s.idleSeconds >= 15;
+            if (!busy && active >= 90 * 60 && (natural || active >= 120 * 60)) {
+              final minutes = active ~/ 60;
               active = 0;
               _tell(
-                'Sei al computer da un\'ora e mezza: cinque minuti di pausa '
-                'per gli occhi?',
+                'Sei al computer da ${minutes >= 120 ? 'due ore' : 'un\'ora e mezza'}: '
+                'è un buon momento per cinque minuti di pausa, occhi e '
+                'schiena ringraziano.',
               );
             }
           }

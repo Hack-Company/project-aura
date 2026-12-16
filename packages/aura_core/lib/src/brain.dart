@@ -102,6 +102,7 @@ class AuraBrain {
   /// Takes in a question and answer from another device, so the talk can
   /// go on here ("e poi?").
   void absorb(String question, String answer) {
+    if (_mentionsAvoided(question) || _mentionsAvoided(answer)) return;
     final now = clock.now();
     _history
       ..add(Turn(TurnRole.user, question, at: now))
@@ -117,6 +118,7 @@ class AuraBrain {
   int absorbTurns(List<Turn> turns) {
     var n = 0;
     for (final t in turns) {
+      if (_mentionsAvoided(t.text)) continue;
       if (_history.any((h) => h.text == t.text && h.role == t.role)) continue;
       _history.add(t);
       n++;
@@ -299,6 +301,15 @@ class AuraBrain {
   Future<void> handleUtterance(String text, {bool overheard = false}) async {
     final input = text.trim();
     if (input.isEmpty) return;
+    // Sounds and background talk ("Mm-hmm", "Oh", an English TV show while
+    // Aura speaks Italian) are not questions: nothing is said, and the
+    // conversation stops listening.
+    if (isFiller(input) ||
+        (overheard && looksForeign(input, persona.language))) {
+      lastIgnored = true;
+      if (_current != AuraPhase.speaking) _setPhase(AuraPhase.idle);
+      return;
+    }
     // Family: whose voice this is (null = the user; typed text too).
     final who = takeSpeaker?.call();
     if (who != speaker) await setSpeaker(who);
@@ -328,6 +339,14 @@ class AuraBrain {
                 cutOff: cutOff) ??
             const [];
       } catch (_) {}
+    }
+
+    // "Brava", "grazie": a short reply, no model (it made up requests).
+    final thanks = _thanks.firstMatch(input.toLowerCase());
+    if (thanks != null) {
+      await _say(thanks.group(1) == 'grazie' ? 'Figurati.' : 'Grazie.', gen);
+      if (gen == _generation) _setPhase(AuraPhase.idle);
+      return;
     }
 
     // Cooking: "avanti", "ripeti"... answered at once, no model.
@@ -372,6 +391,51 @@ class AuraBrain {
     if (reading != null) await _readAll(reading, gen);
     if (gen == _generation) _setPhase(AuraPhase.idle);
     if (!lastIgnored && route is CloudRoute) _scheduleLearning();
+  }
+
+  static final _thanks = RegExp(
+      r'^(?:aura,?\s*)?(brava|bravissima|ottimo|perfetto|grazie|grazie mille|ben fatto)(?:\s+aura)?[.!]*$');
+
+  static final _filler = RegExp(
+      r'^(?:m+h?m+|mm+-?hmm*|u+h+|u+m+|e+h+|e+hm+|o+h+|a+h+|h+m+|yeah|yep|uh-huh)$');
+
+  /// Only sounds: "Mm-hmm.", "Oh.", "Uh", "Yeah."
+  static bool isFiller(String text) {
+    final words = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[.,!?…]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    return words.isNotEmpty && words.every(_filler.hasMatch);
+  }
+
+  static const _english = {
+    'the', 'and', 'we', "we're", 'you', "you're", "it's", 'is', 'are', //
+    'was', 'what', 'this', 'that', 'yeah', 'one', 'day', 'or', 'of', 'to',
+    'on', 'my', 'your', "i'm", 'i', 'he', 'she', 'they', 'with', 'have',
+    'just', 'like', 'know', 'so', 'do', "don't", 'oh', 'uh', 'okay',
+  };
+  static const _italian = {
+    'il', 'lo', 'la', 'le', 'gli', 'che', 'di', 'e', 'è', 'un', 'una', //
+    'per', 'non', 'mi', 'ti', 'ci', 'si', 'del', 'della', 'con', 'sono',
+    'cosa', 'come', 'quanto', 'dove', 'quando', 'aura', 'metti', 'dimmi',
+    'sì', 'no', 'ok', 'grazie', 'ho', 'hai', 'ha', 'al', 'alla', 'da',
+  };
+
+  /// Clearly in another language than [lang] (only Italian is checked:
+  /// English words are many and short, and a TV in English is common).
+  static bool looksForeign(String text, String lang) {
+    if (lang != 'it') return false;
+    final words = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[.,!?…"]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    final en = words.where(_english.contains).length;
+    final it = words.where(_italian.contains).length;
+    return en >= 2 && en > it * 2;
   }
 
   /// Everything the user says or types, as said (style samples, diary).
@@ -1381,12 +1445,31 @@ class AuraBrain {
     _avoided = raw == null
         ? const []
         : [for (final t in raw.split('\n')) if (t.trim().isNotEmpty) t.trim()];
+    // Before 0.9.4 "dimentica la parola sciure" kept "parola sciure",
+    // which never matched: repaired, and the forgetting done again.
+    for (final t in _avoided.where((t) => t.contains(' ')).toList()) {
+      final fixed = topicStem(t);
+      if (fixed != t) {
+        _avoided = [for (final a in _avoided) if (a != t) a];
+        await avoidTopic(t);
+      }
+    }
   }
 
   /// "sciure" -> "sciur", "calcio" -> "calci": matches the singular and the
   /// plural. Short words stay whole.
   static String topicStem(String topic) {
-    final t = topic.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    // "la parola «sciure»", "il discorso delle sciure": only the topic.
+    final t = topic
+        .toLowerCase()
+        .replaceAll(RegExp('["«»“”]'), ' ')
+        .replaceFirst(
+          RegExp(r'^(?:(?:la |le )?parol[ae]|(?:il |l\x27)?(?:argomento|discorso|nome|frase|termine)|quella cosa)\s+'
+              r'(?:(?:di|degli|dei|delle|della|dello|del|dell\x27|sulle|sui|sulla|sul)\s*)?'),
+          '',
+        )
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
     if (t.contains(' ') || t.length < 5) return t;
     return t.replaceFirst(RegExp(r'[aeiouàèéìòù]$'), '');
   }
@@ -1786,11 +1869,9 @@ class AuraBrain {
         : 'Cose che sai ${speaker == null ? 'dell\'utente' : 'di ${speaker!}'} '
             '(usale quando servono): '
             '${facts.join('; ')}';
-    final avoided = _avoided.isEmpty
-        ? null
-        : 'L\'utente non vuole che tu parli di questi argomenti, mai e '
-            'neanche per scherzo: ${_avoided.join(', ')}';
-    return [today, ...signals, ?remembered, ?avoided].join('. ');
+    // Topics to avoid are NOT named here: naming them to a small model
+    // makes it say them. Sentences that name one are dropped instead.
+    return [today, ...signals, ?remembered].join('. ');
   }
 
   static const _stop = {

@@ -35,6 +35,16 @@ class FlutterWindow : public Win32Window {
   static constexpr int kAuraHotkeyId = 0xA0A;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       hotkey_channel_;
+
+  // Icon in the system tray: Aura stays there when the window is closed.
+  static constexpr UINT kTrayMessage = WM_APP + 0x41;
+  static constexpr UINT kTrayOpen = 1, kTrayListen = 2, kTrayQuit = 3;
+  bool tray_added_ = false;
+  bool quitting_ = false;
+  void AddTrayIcon();
+  void RemoveTrayIcon();
+  void ShowTrayMenu();
+  void BringToFront();
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
