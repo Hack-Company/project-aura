@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:aura_cloud/aura_cloud.dart';
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'adapters/claude_key.dart';
@@ -46,8 +51,59 @@ class _ClaudeKeyTileState extends State<ClaudeKeyTile> {
     });
   }
 
+  /// A free Google key, as AI Studio shows it.
+  static final geminiKey = RegExp(r'AIza[0-9A-Za-z_\-]{35}');
+  static const geminiKeyPage = 'https://aistudio.google.com/apikey';
+  Timer? _watch;
+
+  /// "Attiva cervello gratuito": Gemini is chosen, the key page opens, and
+  /// the key is taken from the clipboard as soon as the user copies it.
+  /// The only thing left to the user is signing in and pressing Copy.
+  Future<void> _freeBrain() async {
+    await ClaudeKey.saveConfig(const CloudConfig(provider: 'gemini'));
+    await _load();
+    if (!kIsWeb && Platform.isWindows) {
+      await Process.start('rundll32', [
+        'url.dll,FileProtocolHandler',
+        geminiKeyPage,
+      ]);
+    }
+    if (!mounted) return;
+    setState(
+      () => _status =
+          'Si è aperta la pagina di Google: accedi, premi "Create API key" '
+          '(o "Crea chiave API") e poi "Copia". Al resto penso io.',
+    );
+    _watch?.cancel();
+    var left = 600;
+    _watch = Timer.periodic(const Duration(seconds: 1), (t) async {
+      if (--left <= 0) {
+        t.cancel();
+        if (mounted) {
+          setState(
+            () => _status =
+                'Non ho visto nessuna chiave copiata. Riprova quando vuoi.',
+          );
+        }
+        return;
+      }
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      final m = text == null ? null : geminiKey.firstMatch(text);
+      if (m == null) return;
+      t.cancel();
+      await ClaudeKey.write(m.group(0));
+      // The key does not stay in the clipboard.
+      await Clipboard.setData(const ClipboardData(text: ''));
+      await widget.onChanged();
+      if (!mounted) return;
+      setState(() => _has = true);
+      await _test();
+    });
+  }
+
   @override
   void dispose() {
+    _watch?.cancel();
     _field.dispose();
     _url.dispose();
     _fast.dispose();
@@ -161,6 +217,25 @@ class _ClaudeKeyTileState extends State<ClaudeKeyTile> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!(has && p.id == 'gemini')) ...[
+          FilledButton.icon(
+            key: const Key('free-brain'),
+            onPressed: _busy ? null : _freeBrain,
+            icon: const Icon(Icons.bolt),
+            label: const Text('Attiva cervello gratuito (Google Gemini)'),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 4, 4, 12),
+            child: Text(
+              'Molto più sveglia del cervello sul PC, gratis con il tuo '
+              'account Google. Se il limite giornaliero gratuito finisce o '
+              'manca la rete, risponde il cervello del PC. Nel piano '
+              'gratuito Google può usare le conversazioni per migliorare i '
+              'suoi servizi.',
+              style: TextStyle(color: Colors.white60, fontSize: 12.5),
+            ),
+          ),
+        ],
         DropdownButtonFormField<String>(
           key: const Key('cloud-provider'),
           initialValue: p.id,
