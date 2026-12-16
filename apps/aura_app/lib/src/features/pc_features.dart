@@ -16,7 +16,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../adapters/gpu_load_stub.dart'
     if (dart.library.ffi) '../adapters/gpu_load.dart';
-import '../adapters/local_llm.dart' show gameMode;
+import '../game_mode.dart';
 import '../adapters/pc_monitor.dart';
 import '../adapters/pc_tools.dart';
 import '../adapters/sys_load_stub.dart'

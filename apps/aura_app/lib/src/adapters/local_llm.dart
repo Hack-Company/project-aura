@@ -6,11 +6,12 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:llamadart/llamadart.dart';
 
+import '../game_mode.dart';
 import 'crash_guard.dart';
 import 'model_store.dart';
 
@@ -588,10 +589,6 @@ class LocalLlmClient implements LlmClient {
 
 /// Small models drift to earlier answers and fill gaps with made-up
 /// facts: said right under each question.
-/// Game mode: the graphics card is the game's. The local brain loads on
-/// the processor, animations stand still, Aura speaks only if it matters.
-final gameMode = ValueNotifier<bool>(false);
-
 const _answerRule =
     'rispondi solo a questa frase, senza ripetere cose dette prima; '
     'notizie, dati e fatti solo se vengono da uno strumento o dalle note, '

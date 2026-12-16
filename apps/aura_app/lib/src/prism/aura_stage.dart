@@ -4,7 +4,7 @@ import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
-import '../adapters/local_llm.dart' show gameMode;
+import '../game_mode.dart';
 import 'glass.dart';
 
 /// Loaded look shaders, one per look, kept for the life of the app.
