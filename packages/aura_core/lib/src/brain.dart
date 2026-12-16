@@ -301,6 +301,15 @@ class AuraBrain {
   Future<void> handleUtterance(String text, {bool overheard = false}) async {
     final input = text.trim();
     if (input.isEmpty) return;
+    // Sounds and background talk ("Mm-hmm", "Oh", an English TV show while
+    // Aura speaks Italian) are not questions: nothing is said, and the
+    // conversation stops listening.
+    if (isFiller(input) ||
+        (overheard && looksForeign(input, persona.language))) {
+      lastIgnored = true;
+      if (_current != AuraPhase.speaking) _setPhase(AuraPhase.idle);
+      return;
+    }
     // Family: whose voice this is (null = the user; typed text too).
     final who = takeSpeaker?.call();
     if (who != speaker) await setSpeaker(who);
@@ -330,6 +339,14 @@ class AuraBrain {
                 cutOff: cutOff) ??
             const [];
       } catch (_) {}
+    }
+
+    // "Brava", "grazie": a short reply, no model (it made up requests).
+    final thanks = _thanks.firstMatch(input.toLowerCase());
+    if (thanks != null) {
+      await _say(thanks.group(1) == 'grazie' ? 'Figurati.' : 'Grazie.', gen);
+      if (gen == _generation) _setPhase(AuraPhase.idle);
+      return;
     }
 
     // Cooking: "avanti", "ripeti"... answered at once, no model.
@@ -374,6 +391,51 @@ class AuraBrain {
     if (reading != null) await _readAll(reading, gen);
     if (gen == _generation) _setPhase(AuraPhase.idle);
     if (!lastIgnored && route is CloudRoute) _scheduleLearning();
+  }
+
+  static final _thanks = RegExp(
+      r'^(?:aura,?\s*)?(brava|bravissima|ottimo|perfetto|grazie|grazie mille|ben fatto)(?:\s+aura)?[.!]*$');
+
+  static final _filler = RegExp(
+      r'^(?:m+h?m+|mm+-?hmm*|u+h+|u+m+|e+h+|e+hm+|o+h+|a+h+|h+m+|yeah|yep|uh-huh)$');
+
+  /// Only sounds: "Mm-hmm.", "Oh.", "Uh", "Yeah."
+  static bool isFiller(String text) {
+    final words = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[.,!?…]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    return words.isNotEmpty && words.every(_filler.hasMatch);
+  }
+
+  static const _english = {
+    'the', 'and', 'we', "we're", 'you', "you're", "it's", 'is', 'are', //
+    'was', 'what', 'this', 'that', 'yeah', 'one', 'day', 'or', 'of', 'to',
+    'on', 'my', 'your', "i'm", 'i', 'he', 'she', 'they', 'with', 'have',
+    'just', 'like', 'know', 'so', 'do', "don't", 'oh', 'uh', 'okay',
+  };
+  static const _italian = {
+    'il', 'lo', 'la', 'le', 'gli', 'che', 'di', 'e', 'è', 'un', 'una', //
+    'per', 'non', 'mi', 'ti', 'ci', 'si', 'del', 'della', 'con', 'sono',
+    'cosa', 'come', 'quanto', 'dove', 'quando', 'aura', 'metti', 'dimmi',
+    'sì', 'no', 'ok', 'grazie', 'ho', 'hai', 'ha', 'al', 'alla', 'da',
+  };
+
+  /// Clearly in another language than [lang] (only Italian is checked:
+  /// English words are many and short, and a TV in English is common).
+  static bool looksForeign(String text, String lang) {
+    if (lang != 'it') return false;
+    final words = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[.,!?…"]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    final en = words.where(_english.contains).length;
+    final it = words.where(_italian.contains).length;
+    return en >= 2 && en > it * 2;
   }
 
   /// Everything the user says or types, as said (style samples, diary).
