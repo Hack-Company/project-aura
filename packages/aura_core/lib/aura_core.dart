@@ -25,6 +25,7 @@ export 'src/features/cooking.dart';
 export 'src/features/group_digest.dart';
 export 'src/features/planner.dart';
 export 'src/features/travel.dart';
+export 'src/features/voice_docs.dart';
 export 'src/features/doc_index.dart';
 export 'src/features/meeting.dart';
 export 'src/features/pomodoro.dart';

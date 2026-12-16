@@ -639,6 +639,7 @@ const _toolHints = <String, List<String>>{
   'riassunto_gruppi': ['gruppo', 'gruppi', 'chat di gruppo'],
   'trova_file_per_contenuto': ['trova il file', 'trova il documento', 'dove parlavo', 'file dove'],
   'foto_scontrino': ['scontrino', 'fotograf', 'foto', 'bolletta'],
+  'documento': ['document', 'dett', 'scrivi una lettera', 'verbale', 'salva il'],
   'trova_telefono': ['telefono', 'cellulare', 'squill'],
   'cerca_ricordi': [
     'cosa mi ha detto',

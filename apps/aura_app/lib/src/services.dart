@@ -45,6 +45,7 @@ import 'adapters/phone_reader.dart';
 import 'adapters/quick_replies.dart';
 import 'adapters/receipt_reader.dart';
 import 'adapters/travel_watch.dart';
+import 'adapters/voice_docs_files.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
 import 'adapters/sherpa_wake_word.dart';
@@ -398,6 +399,8 @@ class AuraServices {
         );
         features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef);
         brain.tools.addAll([
+          if (brain.memory != null)
+            voiceDocsFor(brain.memory!, openOnPc: pc.openPath).tool,
           ...features.tools,
           ...pc.tools,
           ...routines.tools,
@@ -466,6 +469,7 @@ class AuraServices {
     final phoneMail = ImapMail();
     brain.tools.add(PhoneReader(brain).tool);
     brain.tools.add(ReceiptReader().tool);
+    if (brain.memory != null) brain.tools.add(voiceDocsFor(brain.memory!).tool);
     brain.tools.addAll([
       ...phoneMail.tools,
       ...HomeAssistant().tools,
