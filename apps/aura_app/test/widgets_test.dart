@@ -1,4 +1,5 @@
 import 'package:aura_app/main.dart';
+import 'package:aura_app/src/prism/panels.dart';
 import 'package:aura_app/src/prism/home_widgets.dart';
 import 'package:aura_app/src/services.dart';
 import 'package:aura_core/aura_core.dart';
@@ -58,6 +59,34 @@ void main() {
     }
     expect(find.byKey(const Key('widgets')), findsOneWidget);
     expect(find.byKey(const Key('home-widget-computer')), findsNothing);
+  });
+
+  testWidgets('small phone, big text: every panel stays inside its card', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final services = AuraServices.create(llm: FakeLlm(delay: Duration.zero));
+    await tester.pumpWidget(AuraApp(services: services));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    for (final id in ['ora', 'meteo', 'oggi', 'riposo']) {
+      final card = tester.getRect(find.byKey(Key('home-widget-$id')));
+      final panel = tester.getRect(
+        find
+            .descendant(
+              of: find.byKey(Key('home-widget-$id')),
+              matching: find.byType(GlassPanel),
+            )
+            .first,
+      );
+      expect(card.width, lessThanOrEqualTo(360 * 0.72 + 0.5), reason: id);
+      expect(panel.bottom, lessThanOrEqualTo(card.bottom + 0.5), reason: id);
+      expect(panel.right, lessThanOrEqualTo(card.right + 0.5), reason: id);
+    }
   });
 
   testWidgets('tablet: widgets on the sides', (tester) async {

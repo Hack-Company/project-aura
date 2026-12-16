@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'prism/aura_stage.dart';
 import 'prism/home_widgets.dart';
 import 'prism/look_palette.dart';
+import 'prism/panels.dart';
 import 'prism/widgets_page.dart';
 import 'privacy_page.dart';
 import 'settings_page.dart';
@@ -76,25 +77,31 @@ class _HomePageState extends State<HomePage> {
     builder: (context, layout, _) {
       final shown = layout.shown(_specs, null);
       if (shown.isEmpty) return const SizedBox.shrink();
+      // Sized on the screen: cards about three quarters of the width (the
+      // next one peeks out) and a fifth of the height, so on any phone they
+      // stay whole, with their content scrolling inside.
+      final screen = MediaQuery.sizeOf(context);
+      final cardW = (screen.width * 0.72).clamp(200.0, 280.0);
+      final stripH = (screen.height * 0.2).clamp(130.0, 190.0);
       return SizedBox(
-        height: 170,
+        height: stripH,
         child: AnimatedBuilder(
           animation: widget.services.dashboard,
           // A Row, not a lazy list: at most a handful of widgets, and all of
           // them stay built (their timers and data keep running).
           builder: (context, _) => SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final w in shown)
                   SizedBox(
                     key: Key('home-widget-${w.id}'),
-                    width: 260,
+                    width: cardW,
                     child: Padding(
                       padding: const EdgeInsets.only(right: 12),
-                      child: SingleChildScrollView(
+                      child: PanelFit(
                         child: w.build(context, widget.services.dashboard, p),
                       ),
                     ),

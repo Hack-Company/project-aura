@@ -4,6 +4,17 @@ import 'look_palette.dart';
 
 /// A glass panel of the home dashboard: no blur (it would be redone at
 /// every frame of the scene behind), just a tinted fill and a lit edge.
+/// Marks a fixed-size card (the phone strip): the panels inside fill it.
+class PanelFit extends InheritedWidget {
+  const PanelFit({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PanelFit>() != null;
+
+  @override
+  bool updateShouldNotify(PanelFit oldWidget) => false;
+}
+
 class GlassPanel extends StatelessWidget {
   const GlassPanel({
     super.key,
@@ -18,6 +29,44 @@ class GlassPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // In a fixed-size card (the phone strip) the panel fills the card and
+    // its content scrolls inside the frame, which then never gets cut.
+    if (PanelFit.of(context)) {
+      return Container(
+        width: double.infinity,
+        height: double.infinity,
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        decoration: BoxDecoration(
+          color: palette.panel,
+          border: Border.all(color: palette.edge),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 10,
+                letterSpacing: 2.5,
+                color: Colors.white54,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: SingleChildScrollView(
+                child: DefaultTextStyle.merge(
+                  style: const TextStyle(fontSize: 13),
+                  child: child,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 18),
