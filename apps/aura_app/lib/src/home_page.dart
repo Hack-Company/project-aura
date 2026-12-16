@@ -1,3 +1,4 @@
+import 'chat_panel.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -310,40 +311,55 @@ class _HomePageState extends State<HomePage> {
             final wide = box.maxWidth >= 1100 && box.maxHeight >= 620;
             return Scaffold(
               backgroundColor: const Color(0xFF03040A),
-              body: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Screen readers hear what Aura is doing.
-                  Semantics(
-                    label: 'Aura',
-                    value: switch (_phase) {
-                      AuraPhase.listening => 'ti ascolta',
-                      AuraPhase.thinking => 'sta pensando',
-                      AuraPhase.speaking => 'sta parlando',
-                      _ => 'a riposo',
-                    },
-                    liveRegion: true,
-                    child: AuraStage(
-                    look: look.$1,
-                    hue: look.$2,
-                    phase: _phase,
-                    core: (size) => wide
-                        ? (
-                            center: Offset(size.width / 2, size.height * 0.40),
-                            scale: _min(size.height * 0.92, size.width * 0.5),
-                          )
-                        : (
-                            center: Offset(size.width / 2, size.height * 0.27),
-                            scale: _min(size.height * 0.62, size.width * 0.95),
-                          ),
-                  ),
-                  ),
-                  SafeArea(
-                    child: wide
-                        ? _wideLayout(context, box, palette, look.$1)
-                        : _narrowLayout(context, palette, look.$1),
-                  ),
-                ],
+              // One shared backdrop pass for every glass panel.
+              body: BackdropGroup(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Screen readers hear what Aura is doing.
+                    Semantics(
+                      label: 'Aura',
+                      value: switch (_phase) {
+                        AuraPhase.listening => 'ti ascolta',
+                        AuraPhase.thinking => 'sta pensando',
+                        AuraPhase.speaking => 'sta parlando',
+                        _ => 'a riposo',
+                      },
+                      liveRegion: true,
+                      child: AuraStage(
+                        look: look.$1,
+                        hue: look.$2,
+                        phase: _phase,
+                        core: (size) => wide
+                            ? (
+                                center: Offset(
+                                  size.width / 2,
+                                  size.height * 0.40,
+                                ),
+                                scale: _min(
+                                  size.height * 0.92,
+                                  size.width * 0.5,
+                                ),
+                              )
+                            : (
+                                center: Offset(
+                                  size.width / 2,
+                                  size.height * 0.27,
+                                ),
+                                scale: _min(
+                                  size.height * 0.62,
+                                  size.width * 0.95,
+                                ),
+                              ),
+                      ),
+                    ),
+                    SafeArea(
+                      child: wide
+                          ? _wideLayout(context, box, palette, look.$1)
+                          : _narrowLayout(context, palette, look.$1),
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -528,10 +544,8 @@ class _HomePageState extends State<HomePage> {
             if (!context.mounted) return;
             await Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => PrivacyPage(
-                  store: services.memory,
-                  brain: services.brain,
-                ),
+                builder: (_) =>
+                    PrivacyPage(store: services.memory, brain: services.brain),
               ),
             );
             await _brain.init();
@@ -580,60 +594,14 @@ class _HomePageState extends State<HomePage> {
             blendMode: BlendMode.dstIn,
             child: _HoverScrollbar(
               controller: _scroll,
-              child: ListView.builder(
-                controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
-                itemCount: _log.length,
-                itemBuilder: (_, i) {
-                  final o = _log[i];
-                  final mine = o.text.startsWith('› ');
-                  return Align(
-                    alignment: mine
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 600),
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 5),
-                        padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
-                        decoration: BoxDecoration(
-                          color: mine
-                              ? Colors.white.withValues(alpha: 0.07)
-                              : palette.panel,
-                          border: Border.all(
-                            color: mine
-                                ? Colors.white.withValues(alpha: 0.12)
-                                : palette.edge,
-                          ),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (!mine && o.proactive)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: Text(
-                                  'DI MIA INIZIATIVA',
-                                  style: TextStyle(
-                                    color: palette.a,
-                                    fontSize: 10,
-                                    letterSpacing: 2.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            Text(
-                              mine ? o.text.substring(2) : o.text,
-                              style: const TextStyle(height: 1.4, fontSize: 15),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
+              child: SelectionArea(
+                child: ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
+                  itemCount: _log.length,
+                  itemBuilder: (_, i) =>
+                      ChatBubble(output: _log[i], palette: palette),
+                ),
               ),
             ),
           ),
@@ -666,6 +634,16 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
+              ),
+              IconButton(
+                key: const Key('chat-open'),
+                tooltip: 'Apri la chat',
+                onPressed: () => openChatPanel(
+                  context,
+                  log: List.of(_log),
+                  palette: palette,
+                ),
+                icon: const Icon(Icons.open_in_full),
               ),
               if (services.voice != null)
                 IconButton(

@@ -4,6 +4,7 @@ import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
+import 'glass.dart';
 
 /// Loaded look shaders, one per look, kept for the life of the app.
 final _programs = <AuraLook, ui.FragmentProgram?>{};
@@ -122,7 +123,11 @@ class _AuraStageState extends State<AuraStage>
     final budget = 1000 / _fps;
     if (ms > budget * 1.5) {
       // Far too slow: a big step down, and fewer frames once at the floor.
-      if (_res <= _minRes) _slow = true;
+      if (_res <= _minRes) {
+        _slow = true;
+        // No room for blurred glass either: tinted panels instead.
+        glassBlur.value = false;
+      }
       _res = (_res * 0.7).clamp(_minRes, _maxRes);
     } else if (ms > budget * 0.35 && _res > _minRes) {
       // Keep the card mostly idle, so games, video and the brain stay free.
