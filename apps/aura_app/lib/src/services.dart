@@ -404,6 +404,11 @@ class AuraServices {
           ...mail.tools,
           ...weather.tools,
         ]);
+        final cal = calendar;
+        brain.busyIn = (from, to) async => [
+          for (final e in await cal.events(from, to))
+            if (!e.allDay) (e.start, e.end, e.title),
+        ];
       }
       final voice = VoiceController(
         brain: brain,
@@ -418,7 +423,7 @@ class AuraServices {
           BatterySource(),
           if (windows) PcMonitor(),
           ?calendar,
-          if (mail != null) MailWatcher(mail),
+          if (mail != null) MailWatcher(mail, onMail: brain.emailArrived),
         ],
         models: models,
         tts: tts,
@@ -481,7 +486,7 @@ class AuraServices {
         MotionSource(),
         HealthSource(),
         AndroidNotificationSource(),
-        MailWatcher(phoneMail),
+        MailWatcher(phoneMail, onMail: brain.emailArrived),
       ],
       models: models,
       tts: tts,

@@ -634,6 +634,8 @@ const _toolHints = <String, List<String>>{
   'riepilogo_settimana': ['settimana', 'settimanale'],
   'converti_valuta': ['valut', 'dollar', 'euro', 'sterlin', 'cambio', 'yen'],
   'imposta_casa': ['sono a casa', 'vivo qui'],
+  'trova_buco': ['buco', 'libero', 'tempo libero', 'quando posso'],
+  'pianifica_giornata': ['organizz', 'pianific', 'piano della giornata'],
   'trova_telefono': ['telefono', 'cellulare', 'squill'],
   'cerca_ricordi': [
     'cosa mi ha detto',

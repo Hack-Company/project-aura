@@ -19,6 +19,8 @@ import 'redactor.dart';
 import 'features/context_reminders.dart';
 import 'features/diary.dart';
 import 'features/life.dart';
+import 'features/deadlines.dart';
+import 'features/planner.dart';
 import 'features/travel.dart';
 import 'reminders.dart';
 import 'router.dart';
@@ -609,6 +611,144 @@ class AuraBrain {
     ));
   }
 
+  /// The user's calendar between two times, as (start, end, title); set by
+  /// the app where a calendar is connected.
+  Future<List<(DateTime, DateTime, String)>> Function(DateTime, DateTime)?
+  busyIn;
+
+  late final List<AuraTool> _planTools = [
+    FunctionTool(
+      name: 'trova_buco',
+      description: 'Trova tempo libero nel calendario ("quando ho un buco di '
+          'un\'ora questa settimana?", "quando posso vedere Marco?").',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'minuti': {'type': 'integer', 'description': 'durata, default 60'},
+          'giorni': {'type': 'integer', 'description': 'quanti giorni, default 7'},
+          'weekend': {'type': 'boolean'},
+        },
+      },
+      run: (i) async {
+        final get = busyIn;
+        if (get == null) {
+          return 'calendario non collegato (Impostazioni › Collegamenti)';
+        }
+        final now = clock.now();
+        final days = (i['giorni'] as num?)?.toInt() ?? 7;
+        List<(DateTime, DateTime, String)> busy;
+        try {
+          busy = await get(now, now.add(Duration(days: days + 1)));
+        } catch (e) {
+          return 'calendario non disponibile: ${'$e'.split('\n').first}';
+        }
+        final slots = FreeSlots.find(
+          [for (final (s, e, _) in busy) (s, e)],
+          from: now,
+          days: days,
+          minutes: (i['minuti'] as num?)?.toInt() ?? 60,
+          weekends: i['weekend'] == true,
+          max: 4,
+        );
+        if (slots.isEmpty) return 'nessun buco libero abbastanza lungo';
+        return 'liberi: ${slots.map(FreeSlots.spoken).join('; ')}';
+      },
+    ),
+    FunctionTool(
+      name: 'pianifica_giornata',
+      description: 'Prepara un piano della giornata (oggi o domani) con '
+          'impegni, promemoria, cose da fare e tempo libero ("organizzami la '
+          'giornata", "come mi conviene organizzare domani?").',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'giorno': {
+            'type': 'string',
+            'enum': ['oggi', 'domani'],
+          },
+        },
+      },
+      run: (i) async {
+        final now = clock.now();
+        final tomorrow = i['giorno'] == 'domani';
+        final day = DateTime(now.year, now.month, now.day + (tomorrow ? 1 : 0));
+        final from = tomorrow ? day.add(const Duration(hours: 7)) : now;
+        final to = day.add(const Duration(hours: 23));
+        String hm(DateTime t) =>
+            '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+        var events = const <(DateTime, DateTime, String)>[];
+        try {
+          events = await busyIn?.call(from, to) ?? events;
+        } catch (_) {}
+        final pending = await reminders?.pending();
+        final todo = [
+          for (final r in pending ?? const <({String key, DateTime at, String text, bool timer})>[])
+            if (!r.timer && r.at.isAfter(from) && r.at.isBefore(to))
+              '${hm(r.at)} ${r.text}',
+        ];
+        final shop = await life?.listItems('spesa') ?? const <String>[];
+        final habits = await life?.habitsToday() ?? '';
+        final free = FreeSlots.find(
+          [for (final (s, e, _) in events) (s, e)],
+          from: from,
+          days: 1,
+          minutes: 30,
+          dayStart: 8,
+          dayEnd: 21,
+          weekends: true,
+          max: 4,
+        );
+        return [
+          'impegni: ${events.isEmpty ? 'nessuno' : events.map((e) => '${hm(e.$1)}-${hm(e.$2)} ${e.$3}').join('; ')}',
+          'promemoria: ${todo.isEmpty ? 'nessuno' : todo.join('; ')}',
+          if (shop.isNotEmpty) 'lista della spesa: ${shop.join(', ')}',
+          if (habits.isNotEmpty) 'abitudini: $habits',
+          'tempo libero: ${free.isEmpty ? 'poco' : free.map(FreeSlots.spoken).join('; ')}',
+          'Proponi un piano a orari breve (massimo 5 punti), mettendo le '
+              'cose da fare nei buchi liberi; non inventare impegni',
+        ].join('\n');
+      },
+    ),
+  ];
+
+  /// Every action the model may use now (fewer in guest mode).
+  List<AuraTool> get availableTools => [
+    _guestTool,
+    if (guestMode)
+      for (final t in [...tools, ...?reminders?.tools])
+        if (!_personal.hasMatch(t.name)) t,
+    if (!guestMode) ...[
+      ...tools,
+      if (memory != null) _rememberTool,
+      if (memory != null) _noteTool,
+      if (memory != null) _weekTool,
+      if (memory != null) ..._learnTools,
+      ...?reminders?.tools,
+      ...?life?.tools,
+      ...?diary?.tools,
+      ...?travel?.tools,
+      ..._planTools,
+    ],
+  ];
+
+  /// Deadlines found in new email become reminders.
+  late final DeadlineFinder? deadlines = memory == null
+      ? null
+      : DeadlineFinder(memory!, reminders!, now: clock.now);
+
+  /// The app passes each new email here; a deadline is noted and said.
+  Future<void> emailArrived(String from, String subject, String text) async {
+    if (guestMode) return;
+    final say = await deadlines?.fromEmail(from, subject, text);
+    if (say == null) return;
+    await onSignal(ContextSignal(
+      kind: SignalKind.email,
+      at: clock.now(),
+      summary: say,
+      urgency: 0.55,
+    ));
+  }
+
   /// The voice diary, summarized in the evening.
   late final Diary? diary =
       memory == null ? null : Diary(memory!, now: clock.now);
@@ -1090,6 +1230,7 @@ class AuraBrain {
         ...?life?.tools,
         ...?diary?.tools,
         ...?travel?.tools,
+        ..._planTools,
       ])
         t.name,
       if (memory != null) 'ricorda',
@@ -1331,23 +1472,7 @@ class AuraBrain {
         maxTokens: maxTokens ??
             (state.cognitiveLoad > 0.7 || night ? 120 : 300),
         notes: _notes(),
-        tools: _recorded([
-          _guestTool,
-          if (guestMode)
-            for (final t in [...tools, ...?reminders?.tools])
-              if (!_personal.hasMatch(t.name)) t,
-          if (!guestMode) ...[
-            ...tools,
-            if (memory != null) _rememberTool,
-            if (memory != null) _noteTool,
-            if (memory != null) _weekTool,
-            if (memory != null) ..._learnTools,
-            ...?reminders?.tools,
-            ...?life?.tools,
-            ...?diary?.tools,
-            ...?travel?.tools,
-          ],
-        ]),
+        tools: _recorded(availableTools),
         toolsDisabled: toolsDisabled,
         preferredTools: toolsDisabled ? const [] : _preferred(),
       );

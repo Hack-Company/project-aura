@@ -468,10 +468,18 @@ class _ImapSession {
 /// Initiative from email: a new unread message becomes a signal (Aura
 /// decides whether to say it now, later, or not at all).
 class MailWatcher implements ContextSource {
-  MailWatcher(this._mail, {this.every = const Duration(minutes: 5)});
+  MailWatcher(
+    this._mail, {
+    this.every = const Duration(minutes: 5),
+    this.onMail,
+  });
 
   final ImapMail _mail;
   final Duration every;
+
+  /// Each new email, whole (deadlines become reminders).
+  final Future<void> Function(String from, String subject, String text)?
+  onMail;
 
   @override
   SignalKind get kind => SignalKind.email;
@@ -494,8 +502,14 @@ class MailWatcher implements ContextSource {
         final before = seen;
         seen = ids;
         if (before == null) return; // first look: what was already there
-        for (final m in now) {
+        for (final (i, m) in now.indexed) {
           if (before.contains('${m.from}|${m.subject}|${m.date}')) continue;
+          final read = onMail;
+          if (read != null) {
+            try {
+              await read(m.from, m.subject, await _mail.readOne(i + 1));
+            } catch (_) {}
+          }
           // Courier news ("in consegna oggi") said as such.
           final parcel = LifeKit.parcelNews(m.from, m.subject);
           if (parcel != null) {

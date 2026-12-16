@@ -1,0 +1,92 @@
+import 'package:aura_core/aura_core.dart';
+import 'package:test/test.dart';
+
+void main() {
+  slotTests();
+  planTests();
+  final now = DateTime(2026, 12, 16, 10);
+
+  test('deadlines are found near a deadline word only', () {
+    final a = DeadlineFinder.find(
+      'Bolletta luce dicembre',
+      'Gentile cliente, la bolletta è da pagare entro il 15/01/2027. Grazie.',
+      now,
+    );
+    expect(a.single.due, DateTime(2027, 1, 15));
+    expect(a.single.what, 'Bolletta luce dicembre');
+    final b = DeadlineFinder.find(
+      'Il tuo abbonamento',
+      'Il tuo abbonamento scade il 3 febbraio.',
+      now,
+    );
+    expect(b.single.due, DateTime(2027, 2, 3));
+    // A date with no deadline word: nothing.
+    expect(DeadlineFinder.find('Cena', 'Ci vediamo il 20/12', now), isEmpty);
+    // Already past: nothing.
+    expect(
+      DeadlineFinder.find('Vecchia', 'scadenza 01/12/2026', now),
+      isEmpty,
+    );
+  });
+
+  test('a deadline email becomes one reminder the day before', () async {
+    final store = InMemoryStore();
+    final reminders = Reminders(store, clock: FixedClock(now));
+    final f = DeadlineFinder(store, reminders, now: () => now);
+    final say = await f.fromEmail(
+      'Enel',
+      'Bolletta',
+      'Pagamento entro il 20/12/2026',
+    );
+    expect(say, contains('20/12'));
+    expect(
+      await f.fromEmail('Enel', 'Bolletta', 'Pagamento entro il 20/12/2026'),
+      isNull,
+    );
+    final due = (await store.all()).keys.where(
+      (k) => k.startsWith(Reminders.prefix),
+    );
+    expect(due, hasLength(1));
+  });
+}
+
+void slotTests() {
+  test('free slots skip meetings and weekends', () {
+    final mon = DateTime(2026, 12, 14, 8); // Monday
+    final busy = [
+      (DateTime(2026, 12, 14, 9), DateTime(2026, 12, 14, 12)),
+      (DateTime(2026, 12, 14, 13), DateTime(2026, 12, 14, 19)),
+    ];
+    final s = FreeSlots.find(busy, from: mon, days: 7, minutes: 60, max: 3);
+    expect(s.first, (DateTime(2026, 12, 14, 12), DateTime(2026, 12, 14, 13)));
+    expect(s[1].$1, DateTime(2026, 12, 15, 9));
+    expect(FreeSlots.spoken(s.first), 'lunedì 14 dalle 12:00 alle 13:00');
+    final sat = FreeSlots.find(const [], from: DateTime(2026, 12, 19, 8),
+        days: 2);
+    expect(sat, isEmpty);
+  });
+}
+
+void planTests() {
+  test('day planner gathers agenda, reminders and free time', () async {
+    final store = InMemoryStore();
+    final llm = FakeLlm(delay: Duration.zero);
+    final brain = AuraBrain(
+      llm: llm,
+      tts: RecordingTts(),
+      memory: store,
+      clock: FixedClock(DateTime(2026, 12, 16, 8)),
+    );
+    await brain.init();
+    brain.busyIn = (from, to) async => [
+      (DateTime(2026, 12, 16, 10), DateTime(2026, 12, 16, 11), 'Dentista'),
+    ];
+    await brain.reminders!.add(DateTime(2026, 12, 16, 15), 'chiamare Anna');
+    final tools = {for (final t in brain.availableTools) t.name: t};
+    final plan = await tools['pianifica_giornata']!.run({'giorno': 'oggi'});
+    expect(plan, contains('10:00-11:00 Dentista'));
+    expect(plan, contains('15:00 chiamare Anna'));
+    final gap = await tools['trova_buco']!.run({'minuti': 90, 'giorni': 1});
+    expect(gap, contains('dalle 11:00'));
+  });
+}
