@@ -242,7 +242,9 @@ class LocalLlmClient implements LlmClient {
           _gpuLoaded = layers < 0;
           device = layers < 0
               ? 'scheda video'
-              : 'scheda video ($layers livelli) e processore';
+              : 'scheda video ($layers livelli su $count) e processore'
+                    '${layers < count * 3 ~/ 4 ? ': lento, il cervello non '
+                              'sta nella scheda, meglio uno più piccolo' : ''}';
           status = '${model.title} su $device';
           AuraLog.write('cervello: $status');
           return engine;

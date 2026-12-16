@@ -794,6 +794,24 @@ class AuraServices {
         await memory.forget(smartBrainKey);
       }
     }
+    // 0.9.4: the 9B on a 4 GB card kept three quarters of its layers on
+    // the processor: 8 s to the first sentence and the RAM full. The user
+    // chose the 4B fully on the card; done once, the 9B stays selectable.
+    const fast = 'migr:094-fast';
+    if (_desktop && await memory.recall(fast) == null) {
+      await memory.remember(fast, 'true');
+      final hw = await PcHardware.detect();
+      if (hw.usableGpu &&
+          hw.vramGb < 7.5 &&
+          await memory.recall(smartBrainKey) != null) {
+        await memory.forget(smartBrainKey);
+        brain.notice(
+          'Sono passata al cervello 4B: sta tutto sulla scheda video e '
+          'risponde molto più in fretta. Il 9B resta in Impostazioni › '
+          'Cervello.',
+        );
+      }
+    }
     final pick = _desktop ? await memory.recall(smartBrainKey) : null;
     final smart = pick == 'true' || pick == 'lite';
     final full = _mobile
