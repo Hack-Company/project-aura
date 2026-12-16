@@ -4,8 +4,8 @@
 library;
 
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -82,7 +82,7 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
   }
 
   final _g2p = const ItalianG2p();
-  final _player = AudioPlayer();
+  AudioPlayer _player = AudioPlayer();
   KokoroWorker? _worker;
   Future<KokoroWorker>? _starting;
   int _generation = 0;
@@ -144,12 +144,26 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
     final worker = await _ensureWorker();
     final dir = await getTemporaryDirectory();
     final file = '${dir.path}/aura-${_played++}.wav';
-    final ok = await worker.generateFile(
-      input.runes.toList(),
-      speed,
-      file,
-      pause: pauseAfter(text),
-    );
+    final bool ok;
+    try {
+      ok = await worker
+          .generateFile(
+            input.runes.toList(),
+            speed,
+            file,
+            pause: pauseAfter(text),
+          )
+          .timeout(const Duration(seconds: 45));
+    } on TimeoutException {
+      // The voice worker hung: drop it, the next sentence starts a new one.
+      voiceTrace.mark('voce bloccata: riparto');
+      if (identical(_worker, worker)) {
+        _worker = null;
+        _starting = null;
+        worker.close();
+      }
+      rethrow;
+    }
     voiceTrace.mark('voce pronta: "${_short(text)}"');
     return ok ? file : null;
   }
@@ -185,7 +199,19 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
       if (!done.isCompleted) done.complete();
     });
     try {
-      await _player.play(DeviceFileSource(file), volume: volume);
+      try {
+        await _player
+            .play(DeviceFileSource(file), volume: volume)
+            .timeout(const Duration(seconds: 5));
+      } on TimeoutException {
+        // The audio device stopped answering (sleep, headset swap): start
+        // over with a new player so the next sentence is heard.
+        voiceTrace.mark('audio bloccato: riparto');
+        await _resetPlayer();
+        await _player
+            .play(DeviceFileSource(file), volume: volume)
+            .timeout(const Duration(seconds: 5));
+      }
       voiceTrace.mark('audio parte');
       // No audio device (or a driver that never reports the end): never
       // hang the conversation, move on once the sound would have ended.
@@ -205,11 +231,23 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
     }
   }
 
+  Future<void> _resetPlayer() async {
+    final old = _player;
+    _player = AudioPlayer();
+    unawaited(
+      old.dispose().timeout(const Duration(seconds: 2)).catchError((_) {}),
+    );
+  }
+
   @override
   Future<void> stop() async {
     _generation++;
     _ready.clear();
-    await _player.stop();
+    try {
+      await _player.stop().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      await _resetPlayer();
+    }
     final p = _playing;
     if (p != null && !p.isCompleted) p.complete();
   }
@@ -261,7 +299,12 @@ double pauseAfter(String text) {
 
 /// Trims the clip's leading and trailing silence and ends it with exactly
 /// [pause] seconds of quiet, so clips join like one continuous voice.
-Float32List withNaturalPause(Float32List x, int rate, double pause) {
+Float32List withNaturalPause(
+  Float32List x,
+  int rate,
+  double pause, {
+  double leadIn = 0.15,
+}) {
   const quiet = 0.008;
   var start = 0, end = x.length;
   while (start < end && x[start].abs() < quiet) {
@@ -273,9 +316,17 @@ Float32List withNaturalPause(Float32List x, int rate, double pause) {
   // Keep a breath of the original edges: cut consonants sound clipped.
   start = (start - rate * 0.02).floor().clamp(0, x.length);
   end = (end + rate * 0.04).ceil().clamp(0, x.length);
-  final tail = (rate * pause).round();
-  final out = Float32List(end - start + tail)
-    ..setRange(0, end - start, x, start);
+  // Windows opens the audio device as a clip starts and drops its first
+  // tenth of a second: lead in with quiet so no word is eaten, and take
+  // that quiet off the tail so clips still join at the same pace.
+  final lead = (rate * leadIn).round();
+  final tail = (rate * math.max(0.03, pause - leadIn)).round();
+  final out = Float32List(lead + end - start + tail)
+    ..setRange(lead, lead + end - start, x, start);
+  final fade = math.min((rate * 0.008).round(), end - start);
+  for (var i = 0; i < fade; i++) {
+    out[lead + i] *= i / fade;
+  }
   return out;
 }
 
