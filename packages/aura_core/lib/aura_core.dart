@@ -20,6 +20,7 @@ export 'src/features/clipboard_history.dart';
 export 'src/features/context_reminders.dart';
 export 'src/features/diary.dart';
 export 'src/features/life.dart';
+export 'src/features/travel.dart';
 export 'src/features/doc_index.dart';
 export 'src/features/meeting.dart';
 export 'src/features/pomodoro.dart';

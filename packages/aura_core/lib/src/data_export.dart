@@ -64,7 +64,7 @@ abstract final class DataExport {
 
   /// File name for [at], e.g. aura-i-miei-dati-2026-12-16.json.
   static String fileName(DateTime at) =>
-      'aura-i-miei-dati-${at.year}-${_2(at.month)}-${_2(at.day)}.json';
+      'aura-i-miei-dati-${at.year}-${_pad(at.month)}-${_pad(at.day)}.json';
 
-  static String _2(int n) => n.toString().padLeft(2, '0');
+  static String _pad(int n) => n.toString().padLeft(2, '0');
 }

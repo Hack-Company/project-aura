@@ -19,6 +19,7 @@ import 'redactor.dart';
 import 'features/context_reminders.dart';
 import 'features/diary.dart';
 import 'features/life.dart';
+import 'features/travel.dart';
 import 'reminders.dart';
 import 'router.dart';
 import 'sentence_chunker.dart';
@@ -591,6 +592,23 @@ class AuraBrain {
         ..onDriving = (on) =>
             estimator.set(estimator.state.copyWith(driving: on)));
 
+  /// Travel mode: local time, currency and language abroad.
+  late final TravelKit? travel =
+      memory == null ? null : TravelKit(memory!, now: clock.now);
+
+  /// The app reports the device's time zone every few minutes; arriving
+  /// abroad (or back home) Aura says so once.
+  Future<void> travelUpdate(String zone, Duration offset) async {
+    final say = await travel?.update(zone, offset);
+    if (say == null) return;
+    await onSignal(ContextSignal(
+      kind: SignalKind.location,
+      at: clock.now(),
+      summary: say,
+      urgency: 0.6,
+    ));
+  }
+
   /// The voice diary, summarized in the evening.
   late final Diary? diary =
       memory == null ? null : Diary(memory!, now: clock.now);
@@ -1071,6 +1089,7 @@ class AuraBrain {
         ...?reminders?.tools,
         ...?life?.tools,
         ...?diary?.tools,
+        ...?travel?.tools,
       ])
         t.name,
       if (memory != null) 'ricorda',
@@ -1326,6 +1345,7 @@ class AuraBrain {
             ...?reminders?.tools,
             ...?life?.tools,
             ...?diary?.tools,
+            ...?travel?.tools,
           ],
         ]),
         toolsDisabled: toolsDisabled,
@@ -1566,6 +1586,8 @@ class AuraBrain {
       parts.add("l'utente ti ha appena corretta: riconoscilo in poche parole "
           'senza scuse lunghe e rispondi bene');
     }
+    final away = guestMode ? '' : (travel?.notes() ?? '');
+    if (away.isNotEmpty) parts.add(away);
     if (guestMode) {
       parts.add(
         "modalità ospite: c'è un'altra persona. Non rivelare nulla di "

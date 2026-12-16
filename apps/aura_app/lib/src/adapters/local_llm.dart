@@ -632,6 +632,8 @@ const _toolHints = <String, List<String>>{
   'modalita_guida': ['guida', 'guidando', 'in macchina', 'in auto'],
   'modalita_ospite': ['ospite', 'ospiti', 'non sono solo', 'torna normale'],
   'riepilogo_settimana': ['settimana', 'settimanale'],
+  'converti_valuta': ['valut', 'dollar', 'euro', 'sterlin', 'cambio', 'yen'],
+  'imposta_casa': ['sono a casa', 'vivo qui'],
   'trova_telefono': ['telefono', 'cellulare', 'squill'],
   'cerca_ricordi': [
     'cosa mi ha detto',

@@ -7,6 +7,7 @@ void main() {
   tapTests();
   replyTests();
   exportTests();
+  travelTests();
   test('urgent alerts tap the wrist hard, normal ones gently', () async {
     final brain = AuraBrain(llm: FakeLlm(), tts: RecordingTts());
     await brain.init();
@@ -167,5 +168,34 @@ void exportTests() {
     expect(out, contains('"voci": 4'));
     expect(DataExport.fileName(DateTime(2026, 1, 5)),
         'aura-i-miei-dati-2026-01-05.json');
+  });
+}
+
+void travelTests() {
+  test('travel mode: abroad, local time and currency, back home', () async {
+    final store = InMemoryStore();
+    var now = DateTime(2026, 12, 20, 15, 0);
+    final t = TravelKit(store, now: () => now)
+      ..rate = (from, to) async => from == 'GBP' && to == 'EUR' ? 1.2 : null;
+    expect(await t.update('Europe/Rome', const Duration(hours: 1)), isNull);
+    expect(t.abroad, isFalse);
+    // Paris: same country group? No, but same time and currency.
+    final paris = await t.update('Europe/Paris', const Duration(hours: 1));
+    expect(paris, contains('Francia'));
+    expect(paris, isNot(contains('si paga')));
+    now = DateTime(2026, 12, 21, 14, 0);
+    final london = await t.update('Europe/London', Duration.zero);
+    expect(london, contains('Regno Unito'));
+    expect(london, contains('un\'ora indietro'));
+    expect(london, contains('GBP'));
+    expect(t.notes(), contains('a casa sono le 15:00'));
+    expect(t.notes(), contains('inglese'));
+    final conv = await t.tools.first.run({'importo': 10});
+    expect(conv, '10 GBP = 12 EUR (cambio BCE di oggi)');
+    // Same country again: nothing new to say.
+    expect(await t.update('Europe/London', Duration.zero), isNull);
+    expect(await t.update('Europe/Rome', const Duration(hours: 1)),
+        contains('casa'));
+    expect(t.notes(), isEmpty);
   });
 }

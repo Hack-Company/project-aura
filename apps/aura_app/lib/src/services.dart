@@ -42,6 +42,7 @@ import 'adapters/connections.dart';
 import 'adapters/pc_hardware.dart';
 import 'adapters/phone_actions.dart';
 import 'adapters/quick_replies.dart';
+import 'adapters/travel_watch.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
 import 'adapters/sherpa_wake_word.dart';
@@ -884,6 +885,10 @@ class AuraServices {
     // Self-update: a look twice a day; Windows and Android download in the
     // background, Windows swaps the files when Aura closes.
     if (AuraStore.supported) unawaited(AuraStore.instance.init());
+    // Travel mode: time zone, currency and language abroad.
+    if (!kIsWeb && brain.memory != null) {
+      (_travel ??= TravelWatch(brain)).start();
+    }
     if (!kIsWeb) {
       unawaited(_checkUpdates());
       _updateTimer ??= Timer.periodic(
@@ -1034,7 +1039,10 @@ class AuraServices {
     } catch (_) {}
   }
 
+  TravelWatch? _travel;
+
   Future<void> dispose() async {
+    _travel?.dispose();
     // Closing must never hang: each part gets a few seconds at most.
     Future<void> step(String what, Future<void>? Function() f) async {
       await Future<void>.value(f()).timeout(
