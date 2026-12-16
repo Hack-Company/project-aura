@@ -9,6 +9,7 @@ import 'dart:math';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'secure_store.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -60,12 +61,11 @@ Future<List<int>> secureStorageKey() async {
 
 class EncryptedMemoryStore implements MemoryStore {
   EncryptedMemoryStore({BlobIO? io, Future<List<int>> Function()? keyProvider})
-      : _io = io ?? platformBlobIO(),
-        _keyProvider = keyProvider ?? secureStorageKey;
+    : _io = io ?? platformBlobIO(),
+      _keyProvider = keyProvider ?? secureStorageKey;
 
   final BlobIO _io;
   final Future<List<int>> Function() _keyProvider;
-  final _algo = AesGcm.with256bits();
   Map<String, String>? _cache;
   SecretKey? _key;
 
@@ -73,24 +73,65 @@ class EncryptedMemoryStore implements MemoryStore {
 
   Future<Map<String, String>> _load() async {
     if (_cache != null) return _cache!;
+    final loading = _loading ??= _read();
+    return _cache ??= await loading;
+  }
+
+  Future<Map<String, String>>? _loading;
+
+  Future<Map<String, String>> _read() async {
     final bytes = await _io.read();
-    if (bytes == null || bytes.isEmpty) return _cache = {};
+    if (bytes == null || bytes.isEmpty) return {};
     try {
-      final box = SecretBox.fromConcatenation(bytes,
-          nonceLength: _algo.nonceLength, macLength: _algo.macAlgorithm.macLength);
-      final clear = await _algo.decrypt(box, secretKey: await _secret());
-      return _cache = (jsonDecode(utf8.decode(clear)) as Map).cast<String, String>();
+      final key = await (await _secret()).extractBytes();
+      // Pure Dart AES: off the UI thread, or a large memory stalls frames.
+      final clear = await compute(_open, (bytes, key));
+      return (jsonDecode(clear) as Map).cast<String, String>();
     } catch (_) {
       // Wrong key (e.g. app reinstalled) or corrupted file: start clean
       // rather than crash. The old data is unreadable by design.
-      return _cache = {};
+      return {};
     }
   }
 
-  Future<void> _save() async {
-    final clear = utf8.encode(jsonEncode(_cache ?? {}));
-    final box = await _algo.encrypt(clear, secretKey: await _secret());
-    await _io.write(box.concatenation());
+  static Future<String> _open((List<int>, List<int>) a) async {
+    final algo = AesGcm.with256bits();
+    final box = SecretBox.fromConcatenation(
+      a.$1,
+      nonceLength: algo.nonceLength,
+      macLength: algo.macAlgorithm.macLength,
+    );
+    return utf8.decode(await algo.decrypt(box, secretKey: SecretKey(a.$2)));
+  }
+
+  static Future<List<int>> _seal((String, List<int>) a) async {
+    final box = await AesGcm.with256bits().encrypt(
+      utf8.encode(a.$1),
+      secretKey: SecretKey(a.$2),
+    );
+    return box.concatenation();
+  }
+
+  /// Writes coalesced: many changes in a row (one answer can note several
+  /// things) cost one encryption, done off the UI thread.
+  Future<void>? _writing;
+  bool _dirty = false;
+
+  Future<void> _save() {
+    _dirty = true;
+    return _writing ??= () async {
+      try {
+        await Future<void>.delayed(Duration.zero);
+        while (_dirty) {
+          _dirty = false;
+          final clear = jsonEncode(_cache ?? {});
+          final key = await (await _secret()).extractBytes();
+          await _io.write(await compute(_seal, (clear, key)));
+        }
+      } finally {
+        _writing = null;
+      }
+    }();
   }
 
   @override
@@ -118,6 +159,7 @@ class EncryptedMemoryStore implements MemoryStore {
   @override
   Future<void> eraseAll() async {
     _cache = {};
+    await _writing;
     await _io.delete();
   }
 }

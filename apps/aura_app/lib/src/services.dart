@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:aura_cloud/aura_cloud.dart';
@@ -20,7 +21,10 @@ import 'adapters/device_context.dart';
 import 'adapters/encrypted_memory.dart';
 import 'adapters/kokoro_tts.dart';
 import 'adapters/local_llm.dart';
+import 'adapters/browser_bridge.dart';
 import 'adapters/claude_key.dart';
+import 'adapters/store.dart';
+import 'adapters/updater.dart';
 import 'adapters/crash_guard.dart';
 import 'adapters/model_store.dart';
 import 'adapters/desktop_actions.dart';
@@ -37,6 +41,12 @@ import 'adapters/calculator.dart';
 import 'adapters/connections.dart';
 import 'adapters/pc_hardware.dart';
 import 'adapters/phone_actions.dart';
+import 'adapters/phone_reader.dart';
+import 'adapters/quick_replies.dart';
+import 'adapters/receipt_reader.dart';
+import 'adapters/traffic.dart';
+import 'adapters/travel_watch.dart';
+import 'adapters/voice_docs_files.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
 import 'adapters/sherpa_wake_word.dart';
@@ -100,10 +110,35 @@ class AuraServices {
   // --- Home link: the phone thinks with the PC at home --------------------
 
   HomeLinkServer? _homeServer;
-  final _homeConnector = HomeLinkConnector();
+
+  /// The browser extension's door (PC only, 127.0.0.1).
+  BrowserBridge? browserBridge;
+  Timer? _updateTimer;
+
+  Future<void> _checkUpdates() async {
+    try {
+      final u = Updater.instance;
+      final before = u.info?.version;
+      final found = await u.check();
+      if (found == null || found.version == before) return;
+      await brain.onSignal(ContextSignal(
+        kind: SignalKind.custom,
+        at: DateTime.now(),
+        summary: Updater.canInstall
+            ? 'È uscita la versione ${found.version} di Aura: la scarico e '
+                  'la installo da sola'
+            : 'È uscita la versione ${found.version} di Aura: la trovi in '
+                  'Impostazioni',
+        urgency: 0.3,
+      ));
+      if (Updater.canInstall) await u.download();
+    } catch (_) {}
+  }
+  final _homeConnector = HomeLinkConnector(gateway: _gateway);
   late final HomeLinkClient _homeClient = HomeLinkClient(
     connect: _homeConnector.connect,
     code: () async => (await HomeLinkNet.saved())?['code'],
+    onAddresses: (a) => unawaited(_homeConnector.rememberAddresses(a)),
   );
 
   /// For the settings: PC side on desktop, phone side on phones.
@@ -118,14 +153,50 @@ class AuraServices {
             _homeConnector.reset();
             await applyVoice(await AuraSettings.load(memory));
           },
-          probe: () {
+          probe: () async {
             _homeConnector.reset();
-            return _homeClient.probe();
+            final name = await _homeClient.probe();
+            return switch (_homeConnector.route) {
+              'remoto' => '$name (da fuori casa, rete privata)',
+              'ponte' => '$name (da fuori casa, tramite ponte cifrato)',
+              _ => name,
+            };
           },
         )
       : null;
 
   Timer? _pcSync;
+  StreamSubscription<String>? _pcCommands;
+
+  /// PC: "trova il telefono" rings the phone over the home link.
+  late final AuraTool findPhoneTool = FunctionTool(
+    name: 'trova_telefono',
+    description: 'Fa squillare forte il telefono dell\'utente, anche se è '
+        'in silenzioso ("dov\'è il mio telefono?", "fai suonare il '
+        'telefono", "smetti di suonare").',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'stop': {
+          'type': 'boolean',
+          'description': 'true per farlo smettere di suonare',
+        },
+      },
+    },
+    run: (i) async {
+      final server = _homeServer;
+      if (server == null) {
+        return 'il collegamento col telefono è spento: si accende in '
+            'Impostazioni › Cervello › Cervello per il telefono';
+      }
+      final n = await server.host.push(i['stop'] == true ? 'ring-stop' : 'ring');
+      if (n == 0) {
+        return 'il telefono non è collegato adesso (fuori dalla Wi-Fi di casa '
+            'o con Aura chiusa); prova dall\'orologio';
+      }
+      return i['stop'] == true ? 'fatto, ha smesso' : 'il telefono sta squillando';
+    },
+  );
 
   /// Phone: picks up the conversation from the PC at home and exchanges
   /// the shared lists. Quietly does nothing away from home or unpaired.
@@ -159,7 +230,9 @@ class AuraServices {
         onPhoneTurn: this.brain.absorb,
         recent: () => this.brain.history,
         syncShared: (phone) => SharedSync.merge(memory, phone),
+        addresses: HomeLinkNet.addresses,
       ),
+      gateway: _gateway,
     );
     await server.start(code);
     return code;
@@ -182,6 +255,7 @@ class AuraServices {
   final AuraWakeWord? wake;
 
   final EarbudButtonSource? _button;
+  StreamSubscription<void>? _doubleTapSub;
 
   MemoryStore get memory => brain.memory!;
   final AuraBrain brain;
@@ -206,7 +280,8 @@ class AuraServices {
   /// The cloud model, or the demo stand-in when no gateway is configured.
   final LlmClient? cloudLlm;
   LocalLlmClient? _localLlm;
-  ClaudeLlmClient? _claude;
+  LlmClient? _online;
+  String _onlineSig = '';
 
   /// Self-improvement while the PC rests (desktop only; null elsewhere).
   SelfImprover? improver;
@@ -333,6 +408,8 @@ class AuraServices {
         );
         features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef);
         brain.tools.addAll([
+          if (brain.memory != null)
+            voiceDocsFor(brain.memory!, openOnPc: pc.openPath).tool,
           ...features.tools,
           ...pc.tools,
           ...routines.tools,
@@ -340,7 +417,13 @@ class AuraServices {
           ...calendar.tools,
           ...mail.tools,
           ...weather.tools,
+          ...Traffic().tools,
         ]);
+        final cal = calendar;
+        brain.busyIn = (from, to) async => [
+          for (final e in await cal.events(from, to))
+            if (!e.allDay) (e.start, e.end, e.title),
+        ];
       }
       final voice = VoiceController(
         brain: brain,
@@ -355,7 +438,7 @@ class AuraServices {
           BatterySource(),
           if (windows) PcMonitor(),
           ?calendar,
-          if (mail != null) MailWatcher(mail),
+          if (mail != null) MailWatcher(mail, onMail: brain.emailArrived),
         ],
         models: models,
         tts: tts,
@@ -388,7 +471,21 @@ class AuraServices {
     final watch = WatchBridge()..attach(brain);
     if (defaultTargetPlatform == TargetPlatform.android) {
       brain.tools.addAll(PhoneActions.tools);
+      // Chat messages answered from the wrist with Aura's suggestion.
+      QuickReplies(brain, watch).start();
     }
+    // Email (app password, IMAP over TLS), the home and the weather work
+    // on the phone too: same encrypted connections as on the PC.
+    final phoneMail = ImapMail();
+    brain.tools.add(PhoneReader(brain).tool);
+    brain.tools.add(ReceiptReader().tool);
+    if (brain.memory != null) brain.tools.add(voiceDocsFor(brain.memory!).tool);
+    brain.tools.addAll([
+      ...phoneMail.tools,
+      ...HomeAssistant().tools,
+      ...Weather().tools,
+      ...Traffic().tools,
+    ]);
     final systemStt = NativeSpeechToText();
     final stt = SwitchableSpeechToText(systemStt);
     final wake = AuraWakeWord();
@@ -408,6 +505,7 @@ class AuraServices {
         MotionSource(),
         HealthSource(),
         AndroidNotificationSource(),
+        MailWatcher(phoneMail, onMail: brain.emailArrived),
       ],
       models: models,
       tts: tts,
@@ -457,19 +555,24 @@ class AuraServices {
     final m = models;
     if (m == null) return;
     final brainLlm = llm;
-    // The user's own Claude key (settings) is the real cloud brain until
-    // the gateway exists; without either, the cloud is the demo stand-in.
-    final key = await ClaudeKey.read();
-    final claude = key == null
-        ? null
-        : (_claude ??= ClaudeLlmClient(apiKey: ClaudeKey.read));
+    // The user's own online brain (settings: Claude or any compatible
+    // provider) is the real cloud until the gateway exists; without either,
+    // the cloud is the demo stand-in.
+    final conf = await ClaudeKey.config();
+    final sig = '${jsonEncode(conf.toJson())}|${await ClaudeKey.ready()}';
+    if (sig != _onlineSig) {
+      _onlineSig = sig;
+      _online = await ClaudeKey.client();
+    }
+    final claude = _online;
     final realCloud = _gateway.isNotEmpty || claude != null;
     final cloud = _gateway.isEmpty ? (claude ?? cloudLlm) : cloudLlm;
     brain.briefings = realCloud;
     if (brainLlm != null && cloud != null) {
       final model = await _brainModel(s, m);
       if (model != null) {
-        if (_localLlm?.model.id != model.id) {
+        final eyes = await memory.recall(visionKey) != 'off';
+        if (_localLlm?.model.id != model.id || _localLlm?.eyesOn != eyes) {
           await _localLlm?.dispose();
           _localLlm = null;
         }
@@ -482,7 +585,8 @@ class AuraServices {
                 gpu: _desktop && (await PcHardware.detect()).usableGpu,
               )
               ..vramBytes = (await PcHardware.detect()).vramBytes
-              ..gpuIndex = (await PcHardware.detect()).gpuIndex;
+              ..gpuIndex = (await PcHardware.detect()).gpuIndex
+              ..eyesOn = eyes;
         // The tuning the self-improvement found best on the user's requests.
         final tuned = await memory.recall(TuneJob.key);
         if (tuned != null && LocalLlmClient.variants.contains(tuned)) {
@@ -531,6 +635,11 @@ class AuraServices {
       _applyVolume();
       return next.voiceVolume;
     };
+    // Language: answers, recognizer and voices follow it (screens stay
+    // in Italian). The classic voice reads only Italian.
+    voice?.locale = s.language.locale;
+    final sysVoice = systemTts;
+    if (sysVoice is NativeTextToSpeech) sysVoice.language = s.language.locale;
     if (tts != null && systemTts != null) {
       final neural =
           s.voice == VoiceEngine.neural &&
@@ -538,6 +647,7 @@ class AuraServices {
           !await CrashGuard.isOff(KokoroTextToSpeech.neuralStep);
       if (neural ||
           (s.voice != VoiceEngine.system &&
+              s.language == AuraLanguage.it &&
               await m.isReady(SpeechModel.auraVoice))) {
         if (_auraTts != null && _auraTts!.neural != neural) {
           final old = _auraTts!;
@@ -553,6 +663,7 @@ class AuraServices {
           // one at a comma to start talking sooner.
           splitFirst: !_desktop,
         )..volume = _nightVolume;
+        k.language = s.language.name;
         // If Aura's voice fails or stalls, the system voice says it instead
         // and the reason shows on screen: never silence.
         await tts!.use(
@@ -582,10 +693,13 @@ class AuraServices {
         final o = _offlineStt ??= OfflineSpeechToText(m, shared: wake);
         wake?.shareMic = true;
         await stt!.use(o);
+        // Family voices: who spoke, for their own memories.
+        brain.takeSpeaker = o.takeSpeaker;
         unawaited(o.warmUp().catchError((Object _) => stt!.use(systemStt!)));
       } else {
         // The system recognizer opens the microphone itself.
         wake?.shareMic = false;
+        brain.takeSpeaker = null;
         await stt!.use(systemStt!);
       }
     }
@@ -638,6 +752,9 @@ class AuraServices {
   /// Settings key: the user picked the cleverer (slower) brain on the PC.
   static const smartBrainKey = 'setting:pcBrainSmart';
 
+  /// Screen vision on the PC ("off" to turn it off; on by default).
+  static const visionKey = 'setting:vision';
+
   /// Aura's loudness as set by the user (0.1-1).
   double _volume = 1;
 
@@ -677,9 +794,12 @@ class AuraServices {
         await memory.forget(smartBrainKey);
       }
     }
-    final smart = _desktop && await memory.recall(smartBrainKey) == 'true';
+    final pick = _desktop ? await memory.recall(smartBrainKey) : null;
+    final smart = pick == 'true' || pick == 'lite';
     final full = _mobile
         ? SpeechModel.offlineBrainPhone
+        : pick == 'lite'
+        ? SpeechModel.offlineBrainPc9bLite
         : smart
         ? SpeechModel.offlineBrainPc9b
         : _desktop
@@ -691,9 +811,11 @@ class AuraServices {
     for (final model in [
       wanted,
       full,
+      // While the chosen one downloads: the lightest PC brain first.
       if (_desktop) ...[
-        SpeechModel.offlineBrainPc9b,
         SpeechModel.offlineBrainPc4b,
+        SpeechModel.offlineBrainPc9bLite,
+        SpeechModel.offlineBrainPc9b,
       ],
       SpeechModel.offlineBrain,
       SpeechModel.offlineBrainLite,
@@ -794,6 +916,24 @@ class AuraServices {
 
   /// Starts context sources and the hands-free loop.
   Future<void> start() async {
+    // Self-update: a look twice a day; Windows and Android download in the
+    // background, Windows swaps the files when Aura closes.
+    if (AuraStore.supported) unawaited(AuraStore.instance.init());
+    // Travel mode: time zone, currency and language abroad.
+    if (!kIsWeb && brain.memory != null) {
+      (_travel ??= TravelWatch(brain)).start();
+    }
+    if (!kIsWeb) {
+      unawaited(_checkUpdates());
+      _updateTimer ??= Timer.periodic(
+        const Duration(hours: 1),
+        (_) => unawaited(_checkUpdates()),
+      );
+    }
+    if (_desktop && !kIsWeb) {
+      browserBridge ??= BrowserBridge(brain);
+      unawaited(browserBridge!.start());
+    }
     await brain.init();
     // What a crash at the last start switched off, said once on screen.
     if (CrashGuard.crashedNow.isNotEmpty) {
@@ -885,7 +1025,13 @@ class AuraServices {
       _night();
       unawaited(brain.tick().catchError((Object _) {}));
     });
+    if (_desktop && !kIsWeb) brain.tools.add(findPhoneTool);
     if (_mobile) {
+      // "Find my phone" asked on the PC.
+      _pcCommands = _homeClient.commands.listen((c) {
+        if (c == 'ring') unawaited(PhoneActions.ring());
+        if (c == 'ring-stop') unawaited(PhoneActions.stopRing());
+      });
       unawaited(_syncWithPc());
       _pcSync = Timer.periodic(
         const Duration(minutes: 5),
@@ -898,6 +1044,11 @@ class AuraServices {
     final button = _button;
     if (button != null && await AudioRecorder().hasPermission(request: false)) {
       await button.arm();
+      _doubleTapSub ??= button.doubleTaps.listen((_) async {
+        // Not while the user is talking: a double tap there is noise.
+        if (voice?.isListening ?? false) return;
+        await brain.silenceOrRepeat();
+      });
     }
     if (defaultTargetPlatform == TargetPlatform.android &&
         !kIsWeb &&
@@ -922,7 +1073,10 @@ class AuraServices {
     } catch (_) {}
   }
 
+  TravelWatch? _travel;
+
   Future<void> dispose() async {
+    _travel?.dispose();
     // Closing must never hang: each part gets a few seconds at most.
     Future<void> step(String what, Future<void>? Function() f) async {
       await Future<void>.value(f()).timeout(
@@ -931,11 +1085,15 @@ class AuraServices {
       );
     }
 
+    await step('estensione browser', () => browserBridge?.stop());
+    _updateTimer?.cancel();
+    await step('aggiornamento', () => Updater.instance.installOnExit());
     for (final s in _subs) {
       await step('sorgente', s.cancel);
     }
     _ticker?.cancel();
     _pcSync?.cancel();
+    unawaited(_pcCommands?.cancel());
     improver?.stop();
     await _homeServer?.stop();
     features?.stop();
@@ -968,6 +1126,8 @@ class AuraServices {
         ConsolidateJob(memory),
         ?features?.docs,
         DistillJob(log, memory),
+        if (brain.adapt != null)
+          ReflectJob(log, brain.adapt!, judge: _LocalJudge(() => _localLlm)),
         RoutineFinderJob(log, memory, propose: (t) async => brain.suggest(t)),
         TuneJob(
           log,

@@ -822,6 +822,52 @@ class LifeKit {
     ),
   ];
 
+  /// Facts for Sunday's weekly summary: spending, habits kept, renewals.
+  Future<List<String>> weekFacts() async {
+    final out = <String>[];
+    final now = _now();
+    final from = now.subtract(const Duration(days: 7));
+    final e = await _doc('expenses').read();
+    var total = 0.0;
+    final byCat = <String, double>{};
+    for (final x
+        in (e['items'] as List? ?? const []).cast<Map<String, Object?>>()) {
+      final at = DateTime.tryParse('${x['d']}');
+      if (at == null || at.isBefore(from)) continue;
+      final v = (x['v'] as num).toDouble();
+      total += v;
+      byCat.update('${x['c']}', (y) => y + v, ifAbsent: () => v);
+    }
+    if (total > 0) {
+      final top = byCat.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      out.add(
+        'spese della settimana: ${_money(total)}, soprattutto '
+        '${top.first.key}',
+      );
+    }
+    final h = await _doc('habits').read();
+    final days = (h['days'] as Map? ?? {}).cast<String, Object?>();
+    final goals = (h['goals'] as Map? ?? {}).cast<String, Object?>();
+    for (final g in goals.entries) {
+      final goal = (g.value as num).toDouble();
+      var kept = 0;
+      for (var i = 0; i < 7; i++) {
+        final d = now.subtract(Duration(days: i));
+        final key = '${d.year}-${d.month}-${d.day}';
+        final v = ((days[key] as Map?)?[g.key] as num?)?.toDouble() ?? 0;
+        if (v >= goal) kept++;
+      }
+      out.add('${g.key}: obiettivo raggiunto $kept giorni su 7');
+    }
+    for (final s in await subscriptions()) {
+      if (s.next.difference(now).inDays <= 7) {
+        out.add('${s.name} si rinnova il ${_day(s.next)}');
+      }
+    }
+    return out;
+  }
+
   /// Facts for the evening summary.
   Future<List<String>> eveningFacts() async {
     final out = <String>[];

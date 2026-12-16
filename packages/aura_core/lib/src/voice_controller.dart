@@ -24,7 +24,8 @@ class VoiceController {
   final SpeechToText stt;
   final WakeWordEngine? wakeWord;
   final List<MediaButtonSource> buttons;
-  final String locale;
+  /// Recognizer locale; follows the language chosen in settings.
+  String locale;
 
   final _partials = StreamController<String>.broadcast();
   final _heard = StreamController<String>.broadcast();

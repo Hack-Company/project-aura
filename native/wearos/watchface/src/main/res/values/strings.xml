@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="watch_face_name">Aura</string>
+    <string name="style_label">Stile</string>
+    <string name="style_0">Nucleo prismatico</string>
+    <string name="style_1">Plasma</string>
+    <string name="style_2">Fuoco</string>
+    <string name="style_3">Squarcio nello spazio</string>
+    <string name="style_4">Essenziale</string>
+</resources>

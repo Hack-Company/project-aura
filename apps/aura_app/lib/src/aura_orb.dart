@@ -80,8 +80,21 @@ class _AuraOrbState extends State<AuraOrb> with SingleTickerProviderStateMixin {
           defaultTargetPlatform == TargetPlatform.macOS ||
           defaultTargetPlatform == TargetPlatform.linux);
 
+  /// Accessibility "less motion": the core stands still.
+  bool _still = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (still != _still) {
+      _still = still;
+      _animate();
+    }
+  }
+
   void _animate() {
-    if (widget.phase == AuraPhase.idle && !_alwaysLive) {
+    if (_still || (widget.phase == AuraPhase.idle && !_alwaysLive)) {
       _ticker.stop();
     } else if (!_ticker.isActive) {
       _last = Duration.zero;

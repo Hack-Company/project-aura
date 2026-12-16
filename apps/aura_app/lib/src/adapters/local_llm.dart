@@ -29,6 +29,10 @@ class LocalLlmClient implements LlmClient {
   /// Where the brain runs, for the settings ("scheda video" or "CPU").
   String device = '';
 
+  /// Screen vision on (Impostazioni › Vista dello schermo): the eyes are
+  /// loaded with the brain. Off saves about 0,7 GB of video memory.
+  bool eyesOn = true;
+
   /// Phone temperature (Android thermal status), checked before each answer.
   final Future<int> Function()? thermal;
 
@@ -120,6 +124,7 @@ class LocalLlmClient implements LlmClient {
     const eyesStep = 'vista sulla scheda video';
     final onCard = device.startsWith('scheda');
     if (!mobile &&
+        eyesOn &&
         eyes != null &&
         await _models.isReady(eyes) &&
         !(onCard && await CrashGuard.isOff(eyesStep))) {
@@ -354,7 +359,7 @@ class LocalLlmClient implements LlmClient {
   Completer<void>? _running;
 
   /// Tool rounds in one answer before the model must reply in words.
-  static const maxToolRounds = 4;
+  static const maxToolRounds = 5;
 
   Stream<LlmDelta> _answer(
     LlamaEngine engine,
@@ -625,6 +630,18 @@ const _toolHints = <String, List<String>>{
   ],
   'traccia_pacco': ['pacco', 'spedizion', 'tracking', 'corriere'],
   'modalita_guida': ['guida', 'guidando', 'in macchina', 'in auto'],
+  'modalita_ospite': ['ospite', 'ospiti', 'non sono solo', 'torna normale'],
+  'riepilogo_settimana': ['settimana', 'settimanale'],
+  'converti_valuta': ['valut', 'dollar', 'euro', 'sterlin', 'cambio', 'yen'],
+  'imposta_casa': ['sono a casa', 'vivo qui'],
+  'trova_buco': ['buco', 'libero', 'tempo libero', 'quando posso'],
+  'pianifica_giornata': ['organizz', 'pianific', 'piano della giornata'],
+  'riassunto_gruppi': ['gruppo', 'gruppi', 'chat di gruppo'],
+  'trova_file_per_contenuto': ['trova il file', 'trova il documento', 'dove parlavo', 'file dove'],
+  'foto_scontrino': ['scontrino', 'fotograf', 'foto', 'bolletta'],
+  'documento': ['document', 'dett', 'scrivi una lettera', 'verbale', 'salva il'],
+  'traffico': ['traffico', 'quanto ci metto', 'coda', 'in macchina'],
+  'trova_telefono': ['telefono', 'cellulare', 'squill'],
   'cerca_ricordi': [
     'cosa mi ha detto',
     'ricordi',

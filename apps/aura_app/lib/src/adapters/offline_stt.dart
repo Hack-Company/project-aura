@@ -60,30 +60,40 @@ class OfflineSpeechToText implements SpeechToText {
   /// How much the last phrase sounded like the user (null: not checked).
   double? get lastSpeakerScore => _worker?.lastScore;
 
-  SpeakerProfile? _sentProfile;
-  var _sentNone = false;
-
   /// "Solo la mia voce": hands the user's voice print to the worker when
   /// it was recorded or forgotten since the last turn.
   Future<void> _syncSpeaker(OfflineSttWorker worker) async {
     final profile = await SpeakerId.load();
-    if (profile == null) {
-      if (!_sentNone) worker.setSpeaker(null, null);
-      _sentNone = true;
-      _sentProfile = null;
+    final family = await SpeakerId.loadFamily();
+    // A cheap signature: re-send (and rebuild the extractor) only on change.
+    final sig = [
+      profile?.threshold,
+      profile?.print.take(4).join(','),
+      for (final e in family.entries) '${e.key}:${e.value.threshold}',
+    ].join('|');
+    if (sig == _sentSig) return;
+    if (profile == null && family.isEmpty) {
+      worker.setSpeaker(null, null);
+      _sentSig = sig;
       return;
     }
-    final same =
-        _sentProfile != null &&
-        _sentProfile!.threshold == profile.threshold &&
-        SpeakerId.cosine(_sentProfile!.print, profile.print) > 0.9999;
-    if (same || !await _store.isReady(SpeechModel.speakerId)) return;
+    if (!await _store.isReady(SpeechModel.speakerId)) return;
     worker.setSpeaker(
       await _store.path(SpeechModel.speakerId, 'speaker.onnx'),
       profile,
+      family: family,
     );
-    _sentProfile = profile;
-    _sentNone = false;
+    _sentSig = sig;
+  }
+
+  String? _sentSig;
+
+  /// Who said the phrase just heard (a family name, or null for the user);
+  /// read once by the brain.
+  String? takeSpeaker() {
+    final w = _worker?.lastWho;
+    _worker?.lastWho = null;
+    return w;
   }
 
   @override
@@ -180,6 +190,7 @@ class OfflineSttWorker {
     final w = OfflineSttWorker._(isolate, first);
     responses.listen((m) {
       if (m is String && !w._result.isCompleted) w._result.complete(m);
+      if (m is (String, String?) && m.$1 == 'who') w.lastWho = m.$2;
       if (m is double) {
         w.lastScore = m;
         // ignore: avoid_print
@@ -193,8 +204,22 @@ class OfflineSttWorker {
   double? lastScore;
 
   /// Only phrases spoken by this voice get through (null: everyone).
-  void setSpeaker(String? model, SpeakerProfile? profile) =>
-      _requests.send(('speaker', model, profile?.print, profile?.threshold));
+  void setSpeaker(
+    String? model,
+    SpeakerProfile? profile, {
+    Map<String, SpeakerProfile> family = const {},
+  }) => _requests.send((
+    'speaker',
+    model,
+    profile?.print,
+    profile?.threshold,
+    family.keys.toList(),
+    [for (final p in family.values) p.print],
+    [for (final p in family.values) p.threshold],
+  ));
+
+  /// Who said the last phrase: a family member's name, or null (the user).
+  String? lastWho;
 
   void reset() {
     if (!_result.isCompleted) _result.complete('');
@@ -245,6 +270,7 @@ class OfflineSttWorker {
       so.SpeakerEmbeddingExtractor? speaker;
       Float32List? voicePrint;
       var voiceThreshold = 0.0;
+      var family = <String, SpeakerProfile>{};
       var done = false;
       var heard = 0; // samples received in this turn
       var spoke = false;
@@ -270,17 +296,24 @@ class OfflineSttWorker {
         }
         done = true;
         final ex = speaker, vp = voicePrint;
-        if (ex != null && vp != null && audio.length > 8000) {
-          // Someone else (TV, other people): as if nobody spoke.
-          final score = SpeakerId.cosine(
-            SpeakerId.embed(ex, Float32List.fromList(audio)),
-            vp,
+        if (ex != null &&
+            (vp != null || family.isNotEmpty) &&
+            audio.length > 8000) {
+          final emb = SpeakerId.embed(ex, Float32List.fromList(audio));
+          if (vp != null) out.send(SpeakerId.cosine(emb, vp));
+          final (ok, who) = SpeakerId.identify(
+            emb,
+            vp == null ? null : SpeakerProfile(vp, voiceThreshold),
+            family,
           );
-          out.send(score);
-          if (score < voiceThreshold) {
+          out.send(('who', who));
+          // Someone else (TV, other people): as if nobody spoke.
+          if (!ok) {
             out.send('');
             return;
           }
+        } else {
+          out.send(('who', null));
         }
         out.send(parts.join(' '));
       }
@@ -297,13 +330,26 @@ class OfflineSttWorker {
           done = false;
           heard = 0;
           spoke = false;
-        } else if (msg is (String, String?, Float32List?, double?)) {
+        } else if (msg
+            is (
+              String,
+              String?,
+              Float32List?,
+              double?,
+              List<String>,
+              List<Float32List>,
+              List<double>,
+            )) {
           speaker?.free();
           speaker = null;
           voicePrint = msg.$3;
           voiceThreshold = msg.$4 ?? 0;
+          family = {
+            for (var i = 0; i < msg.$5.length; i++)
+              msg.$5[i]: SpeakerProfile(msg.$6[i], msg.$7[i]),
+          };
           final model = msg.$2;
-          if (model != null && voicePrint != null) {
+          if (model != null && (voicePrint != null || family.isNotEmpty)) {
             speaker = SpeakerId.extractor(model);
           }
         } else if (msg == 'flush') {

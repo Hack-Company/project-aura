@@ -2,11 +2,20 @@ package com.hackcompany.aura_app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.os.Handler
+import android.os.Looper
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import androidx.core.content.FileProvider
+import java.io.File
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -27,12 +36,26 @@ class AuraActions(private val activity: Activity) : MethodChannel.MethodCallHand
                     call.argument<String>("app") ?: "sms")
                 "open" -> openApp(call.argument<String>("name") ?: "")
                 "navigate" -> navigate(call.argument<String>("to") ?: "", call.argument<String>("mode") ?: "d")
+                "installApk" -> installApk(call.argument<String>("path") ?: "")
+                "ring" -> ring()
+                "stopRing" -> stopRing()
                 else -> return result.notImplemented()
             }
         } catch (e: Exception) {
             "non ci sono riuscita: ${e.message}"
         }
         result.success(out)
+    }
+
+    /** Opens the system installer on a downloaded update (asks the user). */
+    private fun installApk(path: String): String {
+        val f = File(path)
+        if (!f.exists()) return "file dell'aggiornamento non trovato"
+        val uri = FileProvider.getUriForFile(activity, activity.packageName + ".files", f)
+        val i = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return if (start(i)) "installazione avviata" else "non riesco ad aprire l'installazione"
     }
 
     private fun start(intent: Intent): Boolean = try {
@@ -120,5 +143,58 @@ class AuraActions(private val activity: Activity) : MethodChannel.MethodCallHand
             start(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(to)}")))
         val how = when (m) { "w" -> "a piedi "; "b" -> "in bici "; else -> "" }
         return if (ok) "navigatore ${how}avviato verso $to: le indicazioni arrivano in cuffia" else "nessun navigatore disponibile"
+    }
+
+    private fun ring(): String = startRinging(activity)
+
+    private fun stopRing(): String {
+        stopRinging()
+        return "fatto"
+    }
+
+    companion object {
+        private var player: MediaPlayer? = null
+        private var savedVolume: Int? = null
+        private var audio: AudioManager? = null
+        private val handler = Handler(Looper.getMainLooper())
+        private val stopper = Runnable { stopRinging() }
+
+        /**
+         * "Find my phone": rings on the alarm stream at full volume (heard
+         * even in silent mode), for a minute or until [stopRinging].
+         */
+        fun startRinging(context: Context): String {
+            stopRinging()
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audio = am
+            savedVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
+            am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build(),
+                )
+                setDataSource(context, uri)
+                isLooping = true
+                prepare()
+                start()
+            }
+            handler.postDelayed(stopper, 60_000)
+            return "il telefono sta suonando"
+        }
+
+        fun stopRinging() {
+            handler.removeCallbacks(stopper)
+            player?.let { runCatching { it.stop() }; it.release() }
+            player = null
+            val a = audio
+            val v = savedVolume
+            if (a != null && v != null) a.setStreamVolume(AudioManager.STREAM_ALARM, v, 0)
+            savedVolume = null
+        }
     }
 }

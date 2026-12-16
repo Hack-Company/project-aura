@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Aura usa la fotocamera solo quando le chiedi di leggere uno scontrino o un documento.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Aura apre le tue foto solo quando le chiedi di leggere uno scontrino o un documento.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Aura usa Face ID per sbloccare l'app e la sua memoria, se lo attivi nelle Impostazioni.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

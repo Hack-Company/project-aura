@@ -1,0 +1,259 @@
+<?xml version="1.0"?>
+<!-- Aura watch faces: five approved looks in one face, chosen in the
+     watch face editor. Backgrounds are still images rendered from Aura's
+     themes (cheap to draw); in always-on mode only time and thin lines stay. -->
+<WatchFace width="450" height="450" clipShape="CIRCLE">
+  <Metadata key="CLOCK_TYPE" value="DIGITAL"/>
+  <Metadata key="PREVIEW_TIME" value="10:09:30"/>
+  <UserConfigurations>
+    <ListConfiguration id="style" displayName="style_label" screenReaderText="style_label" icon="icon_prism" defaultValue="0">
+      <ListOption id="0" displayName="style_0" screenReaderText="style_0" icon="icon_prism"/>
+      <ListOption id="1" displayName="style_1" screenReaderText="style_1" icon="icon_plasma"/>
+      <ListOption id="2" displayName="style_2" screenReaderText="style_2" icon="icon_fire"/>
+      <ListOption id="3" displayName="style_3" screenReaderText="style_3" icon="icon_rift"/>
+      <ListOption id="4" displayName="style_4" screenReaderText="style_4" icon="icon_essential"/>
+    </ListConfiguration>
+  </UserConfigurations>
+  <Scene backgroundColor="#FF000000">
+    <ListConfiguration id="style">
+      <ListOption id="0">
+        <Group name="style0" x="0" y="0" width="450" height="450">
+        <PartImage x="0" y="0" width="450" height="450">
+          <Variant mode="AMBIENT" target="alpha" value="0"/>
+          <Image resource="bg_prism"/>
+        </PartImage>
+        <PartText x="0" y="56" width="450" height="23">
+          <Text align="CENTER">
+            <Font family="SYNC_TO_DEVICE" size="13" color="#B3FFFFFF">
+              <Template>%s %s %s<Parameter expression="[DAY_OF_WEEK_S]"/><Parameter expression="[DAY]"/><Parameter expression="[MONTH_S]"/></Template>
+            </Font>
+          </Text>
+        </PartText>
+        <DigitalClock x="0" y="72" width="450" height="83">
+          <TimeText format="HH:mm" align="CENTER" x="0" y="0" width="450" height="83">
+            <Font family="SYNC_TO_DEVICE" size="64" weight="THIN" color="#FFFFFFFF"/>
+          </TimeText>
+        </DigitalClock>
+        <PartDraw x="13" y="13" width="424" height="424">
+          <Arc centerX="212" centerY="212" width="420" height="420" startAngle="0" endAngle="360">
+            <Stroke color="#1AFFFFFF" thickness="4" cap="ROUND"/>
+          </Arc>
+          <Arc centerX="212" centerY="212" width="420" height="420" startAngle="0" endAngle="0">
+            <Transform target="endAngle" value="[STEP_PERCENT] * 3.6"/>
+            <Stroke color="#FFC58BFF" thickness="4" cap="ROUND"/>
+          </Arc>
+        </PartDraw>
+        <ComplicationSlot slotId="0" x="18" y="205" width="80" height="40" supportedTypes="SHORT_TEXT" isCustomizable="TRUE">
+          <DefaultProviderPolicy defaultSystemProvider="WEATHER" defaultSystemProviderType="SHORT_TEXT"/>
+          <BoundingBox x="0" y="0" width="80" height="40"/>
+            <Complication type="SHORT_TEXT">
+              <PartText x="0" y="0" width="80" height="40">
+                <Text align="CENTER" ellipsis="TRUE">
+                  <Font family="SYNC_TO_DEVICE" size="15" color="#FFFFFFFF">
+                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]"/></Template>
+                  </Font>
+                </Text>
+              </PartText>
+            </Complication>
+        </ComplicationSlot>
+        <ComplicationSlot slotId="1" x="352" y="205" width="80" height="40" supportedTypes="SHORT_TEXT" isCustomizable="TRUE">
+          <DefaultProviderPolicy defaultSystemProvider="STEP_COUNT" defaultSystemProviderType="SHORT_TEXT"/>
+          <BoundingBox x="0" y="0" width="80" height="40"/>
+            <Complication type="SHORT_TEXT">
+              <PartText x="0" y="0" width="80" height="40">
+                <Text align="CENTER" ellipsis="TRUE">
+                  <Font family="SYNC_TO_DEVICE" size="15" color="#FFFFFFFF">
+                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]"/></Template>
+                  </Font>
+                </Text>
+              </PartText>
+            </Complication>
+        </ComplicationSlot>
+        <ComplicationSlot slotId="2" x="95" y="345" width="260" height="48" supportedTypes="LONG_TEXT SHORT_TEXT" isCustomizable="TRUE">
+          <DefaultProviderPolicy defaultSystemProvider="NEXT_EVENT" defaultSystemProviderType="LONG_TEXT" primaryProvider="com.hackcompany.aura_app/com.hackcompany.aura_app.wear.AuraComplicationService" primaryProviderType="LONG_TEXT"/>
+          <BoundingBox x="0" y="0" width="260" height="48"/>
+            <Complication type="LONG_TEXT">
+              <PartText x="0" y="0" width="260" height="48">
+                <Text align="CENTER" ellipsis="TRUE">
+                  <Font family="SYNC_TO_DEVICE" size="14" color="#FFFFFFFF">
+                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]"/></Template>
+                  </Font>
+                </Text>
+              </PartText>
+            </Complication>
+            <Complication type="SHORT_TEXT">
+              <PartText x="0" y="0" width="260" height="48">
+                <Text align="CENTER" ellipsis="TRUE">
+                  <Font family="SYNC_TO_DEVICE" size="14" color="#FFFFFFFF">
+                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]"/></Template>
+                  </Font>
+                </Text>
+              </PartText>
+            </Complication>
+        </ComplicationSlot>
+        </Group>
+      </ListOption>
+      <ListOption id="1">
+        <Group name="style1" x="0" y="0" width="450" height="450">
+        <PartImage x="0" y="0" width="450" height="450">
+          <Variant mode="AMBIENT" target="alpha" value="0"/>
+          <Image resource="bg_plasma"/>
+        </PartImage>
+        <DigitalClock x="0" y="150" width="450" height="119">
+          <TimeText format="HH:mm" align="CENTER" x="0" y="0" width="450" height="119">
+            <Font family="SYNC_TO_DEVICE" size="92" weight="BOLD" color="#EBEBFFF5"/>
+          </TimeText>
+        </DigitalClock>
+        <PartText x="0" y="262" width="450" height="24">
+          <Text align="CENTER">
+            <Font family="SYNC_TO_DEVICE" size="14" color="#CCFFFFFF">
+              <Template>%s %s %s<Parameter expression="[DAY_OF_WEEK_S]"/><Parameter expression="[DAY]"/><Parameter expression="[MONTH_S]"/></Template>
+            </Font>
+          </Text>
+        </PartText>
+        <ComplicationSlot slotId="0" x="110" y="315" width="230" height="46" supportedTypes="LONG_TEXT SHORT_TEXT" isCustomizable="TRUE">
+          <DefaultProviderPolicy defaultSystemProvider="NEXT_EVENT" defaultSystemProviderType="LONG_TEXT" primaryProvider="com.hackcompany.aura_app/com.hackcompany.aura_app.wear.AuraComplicationService" primaryProviderType="LONG_TEXT"/>
+          <BoundingBox x="0" y="0" width="230" height="46"/>
+            <Complication type="LONG_TEXT">
+              <PartText x="0" y="0" width="230" height="46">
+                <Text align="CENTER" ellipsis="TRUE">
+                  <Font family="SYNC_TO_DEVICE" size="13" color="#FFFFFFFF">
+                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]"/></Template>
+                  </Font>
+                </Text>
+              </PartText>
+            </Complication>
+            <Complication type="SHORT_TEXT">
+              <PartText x="0" y="0" width="230" height="46">
+                <Text align="CENTER" ellipsis="TRUE">
+                  <Font family="SYNC_TO_DEVICE" size="13" color="#FFFFFFFF">
+                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]"/></Template>
+                  </Font>
+                </Text>
+              </PartText>
+            </Complication>
+        </ComplicationSlot>
+        </Group>
+      </ListOption>
+      <ListOption id="2">
+        <Group name="style2" x="0" y="0" width="450" height="450">
+        <PartImage x="0" y="0" width="450" height="450">
+          <Variant mode="AMBIENT" target="alpha" value="0"/>
+          <Image resource="bg_fire"/>
+        </PartImage>
+        <DigitalClock x="0" y="42" width="450" height="75">
+          <TimeText format="HH:mm" align="CENTER" x="0" y="0" width="450" height="75">
+            <Font family="SYNC_TO_DEVICE" size="58" weight="THIN" color="#FFFFE9CF"/>
+          </TimeText>
+        </DigitalClock>
+        <PartText x="0" y="118" width="450" height="22">
+          <Text align="CENTER">
+            <Font family="SYNC_TO_DEVICE" size="12" color="#BFFFD2A6">
+              <Template>%s %s %s<Parameter expression="[DAY_OF_WEEK_S]"/><Parameter expression="[DAY]"/><Parameter expression="[MONTH_S]"/></Template>
+            </Font>
+          </Text>
+        </PartText>
+        <ComplicationSlot slotId="0" x="78" y="300" width="80" height="56" supportedTypes="SHORT_TEXT" isCustomizable="TRUE">
+          <DefaultProviderPolicy defaultSystemProvider="WATCH_BATTERY" defaultSystemProviderType="SHORT_TEXT"/>
+          <BoundingBox x="0" y="0" width="80" height="56"/>
+            <Complication type="SHORT_TEXT">
+              <PartText x="0" y="0" width="80" height="56">
+                <Text align="CENTER" ellipsis="TRUE">
+                  <Font family="SYNC_TO_DEVICE" size="15" color="#FFFFB35C">
+                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]"/></Template>
+                  </Font>
+                </Text>
+              </PartText>
+            </Complication>
+        </ComplicationSlot>
+        <ComplicationSlot slotId="1" x="292" y="300" width="80" height="56" supportedTypes="SHORT_TEXT" isCustomizable="TRUE">
+          <DefaultProviderPolicy defaultSystemProvider="STEP_COUNT" defaultSystemProviderType="SHORT_TEXT"/>
+          <BoundingBox x="0" y="0" width="80" height="56"/>
+            <Complication type="SHORT_TEXT">
+              <PartText x="0" y="0" width="80" height="56">
+                <Text align="CENTER" ellipsis="TRUE">
+                  <Font family="SYNC_TO_DEVICE" size="15" color="#FFFF7A3D">
+                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]"/></Template>
+                  </Font>
+                </Text>
+              </PartText>
+            </Complication>
+        </ComplicationSlot>
+        </Group>
+      </ListOption>
+      <ListOption id="3">
+        <Group name="style3" x="0" y="0" width="450" height="450">
+        <PartImage x="0" y="0" width="450" height="450">
+          <Variant mode="AMBIENT" target="alpha" value="0"/>
+          <Image resource="bg_rift"/>
+        </PartImage>
+        <PartImage x="0" y="0" width="450" height="450"><Image resource="ticks"/></PartImage>
+        <ComplicationSlot slotId="0" x="110" y="290" width="230" height="40" supportedTypes="SHORT_TEXT LONG_TEXT" isCustomizable="TRUE">
+          <DefaultProviderPolicy defaultSystemProvider="NEXT_EVENT" defaultSystemProviderType="SHORT_TEXT" primaryProvider="com.hackcompany.aura_app/com.hackcompany.aura_app.wear.AuraComplicationService" primaryProviderType="SHORT_TEXT"/>
+          <BoundingBox x="0" y="0" width="230" height="40"/>
+            <Complication type="SHORT_TEXT">
+              <PartText x="0" y="0" width="230" height="40">
+                <Text align="CENTER" ellipsis="TRUE">
+                  <Font family="SYNC_TO_DEVICE" size="12" color="#CCFFFFFF">
+                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]"/></Template>
+                  </Font>
+                </Text>
+              </PartText>
+            </Complication>
+            <Complication type="LONG_TEXT">
+              <PartText x="0" y="0" width="230" height="40">
+                <Text align="CENTER" ellipsis="TRUE">
+                  <Font family="SYNC_TO_DEVICE" size="12" color="#CCFFFFFF">
+                    <Template>%s<Parameter expression="[COMPLICATION.TEXT]"/></Template>
+                  </Font>
+                </Text>
+              </PartText>
+            </Complication>
+        </ComplicationSlot>
+        <AnalogClock x="0" y="0" width="450" height="450">
+          <HourHand resource="hand_hour" x="218" y="100" width="14" height="130" pivotX="0.5" pivotY="0.96"/>
+          <MinuteHand resource="hand_minute" x="221" y="45" width="8" height="185" pivotX="0.5" pivotY="0.97"/>
+          <SecondHand resource="hand_second" x="223" y="35" width="3" height="205" pivotX="0.5" pivotY="0.93">
+            <Variant mode="AMBIENT" target="alpha" value="0"/>
+          </SecondHand>
+        </AnalogClock>
+        </Group>
+      </ListOption>
+      <ListOption id="4">
+        <Group name="style4" x="0" y="0" width="450" height="450">
+        <PartImage x="0" y="0" width="450" height="450"><Image resource="bg_essential"/></PartImage>
+        <PartDraw x="20" y="20" width="410" height="410">
+          <Arc centerX="205" centerY="205" width="407" height="407" startAngle="0" endAngle="360">
+            <Stroke color="#12FFFFFF" thickness="3" cap="ROUND"/>
+          </Arc>
+          <Arc centerX="205" centerY="205" width="407" height="407" startAngle="0" endAngle="0">
+            <Transform target="endAngle" value="[BATTERY_PERCENT] * 3.6"/>
+            <Stroke color="#FF5AA9FF" thickness="3" cap="ROUND"/>
+          </Arc>
+        </PartDraw>
+        <PartDraw x="33" y="33" width="384" height="384">
+          <Arc centerX="192" centerY="192" width="381" height="381" startAngle="0" endAngle="360">
+            <Stroke color="#0DFFFFFF" thickness="3" cap="ROUND"/>
+          </Arc>
+          <Arc centerX="192" centerY="192" width="381" height="381" startAngle="0" endAngle="0">
+            <Transform target="endAngle" value="[STEP_PERCENT] * 3.6"/>
+            <Stroke color="#FF9B7BFF" thickness="3" cap="ROUND"/>
+          </Arc>
+        </PartDraw>
+        <DigitalClock x="0" y="120" width="450" height="111">
+          <TimeText format="HH:mm" align="CENTER" x="0" y="0" width="450" height="111">
+            <Font family="SYNC_TO_DEVICE" size="86" weight="THIN" color="#FFFFFFFF"/>
+          </TimeText>
+        </DigitalClock>
+        <PartText x="0" y="228" width="450" height="23">
+          <Text align="CENTER">
+            <Font family="SYNC_TO_DEVICE" size="13" color="#8CFFFFFF">
+              <Template>%s %s %s<Parameter expression="[DAY_OF_WEEK_S]"/><Parameter expression="[DAY]"/><Parameter expression="[MONTH_S]"/></Template>
+            </Font>
+          </Text>
+        </PartText>
+        </Group>
+      </ListOption>
+    </ListConfiguration>
+  </Scene>
+</WatchFace>

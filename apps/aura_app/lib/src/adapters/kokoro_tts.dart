@@ -71,6 +71,15 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
 
   /// Loudness of Aura's voice, 0-1, apart from the system volume.
   double volume = 1.0;
+
+  /// The neural voice reads this language; the classic one only Italian.
+  String get language => _language;
+  String _language = 'it';
+  set language(String code) {
+    _language = code;
+    _worker?.setLanguage(code);
+  }
+
   final _g2p = const ItalianG2p();
   final _player = AudioPlayer();
   KokoroWorker? _worker;
@@ -104,6 +113,7 @@ class KokoroTextToSpeech implements PreparingTextToSpeech {
             )).replaceFirst(RegExp(r'[\\/]tts\.json$'), ''),
           ),
         );
+        if (_language != 'it') w.setLanguage(_language);
         _worker = w;
         return w;
       }
@@ -305,6 +315,9 @@ class KokoroWorker {
     return KokoroWorker._(isolate, first, responses);
   }
 
+  /// Supertonic only: the language it reads in ('it', 'en', ...).
+  void setLanguage(String code) => _requests.send(('lang', code));
+
   Future<KokoroAudio> generate(List<int> codepoints, double speed) {
     final result = _queue.then((_) async {
       _requests.send((codepoints, speed));
@@ -374,7 +387,12 @@ class KokoroWorker {
       );
       final inbox = ReceivePort();
       out.send(inbox.sendPort);
+      var lang = 'it';
       inbox.listen((msg) {
+        if (msg is (String, String) && msg.$1 == 'lang') {
+          lang = msg.$2;
+          return;
+        }
         final (
           List<int> cps,
           double speed,
@@ -394,7 +412,7 @@ class KokoroWorker {
                   config: so.OfflineTtsGenerationConfig(
                     sid: neuralVoiceSid,
                     speed: speed,
-                    extra: const {'lang': 'it'},
+                    extra: {'lang': lang},
                   ),
                 )
               : tts.generateWithConfig(

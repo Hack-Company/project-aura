@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Aura",
+  "description": "Chiedi ad Aura della pagina che stai guardando. Parla solo con Aura sul tuo PC.",
+  "version": "0.9.3",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Chiedi ad Aura"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "scripts": [
+      "aura.js",
+      "background.js"
+    ]
+  },
+  "options_page": "options.html",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "contextMenus",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:47703/*"
+  ],
+  "icons": {
+    "128": "icon128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "aura@hackcompany.it"
+    }
+  }
+}

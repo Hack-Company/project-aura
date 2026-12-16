@@ -83,6 +83,9 @@ class _VoiceTrainingPageState extends State<VoiceTrainingPage> {
       }
     });
     unawaited(_wake.start());
+    SpeakerId.loadFamily().then((f) {
+      if (mounted) setState(() => _family = f);
+    });
     SpeakerId.load().then((p) {
       if (mounted) setState(() => _hasPrint = p != null);
     });
@@ -94,7 +97,7 @@ class _VoiceTrainingPageState extends State<VoiceTrainingPage> {
 
   /// Records the phrases from the open microphone and saves the voice
   /// print (downloading the small model the first time).
-  Future<void> _recordPrint() async {
+  Future<void> _recordPrint({String? member}) async {
     final models = widget.models;
     if (models == null) return;
     setState(() {
@@ -126,14 +129,21 @@ class _VoiceTrainingPageState extends State<VoiceTrainingPage> {
       }
       extractor.free();
       if (prints.length < 2) throw StateError('microfono muto');
-      await SpeakerId.save(prints);
+      if (member != null) {
+        await SpeakerId.saveMember(member, prints);
+        _family = await SpeakerId.loadFamily();
+      } else {
+        await SpeakerId.save(prints);
+      }
       await widget.onVoicePrint?.call();
       if (!mounted) return;
       setState(() {
-        _hasPrint = true;
-        _printStatus =
-            'Fatto: da ora rispondo solo alla tua voce. La TV e le altre '
-            'persone le lascio parlare.';
+        if (member == null) _hasPrint = true;
+        _printStatus = member != null
+            ? 'Fatto: riconosco $member dalla voce, con i suoi ricordi. '
+                  'Le tue cose private restano tue.'
+            : 'Fatto: da ora rispondo solo alla tua voce. La TV e le altre '
+                  'persone le lascio parlare.';
       });
     } catch (e) {
       if (mounted) {
@@ -146,6 +156,45 @@ class _VoiceTrainingPageState extends State<VoiceTrainingPage> {
     } finally {
       if (mounted) setState(() => _printBusy = false);
     }
+  }
+
+  Map<String, SpeakerProfile> _family = const {};
+
+  Future<void> _addMember() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (c) {
+        final ctl = TextEditingController();
+        return AlertDialog(
+          title: const Text('Chi aggiungi?'),
+          content: TextField(
+            key: const Key('family-name'),
+            controller: ctl,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: 'Nome, es. Giulia'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Annulla'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, ctl.text.trim()),
+              child: const Text('Registra la sua voce'),
+            ),
+          ],
+        );
+      },
+    );
+    if (name == null || name.isEmpty) return;
+    await _recordPrint(member: name);
+  }
+
+  Future<void> _forgetMember(String name) async {
+    await SpeakerId.forgetMember(name);
+    _family = await SpeakerId.loadFamily();
+    await widget.onVoicePrint?.call();
+    if (mounted) setState(() {});
   }
 
   Future<void> _forgetPrint() async {
@@ -357,6 +406,33 @@ class _VoiceTrainingPageState extends State<VoiceTrainingPage> {
                 onPressed: _forgetPrint,
                 child: const Text('Ascolta di nuovo tutti'),
               ),
+            const SizedBox(height: 32),
+            Text('Famiglia', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            const Text(
+              'Registra la voce di chi vive con te: lo riconosco, lo chiamo '
+              'per nome e tengo i suoi ricordi separati dai tuoi. Email, '
+              'messaggi, agenda e spese restano solo tuoi.',
+              style: TextStyle(color: Colors.white70),
+            ),
+            for (final name in _family.keys)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.person_outline),
+                title: Text(name),
+                trailing: IconButton(
+                  tooltip: 'Dimentica la voce di $name',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: _printBusy ? null : () => _forgetMember(name),
+                ),
+              ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const Key('family-add'),
+              onPressed: _printBusy || _busy ? null : _addMember,
+              icon: const Icon(Icons.person_add_alt),
+              label: const Text('Aggiungi un familiare'),
+            ),
           ],
         ],
       ),

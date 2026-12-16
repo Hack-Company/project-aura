@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 
 import 'config.dart';
+import 'relay.dart';
 
 class Gateway {
   Gateway(this.config, {http.Client? client, DateTime Function()? now})
@@ -21,6 +22,9 @@ class Gateway {
   final http.Client _client;
   final DateTime Function() _now;
   final _windows = <String, List<DateTime>>{};
+
+  /// Phone <-> PC bridge for the home link away from home.
+  final relay = LinkRelay();
 
   /// Usage log sink (stdout in production, captured in tests).
   void Function(Map<String, Object?>) log =
@@ -33,6 +37,10 @@ class Gateway {
       return Response.ok('ok');
     }
     if (req.method == 'POST' && req.url.path == 'v1/chat') return _chat(req);
+    final seg = req.url.pathSegments;
+    if (req.method == 'GET' && seg.length == 2 && seg.first == 'link') {
+      return await relay.handle(req, seg[1]);
+    }
     return Response.notFound('not found');
   }
 

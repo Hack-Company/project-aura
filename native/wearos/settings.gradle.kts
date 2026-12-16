@@ -13,3 +13,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "aura-wear"
 include(":app")
+include(":watchface")

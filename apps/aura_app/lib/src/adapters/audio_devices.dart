@@ -78,9 +78,13 @@ Future<void> configureVoiceSession() async {
 /// (MediaSession on Android, remote commands on iOS).
 class EarbudButtonSource extends BaseAudioHandler implements MediaButtonSource {
   final _presses = StreamController<ActivationSource>.broadcast();
+  final _double = StreamController<void>.broadcast();
 
   @override
   Stream<ActivationSource> get presses => _presses.stream;
+
+  /// Double tap (most earbuds send "next track" for it): silence or repeat.
+  Stream<void> get doubleTaps => _double.stream;
 
   static Future<EarbudButtonSource?> init() async {
     try {
@@ -103,7 +107,12 @@ class EarbudButtonSource extends BaseAudioHandler implements MediaButtonSource {
   /// microphone permission is granted, with the app on screen.
   Future<void> arm() async {
     playbackState.add(PlaybackState(
-      controls: const [MediaControl.play, MediaControl.pause],
+      controls: const [
+        MediaControl.skipToPrevious,
+        MediaControl.play,
+        MediaControl.pause,
+        MediaControl.skipToNext,
+      ],
       playing: true,
       processingState: AudioProcessingState.ready,
     ));
@@ -118,4 +127,8 @@ class EarbudButtonSource extends BaseAudioHandler implements MediaButtonSource {
   Future<void> play() async => _fire();
   @override
   Future<void> pause() async => _fire();
+  @override
+  Future<void> skipToNext() async => _double.add(null);
+  @override
+  Future<void> skipToPrevious() async => _double.add(null);
 }

@@ -7,6 +7,7 @@ on:
     paths:
       - apps/aura_app/**
       - packages/**
+      - native/watchos/**
       - .github/workflows/ios.yml
   workflow_dispatch:
 concurrency:
@@ -45,3 +46,17 @@ jobs:
           name: auraos-ios-unsigned
           path: AuraOS-ios-unsigned.ipa
           retention-days: 14
+
+  watch:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apple Watch app builds (simulator, not signed)
+        working-directory: native/watchos
+        run: |
+          brew install xcodegen
+          xcodegen
+          xcodebuild -project AuraWatch.xcodeproj -scheme AuraWatch \
+            -sdk watchsimulator -configuration Release \
+            CODE_SIGNING_ALLOWED=NO build | tail -20

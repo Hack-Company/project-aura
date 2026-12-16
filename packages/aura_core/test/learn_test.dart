@@ -30,7 +30,11 @@ void main() {
     await brain.init();
     await brain.handleUtterance('Mi chiamo Marco e mia sorella è Giulia');
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    final facts = (await memory.all()).values.toList();
+    Future<Map<String, String>> facts0() async => {
+      for (final e in (await memory.all()).entries)
+        if (e.key.startsWith(AuraBrain.factPrefix)) e.key: e.value,
+    };
+    final facts = (await facts0()).values.toList();
     expect(
       facts,
       containsAll(['Si chiama Marco', 'Sua sorella si chiama Giulia']),
@@ -39,6 +43,6 @@ void main() {
     // Nothing new: nothing saved, nothing repeated.
     await brain.handleUtterance('Che tempo fa?');
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect((await memory.all()).length, 2);
+    expect((await facts0()).length, 2);
   });
 }

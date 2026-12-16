@@ -116,6 +116,9 @@ class PcTools {
   /// Only files inside the user's folders may be opened or read.
   bool allowed(String path) => _allowed(path);
 
+  /// Opens a file in its usual program (a file Aura itself wrote).
+  Future<String> openPath(String path) => _openFile(path);
+
   bool _allowed(String path) {
     final p = File(path).absolute.path.toLowerCase();
     return _folders.any(

@@ -142,9 +142,27 @@ class _AuraStageState extends State<AuraStage>
     if (show) {
       _last = Duration.zero;
       _lastFrame = Duration.zero;
-      if (!_ticker.isActive) _ticker.start();
+      if (!_ticker.isActive && !_still) _ticker.start();
     } else {
       _ticker.stop();
+    }
+  }
+
+  /// Accessibility "less motion": the core stands still (a single frame).
+  bool _still = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (still == _still) return;
+    _still = still;
+    if (still) {
+      _ticker.stop();
+    } else if (_visible && !_ticker.isActive) {
+      _last = Duration.zero;
+      _lastFrame = Duration.zero;
+      _ticker.start();
     }
   }
 

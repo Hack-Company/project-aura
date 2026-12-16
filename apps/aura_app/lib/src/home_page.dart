@@ -9,7 +9,9 @@ import 'package:material_ui/material_ui.dart';
 import 'prism/aura_stage.dart';
 import 'prism/home_widgets.dart';
 import 'prism/look_palette.dart';
+import 'prism/panels.dart';
 import 'prism/widgets_page.dart';
+import 'adapters/app_lock.dart';
 import 'privacy_page.dart';
 import 'settings_page.dart';
 import 'services.dart';
@@ -76,25 +78,31 @@ class _HomePageState extends State<HomePage> {
     builder: (context, layout, _) {
       final shown = layout.shown(_specs, null);
       if (shown.isEmpty) return const SizedBox.shrink();
+      // Sized on the screen: cards about three quarters of the width (the
+      // next one peeks out) and a fifth of the height, so on any phone they
+      // stay whole, with their content scrolling inside.
+      final screen = MediaQuery.sizeOf(context);
+      final cardW = (screen.width * 0.72).clamp(200.0, 280.0);
+      final stripH = (screen.height * 0.2).clamp(130.0, 190.0);
       return SizedBox(
-        height: 170,
+        height: stripH,
         child: AnimatedBuilder(
           animation: widget.services.dashboard,
           // A Row, not a lazy list: at most a handful of widgets, and all of
           // them stay built (their timers and data keep running).
           builder: (context, _) => SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final w in shown)
                   SizedBox(
                     key: Key('home-widget-${w.id}'),
-                    width: 260,
+                    width: cardW,
                     child: Padding(
                       padding: const EdgeInsets.only(right: 12),
-                      child: SingleChildScrollView(
+                      child: PanelFit(
                         child: w.build(context, widget.services.dashboard, p),
                       ),
                     ),
@@ -157,8 +165,11 @@ class _HomePageState extends State<HomePage> {
           _followChat();
         }),
       )
+      ..add(_brain.guestChanges.listen((_) => setState(() {})))
       ..add(
         _brain.outputs.listen((o) {
+          // Urgent things for the wrist only: a guest may see the screen.
+          if (o.urgent && _brain.guestMode) return;
           if (_newTurn && !o.proactive) voiceTrace.mark('prima frase');
           setState(() => _addOutput(o));
           _followChat();
@@ -302,7 +313,17 @@ class _HomePageState extends State<HomePage> {
               body: Stack(
                 fit: StackFit.expand,
                 children: [
-                  AuraStage(
+                  // Screen readers hear what Aura is doing.
+                  Semantics(
+                    label: 'Aura',
+                    value: switch (_phase) {
+                      AuraPhase.listening => 'ti ascolta',
+                      AuraPhase.thinking => 'sta pensando',
+                      AuraPhase.speaking => 'sta parlando',
+                      _ => 'a riposo',
+                    },
+                    liveRegion: true,
+                    child: AuraStage(
                     look: look.$1,
                     hue: look.$2,
                     phase: _phase,
@@ -315,6 +336,7 @@ class _HomePageState extends State<HomePage> {
                             center: Offset(size.width / 2, size.height * 0.27),
                             scale: _min(size.height * 0.62, size.width * 0.95),
                           ),
+                  ),
                   ),
                   SafeArea(
                     child: wide
@@ -416,6 +438,16 @@ class _HomePageState extends State<HomePage> {
             letterSpacing: 4,
           ),
         ),
+        if (_brain.guestMode)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: ActionChip(
+              key: const Key('guest-chip'),
+              avatar: const Icon(Icons.person_outline, size: 16),
+              label: const Text('Modalità ospite · tocca per uscire'),
+              onPressed: () => setState(() => _brain.setGuestMode(false)),
+            ),
+          ),
         if (_phase == AuraPhase.listening && _partial.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 6),
@@ -478,12 +510,10 @@ class _HomePageState extends State<HomePage> {
                 wake: services.wake,
                 onLookChanged: services.setLook,
                 improver: services.improver,
+                adaptation: services.brain.adapt,
                 homeLink: services.homeLink,
                 idleReason: () => services.idleGate?.lastReason,
-                onConnectionsChanged:
-                    defaultTargetPlatform == TargetPlatform.windows
-                    ? services.restartSources
-                    : null,
+                onConnectionsChanged: kIsWeb ? null : services.restartSources,
               ),
             ),
           ),
@@ -492,16 +522,20 @@ class _HomePageState extends State<HomePage> {
         IconButton(
           key: const Key('privacy'),
           tooltip: 'I miei dati',
-          onPressed: () => Navigator.of(context)
-              .push(
-                MaterialPageRoute<void>(
-                  builder: (_) => PrivacyPage(
-                    store: services.memory,
-                    brain: services.brain,
-                  ),
+          onPressed: () async {
+            // "Proteggi la memoria": fingerprint, face or PIN first.
+            if (!await AppLock.instance.guardMemory(services.memory)) return;
+            if (!context.mounted) return;
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => PrivacyPage(
+                  store: services.memory,
+                  brain: services.brain,
                 ),
-              )
-              .then((_) => _brain.init()),
+              ),
+            );
+            await _brain.init();
+          },
           icon: const Icon(Icons.shield_outlined),
         ),
         const SizedBox(width: 8),

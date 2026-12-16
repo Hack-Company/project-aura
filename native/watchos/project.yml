@@ -1,0 +1,30 @@
+# Apple Watch app for Aura. Generated with XcodeGen (brew install xcodegen;
+# xcodegen) so no hand-edited Xcode project lives in the repo.
+name: AuraWatch
+options:
+  bundleIdPrefix: com.hackcompany
+  deploymentTarget:
+    watchOS: "10.0"
+targets:
+  AuraWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: AuraWatch
+        excludes: ["Faces/*"]
+      - path: AuraWatch/Faces
+        buildPhase: resources
+    info:
+      path: AuraWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Aura
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: com.hackcompany.auraApp
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hackcompany.auraApp.watchkitapp
+        MARKETING_VERSION: 0.9.3
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: 5.0
+        GENERATE_INFOPLIST_FILE: NO

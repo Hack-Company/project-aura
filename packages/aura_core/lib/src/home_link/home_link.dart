@@ -57,6 +57,14 @@ class LinkCipher {
     return LinkCipher._(key);
   }
 
+  /// The bridge room on the gateway: a hash of the key, so the gateway
+  /// can match phone and PC without being able to rebuild the key.
+  Future<String> room() async {
+    final bytes = await _key.extractBytes();
+    final h = await Sha256().hash([...utf8.encode('aura-link-room'), ...bytes]);
+    return base64Url.encode(h.bytes).replaceAll('=', '');
+  }
+
   Future<String> seal(Map<String, Object?> frame) async {
     final box = await _aes.encrypt(
       utf8.encode(
@@ -143,7 +151,12 @@ class HomeLinkHost {
     this.onPhoneTurn,
     this.recent,
     this.syncShared,
+    this.addresses,
   });
+
+  /// The PC's addresses (home network, Tailscale...), told to the phone at
+  /// every hello so it can find the PC again away from home.
+  final Future<List<String>> Function()? addresses;
 
   /// The PC's brain (the local model).
   final LlmClient Function() brain;
@@ -160,6 +173,26 @@ class HomeLinkHost {
   /// returns the newest of each.
   final Future<Map<String, String>> Function(Map<String, String> phone)?
   syncShared;
+
+  final _live = <(LinkChannel, LinkCipher)>{};
+
+  /// Phones connected right now.
+  int get phones => _live.length;
+
+  /// Sends a command to every connected phone (e.g. 'ring' = "find my
+  /// phone"); returns how many got it.
+  Future<int> push(String command) async {
+    var sent = 0;
+    for (final (ch, cipher) in _live.toList()) {
+      try {
+        ch.send(await cipher.seal({'t': 'cmd', 'cmd': command}));
+        sent++;
+      } catch (_) {
+        _live.remove((ch, cipher));
+      }
+    }
+    return sent;
+  }
 
   /// Serves one phone connection until it closes. Frames not sealed with
   /// [cipher] (a stranger on the network) close the connection.
@@ -179,7 +212,14 @@ class HomeLinkHost {
         }
         switch (f['t']) {
           case 'hello':
-            ch.send(await cipher.seal({'t': 'hello', 'name': name}));
+            _live.add((ch, cipher));
+            ch.send(
+              await cipher.seal({
+                't': 'hello',
+                'name': name,
+                if (addresses != null) 'addrs': await addresses!(),
+              }),
+            );
           case 'tool_result':
             pending.remove('${f['call']}')?.complete('${f['out']}');
           case 'recent':
@@ -189,10 +229,15 @@ class HomeLinkHost {
                 't': 'recent',
                 'id': f['id'],
                 'turns': [
-                  for (final t in turns.length > 10
-                      ? turns.sublist(turns.length - 10)
-                      : turns)
-                    {'r': t.role.name, 'x': t.text, 'at': t.at.toIso8601String()},
+                  for (final t
+                      in turns.length > 10
+                          ? turns.sublist(turns.length - 10)
+                          : turns)
+                    {
+                      'r': t.role.name,
+                      'x': t.text,
+                      'at': t.at.toIso8601String(),
+                    },
                 ],
               }),
             );
@@ -258,12 +303,16 @@ class HomeLinkHost {
       },
     );
     await done.future;
+    _live.remove((ch, cipher));
   }
 }
 
 /// Phone side: an [LlmClient] that thinks with the PC at home.
 class HomeLinkClient implements LlmClient {
-  HomeLinkClient({required this.connect, required this.code});
+  HomeLinkClient({required this.connect, required this.code, this.onAddresses});
+
+  /// The PC's addresses, as it told them at the last hello.
+  final void Function(List<String> addrs)? onAddresses;
 
   /// Opens a channel to the PC, or throws if it is not reachable.
   final Future<LinkChannel> Function() connect;
@@ -276,6 +325,10 @@ class HomeLinkClient implements LlmClient {
   LinkChannel? _ch;
   Stream<Map<String, Object?>>? _frames;
   int _ids = 0;
+  final _commands = StreamController<String>.broadcast();
+
+  /// Commands the PC sends while connected (e.g. 'ring').
+  Stream<String> get commands => _commands.stream;
 
   /// Name of the PC once connected, for the settings.
   String? pcName;
@@ -304,14 +357,24 @@ class HomeLinkClient implements LlmClient {
     final hello = stream.firstWhere((f) => f['t'] == 'hello');
     next.send(await cipher.seal({'t': 'hello'}));
     try {
-      pcName = '${(await hello.timeout(const Duration(seconds: 4)))['name']}';
+      final h = await hello.timeout(const Duration(seconds: 4));
+      pcName = '${h['name']}';
+      if (h['addrs'] case final List<Object?> a) {
+        onAddresses?.call([for (final x in a) '$x']);
+      }
     } catch (_) {
       await next.close();
       throw StateError('il PC non risponde (codice di abbinamento diverso?)');
     }
     _ch = next;
     _frames = stream;
-    stream.listen(null, onDone: _drop, onError: (Object _) => _drop());
+    stream.listen(
+      (f) {
+        if (f['t'] == 'cmd') _commands.add('${f['cmd']}');
+      },
+      onDone: _drop,
+      onError: (Object _) => _drop(),
+    );
     return (next, stream);
   }
 
@@ -417,4 +480,58 @@ class HomeLinkClient implements LlmClient {
       await sub.cancel();
     }
   }
+}
+
+/// PC side of the gateway bridge: one socket to the gateway carries one
+/// phone at a time. The gateway says when a phone joins ("\u0000open")
+/// and leaves ("\u0000close"); in between, every frame belongs to that
+/// phone's session, served like a phone on the home network.
+class RelaySessions {
+  RelaySessions(this.host, this.cipher);
+  final HomeLinkHost host;
+  final LinkCipher cipher;
+  _RelaySession? _current;
+
+  /// Serves [gateway] until it closes.
+  Future<void> run(LinkChannel gateway) async {
+    await for (final m in gateway.incoming) {
+      if (m == '\u0000open') {
+        _current?.end();
+        final s = _current = _RelaySession(gateway);
+        unawaited(host.serve(s, cipher));
+      } else if (m == '\u0000close') {
+        _current?.end();
+        _current = null;
+      } else {
+        _current?.frames.add(m);
+      }
+    }
+    _current?.end();
+    _current = null;
+  }
+}
+
+class _RelaySession implements LinkChannel {
+  _RelaySession(this._gateway);
+  final LinkChannel _gateway;
+  final frames = StreamController<String>();
+  bool _open = true;
+
+  @override
+  Stream<String> get incoming => frames.stream;
+
+  @override
+  void send(String frame) {
+    if (_open) _gateway.send(frame);
+  }
+
+  void end() {
+    if (!_open) return;
+    _open = false;
+    unawaited(frames.close());
+  }
+
+  /// A stranger's frame closes only this session, never the PC's socket.
+  @override
+  Future<void> close() async => end();
 }

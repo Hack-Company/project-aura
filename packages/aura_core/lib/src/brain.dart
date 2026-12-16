@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'dates.dart';
+import 'improve/adaptation.dart';
 import 'improve/experience.dart';
 import 'improve/route_learner.dart';
 import 'improve/self_improver.dart';
@@ -18,6 +19,11 @@ import 'redactor.dart';
 import 'features/context_reminders.dart';
 import 'features/diary.dart';
 import 'features/life.dart';
+import 'features/deadlines.dart';
+import 'features/cooking.dart';
+import 'features/group_digest.dart';
+import 'features/planner.dart';
+import 'features/travel.dart';
 import 'reminders.dart';
 import 'router.dart';
 import 'sentence_chunker.dart';
@@ -25,10 +31,14 @@ import 'trace.dart';
 
 /// Something Aura says or shows, for the UI and the watch.
 class AuraOutput {
-  const AuraOutput(this.text, this.channel, {this.proactive = false});
+  const AuraOutput(this.text, this.channel,
+      {this.proactive = false, this.urgent = false});
   final String text;
   final OutputChannel channel;
   final bool proactive;
+
+  /// Urgent alert: a strong tap on the wrist, even when Aura stays quiet.
+  final bool urgent;
 }
 
 class AuraBrain {
@@ -143,6 +153,141 @@ class AuraBrain {
     _setPhase(AuraPhase.idle);
   }
 
+  /// A written answer, not spoken (browser extension): Aura's character,
+  /// the page as material, no actions. Shown in the chat afterwards.
+  Future<String> answerInWriting(String question,
+      {String page = '', ModelTier tier = ModelTier.fast}) async {
+    final material = page.length > 12000 ? page.substring(0, 12000) : page;
+    final req = LlmRequest(
+      system: persona.systemPrompt(state,
+          context: guestMode ? '' : _cloudContext()),
+      turns: [Turn(TurnRole.user, question, at: clock.now())],
+      tier: tier,
+      maxTokens: 700,
+      notes: [
+        'risposta scritta in una finestra del browser: puoi usare elenchi '
+            'brevi, resta sintetica',
+        if (material.isNotEmpty)
+          'materiale dalla pagina aperta (usalo, non inventare): $material',
+      ].join('. '),
+    );
+    final out = await llm.stream(req).map((d) => d.text).join();
+    final answer = out.trim();
+    if (answer.isNotEmpty && !guestMode) absorb('(dal browser) $question', answer);
+    return answer;
+  }
+
+  /// A short answer the user could send to [text] from [from], written as
+  /// the user (not as Aura): shown on the watch with "Invia" / "Cambia".
+  Future<String> suggestReply(String from, String text) async {
+    const fallback = 'Ora non posso, ti scrivo dopo!';
+    final style = adapt?.style.notes().join('; ') ?? '';
+    final req = LlmRequest(
+      system:
+          'Scrivi tu, al posto dell\'utente, la risposta a un messaggio '
+          'ricevuto. Una sola frase breve (massimo 15 parole), in italiano, '
+          'naturale e cordiale, senza virgolette e senza spiegazioni. Non '
+          'prendere impegni precisi (orari, soldi) che l\'utente non ha '
+          'detto: in quel caso rispondi che ci sente dopo.'
+          '${style.isEmpty ? '' : ' Tono dell\'utente: $style.'}',
+      turns: [Turn(TurnRole.user, 'Da $from: $text', at: clock.now())],
+      tier: ModelTier.fast,
+      maxTokens: 60,
+      toolsDisabled: true,
+    );
+    try {
+      final out = await llm
+          .stream(req)
+          .map((d) => d.text)
+          .join()
+          .timeout(const Duration(seconds: 25));
+      return cleanReply(out) ?? fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  /// First usable line of a model's suggested reply, or null.
+  static String? cleanReply(String raw) {
+    var t = raw
+        .replaceAll(RegExp(r'<think>[\s\S]*?</think>'), '')
+        .split('\n')
+        .map((l) => l.trim())
+        .firstWhere((l) => l.isNotEmpty, orElse: () => '');
+    t = t.replaceAll(
+      RegExp(r'^(risposta|reply)\s*:\s*', caseSensitive: false),
+      '',
+    );
+    t = t.replaceAll(RegExp(r"""^["“«']+|["”»']+$"""), '').trim();
+    if (t.isEmpty) return null;
+    if (t.length > 160) t = '${t.substring(0, 157).trimRight()}...';
+    return t;
+  }
+
+  /// Learning while talking: style, lessons, corrections (see
+  /// [Adaptation]).
+  late final Adaptation? adapt =
+      memory == null ? null : Adaptation(memory!, now: clock.now);
+  List<Learned> _justLearned = const [];
+
+  /// Briefing hours follow when the user is really up (see
+  /// [Adaptation.morningHour]); off keeps the fixed hours.
+  bool learnHours = true;
+  int _spokenNow = 0;
+  DateTime _decayedAt = DateTime(2000);
+
+  late final List<AuraTool> _learnTools = [
+    FunctionTool(
+      name: 'cosa_hai_imparato',
+      description: 'Dice cosa Aura ha imparato sull\'utente e sul suo modo '
+          'di rispondere ("cosa hai imparato?", "come ti sei adattata?").',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) async {
+        await adapt?.load();
+        return adapt?.describe() ?? 'niente';
+      },
+    ),
+    FunctionTool(
+      name: 'dimentica_lezioni',
+      description: 'Cancella quello che Aura ha imparato sullo stile e le '
+          'regole ("torna come prima", "dimentica le regole che ti ho dato").',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) async {
+        await adapt?.load();
+        adapt?.lessons.clear();
+        await adapt?.resetStyle();
+        return 'fatto: stile e regole imparate cancellati';
+      },
+    ),
+  ];
+
+  /// Earbud double tap: while Aura talks she goes quiet (without starting
+  /// to listen); otherwise she says her last answer again.
+  Future<void> silenceOrRepeat() async {
+    if (_current == AuraPhase.speaking || _current == AuraPhase.thinking) {
+      await interrupt();
+      return;
+    }
+    if (_current != AuraPhase.idle) return;
+    final last = _history.lastWhere(
+      (t) => t.role == TurnRole.aura && t.text.trim().isNotEmpty,
+      orElse: () => const Turn(TurnRole.aura, ''),
+    );
+    final gen = ++_generation;
+    if (last.text.isEmpty) {
+      await _speakSentence('Non ho ancora detto niente da ripetere.', gen);
+    } else {
+      // Spoken again sentence by sentence, so a new tap can cut it short.
+      for (final s in last.text.split(RegExp(r'(?<=[.!?])\s+'))) {
+        if (gen != _generation) break;
+        if (s.trim().isNotEmpty) await _speakSentence(s.trim(), gen);
+      }
+    }
+    if (gen == _generation && _current == AuraPhase.speaking) {
+      _setPhase(AuraPhase.idle);
+    }
+  }
+
   /// True when the last utterance was judged background audio (TV, other
   /// people) and left unanswered: the conversation should stop listening.
   bool lastIgnored = false;
@@ -154,12 +299,44 @@ class AuraBrain {
   Future<void> handleUtterance(String text, {bool overheard = false}) async {
     final input = text.trim();
     if (input.isEmpty) return;
+    // Family: whose voice this is (null = the user; typed text too).
+    final who = takeSpeaker?.call();
+    if (who != speaker) await setSpeaker(who);
+    // Talked over a long answer: a hint that it was too long.
+    final cutOff = _current == AuraPhase.speaking && _spokenNow >= 2;
     await interrupt();
     lastIgnored = false;
     _overheard = overheard;
     final gen = _generation;
+    final prevAnswer = _history.isNotEmpty && _history.last.role == TurnRole.aura
+        ? _history.last
+        : null;
+    final prevQuestion = prevAnswer == null
+        ? null
+        : _history.lastWhere((t) => t.role == TurnRole.user,
+            orElse: () => const Turn(TurnRole.user, ''));
     _history.add(Turn(TurnRole.user, input, at: clock.now()));
     onUserText?.call(input);
+    // Every sentence is also feedback: style, corrections, rules, praise.
+    _justLearned = const [];
+    if (!guestMode && !overheard && speaker == null) {
+      try {
+        await adapt?.noteActivity(clock.now());
+        _justLearned = await adapt?.observe(input,
+                prevQuestion: prevQuestion?.text,
+                prevAnswer: prevAnswer?.text,
+                cutOff: cutOff) ??
+            const [];
+      } catch (_) {}
+    }
+
+    // Cooking: "avanti", "ripeti"... answered at once, no model.
+    final cooking = await this.cooking.handle(input);
+    if (cooking != null) {
+      await _say(cooking, gen);
+      if (gen == _generation) _setPhase(AuraPhase.idle);
+      return;
+    }
 
     if (translateTo != null) {
       await _translate(input, gen);
@@ -297,7 +474,7 @@ class AuraBrain {
   Turn? _learnedUpTo;
 
   void _scheduleLearning() {
-    if (!autoLearn || memory == null) return;
+    if (!autoLearn || memory == null || guestMode) return;
     _learnTimer?.cancel();
     _learnTimer = Timer(learnDelay, () => unawaited(learn()));
   }
@@ -361,6 +538,64 @@ class AuraBrain {
     return f;
   }
 
+  /// Guest mode: someone else is using Aura (or listening). Nothing
+  /// personal is said or used, nothing is learned, and alerts wait; urgent
+  /// ones only tap the wrist. Turns itself off after [guestFor].
+  bool get guestMode {
+    final until = _guestUntil;
+    if (until == null) return false;
+    if (clock.now().isAfter(until)) {
+      _guestUntil = null;
+      _guestChanges.add(false);
+      return false;
+    }
+    return true;
+  }
+
+  DateTime? _guestUntil;
+  Duration guestFor = const Duration(hours: 4);
+  final _guestChanges = StreamController<bool>.broadcast();
+  Stream<bool> get guestChanges => _guestChanges.stream;
+
+  void setGuestMode(bool on) {
+    if (on == guestMode) return;
+    _guestUntil = on ? clock.now().add(guestFor) : null;
+    _guestChanges.add(on);
+    if (!on) _releaseHeldLater = true;
+  }
+
+  bool _releaseHeldLater = false;
+
+  /// Tools that read or change the user's personal life.
+  static final _personal = RegExp(
+    r'mail|agenda|calend|ricord|memoria|diario|spes|abbonament|messagg|'
+    r'whatsapp|telegram|chiam|contatt|nota|note|lista|abitudin|luogo|pacc|'
+    r'salute|file|document|appunt|cronolog|incontr|ricerca_memoria',
+  );
+
+  late final AuraTool _guestTool = FunctionTool(
+    name: 'modalita_ospite',
+    description: "Attiva o disattiva la modalità ospite: quando c'è "
+        "un'altra persona che usa Aura o ascolta (\"c'è un ospite\", "
+        '"modalità ospite", "puoi tornare normale"). In modalità ospite non '
+        "si dice né si usa nulla di personale dell'utente.",
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'attiva': {'type': 'boolean'},
+      },
+      'required': ['attiva'],
+    },
+    run: (input) async {
+      final on = input['attiva'] != false;
+      setGuestMode(on);
+      return on
+          ? "fatto: modalità ospite attiva per ${guestFor.inHours} ore. "
+              'Confermalo in una frase breve senza dettagli personali.'
+          : 'fatto: modalità ospite spenta. Confermalo in una frase breve.';
+    },
+  );
+
   /// Timers and reminders Aura says herself when due (see [tick]).
   late final Reminders? reminders =
       memory == null ? null : Reminders(memory!, clock: clock);
@@ -371,6 +606,183 @@ class AuraBrain {
       : (LifeKit(memory!, reminders!, now: clock.now)
         ..onDriving = (on) =>
             estimator.set(estimator.state.copyWith(driving: on)));
+
+  /// Travel mode: local time, currency and language abroad.
+  late final TravelKit? travel =
+      memory == null ? null : TravelKit(memory!, now: clock.now);
+
+  /// The app reports the device's time zone every few minutes; arriving
+  /// abroad (or back home) Aura says so once.
+  Future<void> travelUpdate(String zone, Duration offset) async {
+    final say = await travel?.update(zone, offset);
+    if (say == null) return;
+    await onSignal(ContextSignal(
+      kind: SignalKind.location,
+      at: clock.now(),
+      summary: say,
+      urgency: 0.6,
+    ));
+  }
+
+  /// The user's calendar between two times, as (start, end, title); set by
+  /// the app where a calendar is connected.
+  Future<List<(DateTime, DateTime, String)>> Function(DateTime, DateTime)?
+  busyIn;
+
+  late final List<AuraTool> _planTools = [
+    FunctionTool(
+      name: 'trova_buco',
+      description: 'Trova tempo libero nel calendario ("quando ho un buco di '
+          'un\'ora questa settimana?", "quando posso vedere Marco?").',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'minuti': {'type': 'integer', 'description': 'durata, default 60'},
+          'giorni': {'type': 'integer', 'description': 'quanti giorni, default 7'},
+          'weekend': {'type': 'boolean'},
+        },
+      },
+      run: (i) async {
+        final get = busyIn;
+        if (get == null) {
+          return 'calendario non collegato (Impostazioni › Collegamenti)';
+        }
+        final now = clock.now();
+        final days = (i['giorni'] as num?)?.toInt() ?? 7;
+        List<(DateTime, DateTime, String)> busy;
+        try {
+          busy = await get(now, now.add(Duration(days: days + 1)));
+        } catch (e) {
+          return 'calendario non disponibile: ${'$e'.split('\n').first}';
+        }
+        final slots = FreeSlots.find(
+          [for (final (s, e, _) in busy) (s, e)],
+          from: now,
+          days: days,
+          minutes: (i['minuti'] as num?)?.toInt() ?? 60,
+          weekends: i['weekend'] == true,
+          max: 4,
+        );
+        if (slots.isEmpty) return 'nessun buco libero abbastanza lungo';
+        return 'liberi: ${slots.map(FreeSlots.spoken).join('; ')}';
+      },
+    ),
+    FunctionTool(
+      name: 'pianifica_giornata',
+      description: 'Prepara un piano della giornata (oggi o domani) con '
+          'impegni, promemoria, cose da fare e tempo libero ("organizzami la '
+          'giornata", "come mi conviene organizzare domani?").',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'giorno': {
+            'type': 'string',
+            'enum': ['oggi', 'domani'],
+          },
+        },
+      },
+      run: (i) async {
+        final now = clock.now();
+        final tomorrow = i['giorno'] == 'domani';
+        final day = DateTime(now.year, now.month, now.day + (tomorrow ? 1 : 0));
+        final from = tomorrow ? day.add(const Duration(hours: 7)) : now;
+        final to = day.add(const Duration(hours: 23));
+        String hm(DateTime t) =>
+            '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+        var events = const <(DateTime, DateTime, String)>[];
+        try {
+          events = await busyIn?.call(from, to) ?? events;
+        } catch (_) {}
+        final pending = await reminders?.pending();
+        final todo = [
+          for (final r in pending ?? const <({String key, DateTime at, String text, bool timer})>[])
+            if (!r.timer && r.at.isAfter(from) && r.at.isBefore(to))
+              '${hm(r.at)} ${r.text}',
+        ];
+        final shop = await life?.listItems('spesa') ?? const <String>[];
+        final habits = await life?.habitsToday() ?? '';
+        final free = FreeSlots.find(
+          [for (final (s, e, _) in events) (s, e)],
+          from: from,
+          days: 1,
+          minutes: 30,
+          dayStart: 8,
+          dayEnd: 21,
+          weekends: true,
+          max: 4,
+        );
+        return [
+          'impegni: ${events.isEmpty ? 'nessuno' : events.map((e) => '${hm(e.$1)}-${hm(e.$2)} ${e.$3}').join('; ')}',
+          'promemoria: ${todo.isEmpty ? 'nessuno' : todo.join('; ')}',
+          if (shop.isNotEmpty) 'lista della spesa: ${shop.join(', ')}',
+          if (habits.isNotEmpty) 'abitudini: $habits',
+          'tempo libero: ${free.isEmpty ? 'poco' : free.map(FreeSlots.spoken).join('; ')}',
+          'Proponi un piano a orari breve (massimo 5 punti), mettendo le '
+              'cose da fare nei buchi liberi; non inventare impegni',
+        ].join('\n');
+      },
+    ),
+  ];
+
+  /// Hands-free cooking: steps on command, timers from the steps.
+  late final CookingMode cooking = CookingMode(
+    startTimer: (minutes, label) async => reminders?.add(
+      clock.now().add(Duration(minutes: minutes)),
+      label,
+      timer: true,
+    ),
+  );
+
+  /// Group chats seen in notifications (Android), for summaries.
+  late final GroupDigest? groups = memory == null
+      ? null
+      : GroupDigest(memory!, now: clock.now);
+
+  /// Every action the model may use now (fewer in guest mode).
+  List<AuraTool> get availableTools => [
+    _guestTool,
+    _explainTool,
+    if (guestMode || speaker != null) ...[
+      for (final t in [...tools, ...?reminders?.tools])
+        if (!_personal.hasMatch(t.name)) t,
+      // A family member keeps their own memories, lists and recipes.
+      if (!guestMode && memory != null) _rememberTool,
+      if (!guestMode) ...?life?.tools.where((t) => t.name.startsWith('lista')),
+      if (!guestMode) cooking.tool,
+    ],
+    if (!guestMode && speaker == null) ...[
+      ...tools,
+      if (memory != null) _rememberTool,
+      if (memory != null) _noteTool,
+      if (memory != null) _weekTool,
+      if (memory != null) ..._learnTools,
+      ...?reminders?.tools,
+      ...?life?.tools,
+      ...?diary?.tools,
+      ...?travel?.tools,
+      ...?groups?.tools,
+      ..._planTools,
+      cooking.tool,
+    ],
+  ];
+
+  /// Deadlines found in new email become reminders.
+  late final DeadlineFinder? deadlines = memory == null
+      ? null
+      : DeadlineFinder(memory!, reminders!, now: clock.now);
+
+  /// The app passes each new email here; a deadline is noted and said.
+  Future<void> emailArrived(String from, String subject, String text) async {
+    if (guestMode) return;
+    final say = await deadlines?.fromEmail(from, subject, text);
+    if (say == null) return;
+    await onSignal(ContextSignal(
+      kind: SignalKind.email,
+      at: clock.now(),
+      summary: say,
+      urgency: 0.55,
+    ));
+  }
 
   /// The voice diary, summarized in the evening.
   late final Diary? diary =
@@ -454,6 +866,63 @@ class AuraBrain {
 
   /// The evening summary with what is really pending: reminders still to
   /// come, the notes, tomorrow's calendar.
+  /// Sunday evening: the whole week in a few sentences. Off in settings.
+  bool weeklySummary = true;
+
+  static const weekTask =
+      'È domenica sera. Fai all\'utente il riepilogo della settimana: come '
+      'è andata (dal diario), spese, abitudini, cosa lo aspetta la '
+      'settimana prossima. Tono caldo e breve, massimo 4 frasi, niente '
+      'elenchi.';
+
+  Future<String> _week(String task) async {
+    final parts = <String>[];
+    final now = clock.now();
+    try {
+      final d = await diary?.recent(days: 7) ?? const [];
+      if (d.isNotEmpty) {
+        parts.add('diario della settimana: '
+            '${d.map((e) => e.$2.replaceAll('\n', ' ')).join(' | ')}');
+      }
+      parts.addAll(await life?.weekFacts() ?? const []);
+    } catch (_) {}
+    final pending = await reminders?.pending();
+    final end = now.add(const Duration(days: 7));
+    final soon = [
+      for (final r in pending ?? const <({String key, DateTime at, String text, bool timer})>[])
+        if (!r.timer && r.at.isBefore(end)) r.text,
+    ];
+    if (soon.isNotEmpty) {
+      parts.add('promemoria della settimana prossima: ${soon.join('; ')}');
+    }
+    for (final t in tools) {
+      if (t.name != 'agenda') continue;
+      try {
+        final a = (await t.run({'quando': 'settimana'})
+                .timeout(const Duration(seconds: 15)))
+            .trim();
+        if (a.isNotEmpty && !a.contains('non disponibil')) {
+          parts.add('agenda: $a');
+        }
+      } catch (_) {}
+    }
+    return parts.isEmpty
+        ? '$task\nNon ho dati sulla settimana: dillo in una frase.'
+        : '$task\nDati veri da usare (non inventare altro): '
+            '${parts.join('. ')}';
+  }
+
+  late final AuraTool _weekTool = FunctionTool(
+    name: 'riepilogo_settimana',
+    description: 'Dati per il riepilogo della settimana (diario, spese, '
+        'abitudini, cosa arriva): "com\'è andata la settimana?".',
+    inputSchema: const {'type': 'object', 'properties': {}},
+    run: (_) async {
+      final t = await _week('');
+      return t.trim().isEmpty ? 'nessun dato sulla settimana' : t.trim();
+    },
+  );
+
   Future<String> _evening(String task) async {
     final parts = <String>[];
     final now = clock.now();
@@ -503,6 +972,7 @@ class AuraBrain {
     if (!briefings || mem == null) return;
     final now = clock.now();
     final day = now.toIso8601String().substring(0, 10);
+    final sunday = now.weekday == DateTime.sunday && weeklySummary;
     for (final (kind, hour, task) in [
       (
         'mattina',
@@ -519,21 +989,51 @@ class AuraBrain {
       ),
     ]) {
       if (now.hour != hour) continue;
-      final key = 'briefing:$kind';
+      // On Sundays the evening summary covers the whole week.
+      final weekly = kind == 'sera' && sunday;
+      final key = weekly ? 'briefing:settimana' : 'briefing:$kind';
       if (await mem.recall(key) == day) continue;
       if (_current != AuraPhase.idle ||
           state.channel == OutputChannel.silent) {
         continue; // retried at the next tick within the hour
       }
       await mem.remember(key, day);
-      await initiative(
-          kind == 'mattina' ? await _withFacts(task) : await _evening(task));
+      await initiative(kind == 'mattina'
+          ? await _withFacts(task)
+          : weekly
+              ? await _week(weekTask)
+              : await _evening(task));
     }
   }
 
   /// Call about every 30 s: says the timers and reminders that are due,
   /// and the morning and evening summaries.
   Future<void> tick() async {
+    if (_releaseHeldLater && !guestMode && _current == AuraPhase.idle) {
+      _releaseHeldLater = false;
+      if (_held.isNotEmpty) {
+        final held = _held.take(3).map((s) => s.summary).join('. ');
+        final more =
+            _held.length > 3 ? ' E altre ${_held.length - 3} cose.' : '';
+        _held.clear();
+        await _speakSentence('Mentre c\'era l\'ospite: $held.$more', _generation,
+            proactive: true);
+        if (_current == AuraPhase.speaking) _setPhase(AuraPhase.idle);
+      }
+    }
+    if (guestMode) return;
+    final now0 = clock.now();
+    if (adapt != null && now0.difference(_decayedAt).inHours >= 24) {
+      _decayedAt = now0;
+      try {
+        await adapt!.decay();
+        // Good morning and evening summary follow the user's real day.
+        if (learnHours) {
+          morningHour = adapt!.morningHour ?? morningHour;
+          eveningHour = adapt!.eveningHour ?? eveningHour;
+        }
+      } catch (_) {}
+    }
     await _maybeBriefing();
     final r = reminders;
     if (r == null) return;
@@ -567,6 +1067,24 @@ class AuraBrain {
   /// Facts the user asked Aura to remember. Stored only on the device.
   static const factPrefix = 'fact:';
 
+  /// Family profiles: who is talking now (null = the user). Each family
+  /// member has their own memories; the user's private things stay private.
+  String? speaker;
+
+  /// The voice recognizer says who spoke the phrase just heard (set by the
+  /// app where family voices are recorded).
+  String? Function()? takeSpeaker;
+
+  /// Where the current speaker's facts live.
+  String get _factKey => speaker == null
+      ? factPrefix
+      : 'fact@${speaker!.trim().toLowerCase()}:';
+
+  Future<void> setSpeaker(String? name) async {
+    speaker = name;
+    await _refreshFacts();
+  }
+
   /// Saves a durable fact about the user (from "ricordami" or noticed by
   /// the model during a conversation).
   Future<void> rememberFact(String fact) async {
@@ -576,7 +1094,7 @@ class AuraBrain {
     if (_facts.any((f) => f.toLowerCase() == fact.trim().toLowerCase())) return;
     final stamp =
         clock.now().microsecondsSinceEpoch.toString().padLeft(20, '0');
-    await mem.remember('$factPrefix$stamp-${_factSeq++}', fact.trim());
+    await mem.remember('$_factKey$stamp-${_factSeq++}', fact.trim());
     await _refreshFacts();
   }
 
@@ -764,6 +1282,8 @@ class AuraBrain {
         ...?reminders?.tools,
         ...?life?.tools,
         ...?diary?.tools,
+        ...?travel?.tools,
+        ..._planTools,
       ])
         t.name,
       if (memory != null) 'ricorda',
@@ -811,13 +1331,14 @@ class AuraBrain {
   /// "domani" keeps meaning the day after it was said.
   Future<List<(DateTime, String)>> _loadFactEntries() async {
     final all = await memory?.all() ?? const <String, String>{};
-    final keys = all.keys.where((k) => k.startsWith(factPrefix)).toList()
+    final prefix = _factKey;
+    final keys = all.keys.where((k) => k.startsWith(prefix)).toList()
       ..sort((a, b) => b.compareTo(a));
     return [
       for (final k in keys)
         (
           DateTime.fromMicrosecondsSinceEpoch(
-            int.tryParse(k.substring(factPrefix.length).split('-').first) ??
+            int.tryParse(k.substring(prefix.length).split('-').first) ??
                 0,
           ),
           all[k]!,
@@ -980,12 +1501,81 @@ class AuraBrain {
             name: t.name,
             description: t.description,
             inputSchema: t.inputSchema,
-            run: (input) {
+            run: (input) async {
               _used.add(t.name);
-              return t.run(input);
+              final out = await t.run(input);
+              if (t.name != 'spiega_scelta') {
+                _trace.add('${t.name}(${_short(input.toString(), 80)}) → '
+                    '${_short(out.startsWith(toolImagePrefix) ? '[foto]' : out, 120)}');
+              }
+              await _learnFromFailure(t.name, out);
+              return out;
             },
           ),
       ];
+
+  // --- Learning from mistakes, explaining choices -------------------------
+
+  /// What happened in this answer (actions and results) and in the one
+  /// before, for "perché hai fatto così?".
+  List<String> _trace = [];
+  List<String> _lastTrace = const [];
+  String _lastLessons = '', _lessonsNow = '';
+  String _lastQuestion = '';
+  final _failures = <String, int>{};
+
+  static String _short(String s, int n) {
+    final t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length > n ? '${t.substring(0, n)}…' : t;
+  }
+
+  static final _failed = RegExp(
+    r'^(non ci sono riuscit|non riuscit|non riesco|non disponibile|errore|'
+    r'non trovo|non funziona|non è collegat|non collegat|manca)',
+    caseSensitive: false,
+  );
+
+  /// The same action failing the same way twice becomes a lesson: next
+  /// time Aura says so at once or tries another way, instead of insisting.
+  Future<void> _learnFromFailure(String tool, String out) async {
+    if (!_failed.hasMatch(out.trim()) || guestMode) return;
+    final reason = _short(out, 90);
+    final key = '$tool|$reason';
+    final n = _failures[key] = (_failures[key] ?? 0) + 1;
+    if (n != 2) return;
+    final q = _history.lastWhere(
+      (t) => t.role == TurnRole.user,
+      orElse: () => const Turn(TurnRole.user, ''),
+    ).text;
+    try {
+      await adapt?.learnLesson(
+        q.isEmpty ? tool : q,
+        'lo strumento $tool di solito non riesce ("$reason"): dillo subito '
+        'all\'utente e proponi un\'alternativa invece di riprovare uguale',
+      );
+    } catch (_) {}
+  }
+
+  late final AuraTool _explainTool = FunctionTool(
+    name: 'spiega_scelta',
+    description: 'Spiega perché Aura ha risposto o agito così nella '
+        'risposta precedente ("perché hai fatto così?", "come hai deciso?", '
+        '"perché mi hai detto questo?"): azioni usate, risultati e regole '
+        'imparate che ha seguito.',
+    inputSchema: const {'type': 'object', 'properties': {}},
+    run: (_) async {
+      if (_lastTrace.isEmpty && _lastLessons.isEmpty) {
+        return 'nella risposta precedente non ho usato azioni né regole '
+            'particolari: ho risposto con quello che so';
+      }
+      return [
+        if (_lastQuestion.isNotEmpty) 'richiesta: "$_lastQuestion"',
+        if (_lastTrace.isNotEmpty) 'azioni: ${_lastTrace.join('; ')}',
+        if (_lastLessons.isNotEmpty) 'regole imparate seguite: $_lastLessons',
+        'Spiegalo in 2-3 frasi semplici, senza nomi tecnici degli strumenti',
+      ].join('\n');
+    },
+  );
 
   List<String> _preferred() {
     final q = _history.isEmpty ? '' : _history.last.text;
@@ -998,20 +1588,14 @@ class AuraBrain {
           int? maxTokens,
           bool toolsDisabled = false}) =>
       LlmRequest(
-        system: persona.systemPrompt(state, context: _cloudContext()),
+        system: persona.systemPrompt(state,
+            context: guestMode ? '' : _cloudContext()),
         turns: turns,
         tier: tier,
         maxTokens: maxTokens ??
             (state.cognitiveLoad > 0.7 || night ? 120 : 300),
         notes: _notes(),
-        tools: _recorded([
-          ...tools,
-          if (memory != null) _rememberTool,
-          if (memory != null) _noteTool,
-          ...?reminders?.tools,
-          ...?life?.tools,
-          ...?diary?.tools,
-        ]),
+        tools: _recorded(availableTools),
         toolsDisabled: toolsDisabled,
         preferredTools: toolsDisabled ? const [] : _preferred(),
       );
@@ -1020,6 +1604,15 @@ class AuraBrain {
     _setPhase(AuraPhase.thinking);
     await _refreshLearned();
     _used.clear();
+    // The answer before this one, for "perché hai fatto così?".
+    if (_trace.isNotEmpty || _lessonsNow.isNotEmpty) {
+      _lastTrace = _trace;
+      _lastLessons = _lessonsNow;
+      final users = _history.where((t) => t.role == TurnRole.user).toList();
+      _lastQuestion = users.length >= 2 ? users[users.length - 2].text : '';
+    }
+    _trace = [];
+    _lessonsNow = '';
     final started = clock.now();
     int? firstMs;
     final turns = task != null
@@ -1080,7 +1673,7 @@ class AuraBrain {
               ? initiativeSentences
               : night
                   ? 3
-                  : maxSentences;
+                  : (adapt?.style.maxSentences ?? maxSentences);
       final talk = driving
           ? const Duration(seconds: 12)
           : task != null
@@ -1089,6 +1682,7 @@ class AuraBrain {
                   ? const Duration(seconds: 25)
                   : maxTalk;
       var spoken = 0;
+      _spokenNow = 0;
       DateTime? talkStart;
       try {
         while (gen == _generation) {
@@ -1105,6 +1699,7 @@ class AuraBrain {
             final sentence = queue.removeAt(0);
             talkStart ??= clock.now();
             spoken++;
+            _spokenNow = spoken;
             full.write(full.isEmpty ? sentence : ' $sentence');
             await _speakSentence(sentence, gen);
             continue;
@@ -1172,7 +1767,7 @@ class AuraBrain {
   /// Plus up to 5 remembered facts, redacted.
   String _cloudContext() {
     final cutoff = clock.now().subtract(const Duration(minutes: 30));
-    final signals = _recent
+    final signals = (speaker != null ? const <ContextSignal>[] : _recent)
         .where((s) =>
             s.sensitivity != Sensitivity.high &&
             s.at.isAfter(cutoff) &&
@@ -1188,7 +1783,8 @@ class AuraBrain {
         '(${now.toIso8601String().substring(0, 16)})';
     final remembered = facts.isEmpty
         ? null
-        : 'Cose che sai dell\'utente (usale quando servono): '
+        : 'Cose che sai ${speaker == null ? 'dell\'utente' : 'di ${speaker!}'} '
+            '(usale quando servono): '
             '${facts.join('; ')}';
     final avoided = _avoided.isEmpty
         ? null
@@ -1238,6 +1834,43 @@ class AuraBrain {
     final q = _history.isEmpty ? '' : _history.last.text.toLowerCase();
     final now = clock.now();
     final parts = <String>[];
+    final learned =
+        guestMode || speaker != null ? '' : (adapt?.notesFor(q) ?? '');
+    if (learned.isNotEmpty) parts.add(learned);
+    _lessonsNow = learned;
+    // Several things in one sentence: all of them, in order.
+    if (RegExp(r'\b(e poi|poi|dopo|quindi|infine|e anche)\b').hasMatch(q) &&
+        q.split(RegExp(r'\s+')).length >= 6) {
+      parts.add('se la richiesta contiene più azioni, falle tutte una dopo '
+          'l\'altra nell\'ordine detto (usa gli strumenti uno alla volta), '
+          'poi conferma in una frase sola cosa hai fatto');
+    }
+    if (_justLearned.any((l) => l.kind == 'style' || l.kind == 'lesson')) {
+      parts.add('hai appena imparato qualcosa dall\'utente '
+          '(${_justLearned.map((l) => l.detail).join(', ')}): confermalo in '
+          'mezza frase e applicalo da subito');
+    } else if (_justLearned.any((l) => l.kind == 'correction')) {
+      parts.add("l'utente ti ha appena corretta: riconoscilo in poche parole "
+          'senza scuse lunghe e rispondi bene');
+    }
+    if (speaker != null && !guestMode) {
+      parts.add(
+        'sta parlando ${speaker!}, un familiare dell\'utente (riconosciuto '
+        'dalla voce): chiamalo per nome, usa i suoi ricordi e non rivelare '
+        'nulla di privato dell\'utente (email, messaggi, agenda, spese, '
+        'salute)',
+      );
+    }
+    final away = guestMode ? '' : (travel?.notes() ?? '');
+    if (away.isNotEmpty) parts.add(away);
+    if (guestMode) {
+      parts.add(
+        "modalità ospite: c'è un'altra persona. Non rivelare nulla di "
+        "personale dell'utente (agenda, email, messaggi, ricordi, spese, "
+        'salute, luoghi, persone). Se te lo chiedono, rispondi che in '
+        'modalità ospite non puoi',
+      );
+    }
     if (_overheard) {
       parts.add(
         'questa frase è arrivata dal microfono rimasto aperto dopo la tua '
@@ -1296,12 +1929,13 @@ class AuraBrain {
   }
 
   Future<void> _speakSentence(String sentence, int gen,
-      {bool proactive = false}) async {
+      {bool proactive = false, bool urgent = false}) async {
     if (gen != _generation) return;
     // A topic the user asked to drop: the sentence is left out.
     if (_mentionsAvoided(sentence)) return;
     final channel = state.channel;
-    _outputs.add(AuraOutput(sentence, channel, proactive: proactive));
+    _outputs.add(
+        AuraOutput(sentence, channel, proactive: proactive, urgent: urgent));
     if (channel == OutputChannel.silent) return;
     _setPhase(AuraPhase.speaking);
     await tts.speak(sentence, channel: channel);
@@ -1343,28 +1977,46 @@ class AuraBrain {
     }
     final decision = policy.evaluate(signal, state,
         lastIntervention: _lastIntervention, now: clock.now());
+    final urgent = signal.urgency >= 0.9;
+    if (guestMode) {
+      // Nothing personal out loud while a guest is here.
+      _held.add(signal);
+      if (urgent) _wristTap(signal);
+      return InterventionDecision(
+          InterventionAction.hold, signal.urgency, 'ospite');
+    }
     switch (decision.action) {
       case InterventionAction.speak:
         _lastIntervention = clock.now();
         if (_current == AuraPhase.idle) {
-          await _speakSentence(signal.summary, _generation, proactive: true);
+          await _speakSentence(signal.summary, _generation,
+              proactive: true, urgent: urgent);
           if (_current == AuraPhase.speaking) _setPhase(AuraPhase.idle);
         } else {
           _held.add(signal);
+          if (urgent) _wristTap(signal);
         }
       case InterventionAction.nudge:
         _lastIntervention = clock.now();
-        _outputs.add(
-            AuraOutput(signal.summary, OutputChannel.silent, proactive: true));
+        _outputs.add(AuraOutput(signal.summary, OutputChannel.silent,
+            proactive: true, urgent: urgent));
       case InterventionAction.hold:
         _held.add(signal);
+        // Busy, driving or in a call: an urgent thing still reaches the
+        // wrist, silently. Never while asleep.
+        if (urgent && !state.sleeping) _wristTap(signal);
       case InterventionAction.drop:
         break;
     }
     return decision;
   }
 
+  void _wristTap(ContextSignal signal) => _outputs.add(AuraOutput(
+      signal.summary, OutputChannel.silent,
+      proactive: true, urgent: true));
+
   Future<void> dispose() async {
+    await _guestChanges.close();
     await _phase.close();
     await _outputs.close();
   }

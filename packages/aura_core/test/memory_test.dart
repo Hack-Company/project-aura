@@ -19,7 +19,13 @@ void main() {
     await brain.handleUtterance('Ricordati che sono allergico alle noci');
     expect(llm.lastRequest, isNull);
     expect(tts.spoken.last.$1, 'Fatto, me lo ricordo.');
-    expect((await store.all()).values.single, 'sono allergico alle noci');
+    expect(
+      (await store.all()).entries
+          .where((e) => e.key.startsWith(AuraBrain.factPrefix))
+          .single
+          .value,
+      'sono allergico alle noci',
+    );
 
     await brain.handleUtterance('cosa sai di me?');
     expect(tts.spoken.last.$1, 'Ricordo che: sono allergico alle noci.');

@@ -143,11 +143,25 @@ class SpeechModel {
     approxMb: 6200,
   );
 
+  /// The 9B in a lighter build (3-bit, about 3,8 GB instead of 6): between
+  /// the 4B and the 9B, for 4 GB cards with 16 GB of RAM. More of it fits
+  /// on the card, it takes about 2 GB less RAM and answers faster than the
+  /// full 9B, reasoning better than the 4B.
+  static const offlineBrainPc9bLite = SpeechModel(
+    id: 'qwen3.5-9b-iq3xxs',
+    title: 'Cervello PC (9B leggero)',
+    url:
+        'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/'
+        'Qwen3.5-9B-UD-IQ3_XXS.gguf',
+    files: ['model.gguf'],
+    approxMb: 3850,
+  );
+
   /// The eyes of a Qwen3.5 PC brain (its vision projector, Apache 2.0): with
   /// it the on-device model reads screenshots. One per brain size.
   static SpeechModel? visionFor(SpeechModel brain) => switch (brain.id) {
     'qwen3.5-4b-q4km' => visionPc4b,
-    'qwen3.5-9b-q4km' => visionPc9b,
+    'qwen3.5-9b-q4km' || 'qwen3.5-9b-iq3xxs' => visionPc9b,
     _ => null,
   };
 

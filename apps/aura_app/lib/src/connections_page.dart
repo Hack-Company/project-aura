@@ -5,6 +5,7 @@ import 'adapters/connections.dart';
 import 'adapters/home_assistant.dart';
 import 'adapters/ics_calendar.dart';
 import 'adapters/imap_mail.dart';
+import 'adapters/traffic.dart';
 import 'adapters/weather.dart';
 
 /// Settings › Collegamenti (Windows): the user's own accounts, saved
@@ -76,6 +77,18 @@ class ConnectionsSection extends StatelessWidget {
             ('token', 'Token', true),
           ],
           save: (_) => HomeAssistant().test(),
+          onChanged: onChanged,
+        ),
+        ConnectionTile(
+          key: const Key('conn-traffico'),
+          name: Traffic.name,
+          title: 'Traffico in tempo reale',
+          help:
+              'Una chiave gratuita di TomTom (developer.tomtom.com, piano '
+              'gratuito: circa 2.500 richieste al giorno). Senza chiave Aura '
+              'non stima il traffico.',
+          fields: const [('key', 'Chiave API TomTom', true)],
+          save: (_) => Traffic().test(),
           onChanged: onChanged,
         ),
       ],

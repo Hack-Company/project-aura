@@ -19,6 +19,10 @@ class PhoneActions {
     }
   }
 
+  /// "Find my phone": rings loudly for a minute, even in silent mode.
+  static Future<String> ring() => _call('ring', const {});
+  static Future<String> stopRing() => _call('stopRing', const {});
+
   /// Asks the permissions the first time an action needs them (the app is
   /// usually on screen then). Always null: the action reports what failed.
   static Future<String?> _ask(List<Permission> ps) async {

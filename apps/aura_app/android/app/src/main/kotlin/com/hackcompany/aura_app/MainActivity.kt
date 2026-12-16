@@ -1,7 +1,5 @@
 package com.hackcompany.aura_app
 
-import com.google.android.gms.wearable.MessageClient
-import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
 import android.content.Context
 import android.os.Build
@@ -15,8 +13,7 @@ import io.flutter.plugin.common.MethodChannel
  * Bridges the Wear OS Data Layer to Dart (lib/src/adapters/watch_bridge.dart).
  * Protocol: aura_core/lib/src/watch_protocol.dart.
  */
-class MainActivity : AudioServiceFragmentActivity(), MessageClient.OnMessageReceivedListener {
-    private var events: EventChannel.EventSink? = null
+class MainActivity : AudioServiceFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -55,6 +52,12 @@ class MainActivity : AudioServiceFragmentActivity(), MessageClient.OnMessageRece
         }
 
         MethodChannel(messenger, "aura/watch").setMethodCallHandler { call, result ->
+            if (call.method == "connected") {
+                Wearable.getNodeClient(this).connectedNodes
+                    .addOnSuccessListener { result.success(it.size) }
+                    .addOnFailureListener { result.success(0) }
+                return@setMethodCallHandler
+            }
             if (call.method != "send") return@setMethodCallHandler result.notImplemented()
             val path = call.argument<String>("path") ?: return@setMethodCallHandler result.error("args", "path", null)
             val data = (call.argument<String>("data") ?: "{}").toByteArray()
@@ -68,17 +71,8 @@ class MainActivity : AudioServiceFragmentActivity(), MessageClient.OnMessageRece
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        runCatching { Wearable.getMessageClient(this).addListener(this) }
-    }
-
-    override fun onPause() {
-        runCatching { Wearable.getMessageClient(this).removeListener(this) }
-        super.onPause()
-    }
-
-    override fun onMessageReceived(event: MessageEvent) {
-        runOnUiThread { events?.success(mapOf("path" to event.path, "data" to String(event.data))) }
+    companion object {
+        /** Watch messages for Dart; fed by PhoneWatchService. */
+        var events: EventChannel.EventSink? = null
     }
 }

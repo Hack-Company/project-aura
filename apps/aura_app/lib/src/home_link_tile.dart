@@ -63,9 +63,9 @@ class _HomeLinkTileState extends State<HomeLinkTile> {
         contentPadding: EdgeInsets.zero,
         title: const Text('Cervello per il telefono'),
         subtitle: const Text(
-          'Il telefono, quando è sulla stessa rete Wi-Fi, pensa con il '
-          'cervello di questo PC: risposte rapide e gratis. Tutto viaggia '
-          'cifrato col codice di abbinamento.',
+          'Il telefono pensa con il cervello di questo PC: a casa sulla '
+          'stessa Wi-Fi, fuori casa con Tailscale installato su PC e '
+          'telefono. Tutto viaggia cifrato col codice di abbinamento.',
           style: _muted,
         ),
         value: _on,
@@ -107,9 +107,11 @@ class _HomeLinkTileState extends State<HomeLinkTile> {
         _code == null
             ? 'Sul PC: Impostazioni › Cervello › "Cervello per il telefono", '
                   'poi scrivi qui il codice che compare. A casa il telefono '
-                  'pensa col PC (rapido e gratis); fuori casa usa gli altri '
+                  'pensa col PC (rapido e gratis). Fuori casa lo raggiunge con '
+                  'Tailscale attivo su PC e telefono; se non può, usa gli altri '
                   'cervelli.'
-            : 'Abbinato. A casa, sulla stessa rete Wi-Fi, penso col PC.',
+            : 'Abbinato. Penso col PC a casa e, con Tailscale attivo, anche '
+                  'fuori casa; se il PC è spento uso gli altri cervelli.',
         style: _muted,
       ),
       const SizedBox(height: 8),

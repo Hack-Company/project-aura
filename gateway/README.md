@@ -23,3 +23,12 @@ gcloud builds submit --tag europe-west8-docker.pkg.dev/PROGETTO/aura/gateway -f 
 ```
 
 Con `--min-instances 0` il costo da fermo è zero. Per eliminare il ritardo di avvio a freddo in produzione: `--min-instances 1`.
+
+## Ponte del collegamento telefono-PC (`GET /link/<stanza>?role=pc|phone`)
+
+WebSocket che passa i messaggi tra il PC di casa e il telefono quando non si
+raggiungono direttamente. La stanza è un hash ricavato dalla chiave di
+abbinamento; i messaggi sono già cifrati AES-256-GCM dai due dispositivi, il
+gateway non può leggerli e non li salva. Un PC per stanza, un telefono alla
+volta. Le build usano il ponte solo se compilate con
+`--dart-define=AURA_GATEWAY=https://...`.

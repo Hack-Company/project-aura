@@ -19,7 +19,7 @@ class ClaudeLlmClient implements LlmClient {
     this.modelSmart = 'claude-sonnet-5-5',
     this.webSearch = true,
     this.timeout = const Duration(seconds: 15),
-    this.maxToolRounds = 5,
+    this.maxToolRounds = 8,
   }) : _client = client ?? http.Client();
 
   /// Read when each request starts, so a key changed in settings applies at

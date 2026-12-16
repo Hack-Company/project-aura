@@ -4,16 +4,23 @@ import 'dart:async';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Adaptation;
 
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
 import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
+import 'browser_tile.dart';
 import 'claude_key_tile.dart';
+import 'adapters/app_lock.dart';
+import 'learned_page.dart';
+import 'lock_gate.dart';
+import 'store_tile.dart';
+import 'update_tile.dart';
 import 'prism/look_palette.dart';
 import 'services.dart';
 import 'connections_page.dart';
+import 'accessibility.dart';
 import 'diagnostics_page.dart';
 import 'voice_training_page.dart';
 import 'version.dart';
@@ -29,6 +36,7 @@ class SettingsPage extends StatefulWidget {
     this.onConnectionsChanged,
     this.onLookChanged,
     this.improver,
+    this.adaptation,
     this.idleReason,
     this.homeLink,
   });
@@ -38,6 +46,9 @@ class SettingsPage extends StatefulWidget {
 
   /// Self-improvement at rest (PC); null hides its switch.
   final SelfImprover? improver;
+
+  /// What Aura learned while talking ("Cosa ho imparato").
+  final Adaptation? adaptation;
 
   /// Why the PC is not free for it right now, or null.
   final String? Function()? idleReason;
@@ -130,16 +141,46 @@ class _SettingsPageState extends State<SettingsPage> {
         onPressed: () => _setLook((_s ?? s).copyWith(hue: 0)),
         child: const Text('Colori originali'),
       ),
+      const SizedBox(height: 12),
+      Text('Accessibilità', style: Theme.of(context).textTheme.titleSmall),
+      SwitchListTile(
+        key: const Key('a11y-motion'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Meno movimento'),
+        subtitle: const Text('Il nucleo resta fermo, niente effetti animati.'),
+        value: s.reduceMotion,
+        onChanged: (v) => _update((_s ?? s).copyWith(reduceMotion: v)),
+      ),
+      SwitchListTile(
+        key: const Key('a11y-text'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Testo più grande'),
+        value: s.largeText,
+        onChanged: (v) => _update((_s ?? s).copyWith(largeText: v)),
+      ),
+      SwitchListTile(
+        key: const Key('a11y-contrast'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Contrasto alto'),
+        subtitle: const Text('Testi bianchi su nero pieno.'),
+        value: s.highContrast,
+        onChanged: (v) => _update((_s ?? s).copyWith(highContrast: v)),
+      ),
     ];
   }
 
-  /// The cleverer (slower) brain is chosen on this PC.
-  bool _smart = false;
+  /// The brain picked on this PC beyond the recommended one: '' (none),
+  /// 'lite' (9B light) or 'true' (full 9B).
+  String _pick = '';
+  bool get _smart => _pick.isNotEmpty;
 
-  Future<void> _setSmart(bool on) async {
-    _smart = on;
-    if (on) {
-      await widget.store.remember(AuraServices.smartBrainKey, 'true');
+  /// Screen vision on the PC (on unless turned off).
+  bool _vision = true;
+
+  Future<void> _setPick(String pick) async {
+    _pick = pick;
+    if (pick.isNotEmpty) {
+      await widget.store.remember(AuraServices.smartBrainKey, pick);
     } else {
       await widget.store.forget(AuraServices.smartBrainKey);
     }
@@ -150,15 +191,16 @@ class _SettingsPageState extends State<SettingsPage> {
     super.initState();
     () async {
       final s = await AuraSettings.load(widget.store);
-      final smart =
-          await widget.store.recall(AuraServices.smartBrainKey) == 'true';
+      final pick = await widget.store.recall(AuraServices.smartBrainKey) ?? '';
+      final vision = await widget.store.recall(AuraServices.visionKey) != 'off';
       final imp = widget.improver;
       final improveOn = imp == null ? null : await imp.enabled;
       final stats = imp == null ? const <String, int>{} : await imp.stats();
       if (mounted) {
         setState(() {
           _s = s;
-          _smart = smart;
+          _pick = pick;
+          _vision = vision;
           _improveOn = improveOn;
           _improveStats = stats;
         });
@@ -171,7 +213,8 @@ class _SettingsPageState extends State<SettingsPage> {
         s.voice != _s?.voice ||
         s.listen != _s?.listen ||
         s.brain != _s?.brain ||
-        s.voiceVolume != _s?.voiceVolume;
+        s.voiceVolume != _s?.voiceVolume ||
+        s.language != _s?.language;
     // Also after the page is closed (a download that ended later).
     if (mounted) {
       setState(() => _s = s);
@@ -179,6 +222,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _s = s;
     }
     s.applyTo(widget.brain);
+    accessibility.value = s;
     await s.save(widget.store);
     if (voiceChanged) await widget.onVoiceChanged?.call(s);
   }
@@ -228,8 +272,15 @@ class _SettingsPageState extends State<SettingsPage> {
       if (widget.homeLink != null) ...[
         HomeLinkTile(control: widget.homeLink!),
         const SizedBox(height: 16),
+        Text(
+          'Estensione del browser',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: 8),
+        const BrowserTile(),
+        const SizedBox(height: 16),
       ],
-      Text('Cloud (Claude)', style: title),
+      Text('Cervello online', style: title),
       const SizedBox(height: 8),
       ClaudeKeyTile(
         onChanged: () async => widget.onVoiceChanged?.call(_s ?? s),
@@ -293,7 +344,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   'e senza internet.',
               enabled: s.brain == BrainEngine.device && !_smart,
               onEnabled: (on) async {
-                await _setSmart(false);
+                await _setPick('');
                 await _update(
                   (_s ?? s).copyWith(
                     brain: on ? BrainEngine.device : BrainEngine.cloud,
@@ -307,33 +358,92 @@ class _SettingsPageState extends State<SettingsPage> {
                 // alone, or with less memory, it would fill the PC.
                 h.usableGpu &&
                 h.ramGb >= 15;
-            if (!smarter) return fast;
+            final brainNow = _pick == 'lite'
+                ? SpeechModel.offlineBrainPc9bLite
+                : _smart
+                ? SpeechModel.offlineBrainPc9b
+                : h.recommendedBrain;
+            final eyes = SpeechModel.visionFor(brainNow);
+            final vision = eyes == null
+                ? const SizedBox.shrink()
+                : FutureBuilder<bool>(
+                    future: models.isReady(eyes),
+                    builder: (context, ready) => SwitchListTile(
+                      key: const Key('vision-switch'),
+                      contentPadding: EdgeInsets.zero,
+                      secondary: const Icon(Icons.visibility_outlined),
+                      title: const Text('Vista dello schermo'),
+                      subtitle: Text(
+                        ready.data == true
+                            ? 'Chiedimi "cosa vedi?" o "leggimi questo errore": '
+                                  'guardo lo schermo con il cervello del PC, '
+                                  'senza internet. Spenta libera circa 0,7 GB '
+                                  'della scheda video.'
+                            : 'Si scarica insieme al cervello del PC '
+                                  '(circa 0,7 GB), poi si accende da sola.',
+                      ),
+                      value: _vision,
+                      onChanged: s.brain != BrainEngine.device
+                          ? null
+                          : (on) async {
+                              setState(() => _vision = on);
+                              if (on) {
+                                await widget.store.forget(
+                                  AuraServices.visionKey,
+                                );
+                              } else {
+                                await widget.store.remember(
+                                  AuraServices.visionKey,
+                                  'off',
+                                );
+                              }
+                              await widget.onVoiceChanged?.call(_s ?? s);
+                            },
+                    ),
+                  );
+            if (!smarter) return Column(children: [fast, vision]);
             return Column(
               children: [
                 fast,
-                ModelTile(
-                  key: const Key('model-brain-smart'),
-                  store: models,
-                  model: SpeechModel.offlineBrainPc9b,
-                  companions: const [SpeechModel.visionPc9b],
-                  onCompanionReady: () async =>
-                      widget.onVoiceChanged?.call(_s ?? s),
-                  description:
-                      'Più intelligente: ragiona meglio e sbaglia meno, ma su '
-                      'questo computer risponde più lentamente (parte del '
-                      'lavoro passa al processore).',
-                  enabled: s.brain == BrainEngine.device && _smart,
-                  onEnabled: (on) async {
-                    await _setSmart(on);
-                    final cur = _s ?? s;
-                    if (on && cur.brain != BrainEngine.device) {
-                      await _update(cur.copyWith(brain: BrainEngine.device));
-                    } else {
-                      await widget.onVoiceChanged?.call(cur);
-                      if (mounted) setState(() {});
-                    }
-                  },
-                ),
+                for (final (pick, model, text) in [
+                  (
+                    'lite',
+                    SpeechModel.offlineBrainPc9bLite,
+                    'Via di mezzo: il 9B in versione leggera. Ragiona meglio '
+                        'del 4B, usa circa 2 GB di memoria in meno del 9B e '
+                        'risponde più in fretta.',
+                  ),
+                  (
+                    'true',
+                    SpeechModel.offlineBrainPc9b,
+                    'Più intelligente: ragiona meglio e sbaglia meno, ma su '
+                        'questo computer risponde più lentamente e occupa '
+                        'molta memoria (parte del lavoro passa al processore).',
+                  ),
+                ])
+                  ModelTile(
+                    key: Key(
+                      pick == 'lite' ? 'model-brain-lite' : 'model-brain-smart',
+                    ),
+                    store: models,
+                    model: model,
+                    companions: const [SpeechModel.visionPc9b],
+                    onCompanionReady: () async =>
+                        widget.onVoiceChanged?.call(_s ?? s),
+                    description: text,
+                    enabled: s.brain == BrainEngine.device && _pick == pick,
+                    onEnabled: (on) async {
+                      await _setPick(on ? pick : '');
+                      final cur = _s ?? s;
+                      if (on && cur.brain != BrainEngine.device) {
+                        await _update(cur.copyWith(brain: BrainEngine.device));
+                      } else {
+                        await widget.onVoiceChanged?.call(cur);
+                        if (mounted) setState(() {});
+                      }
+                    },
+                  ),
+                vision,
               ],
             );
           },
@@ -360,6 +470,30 @@ class _SettingsPageState extends State<SettingsPage> {
           await _update((_s ?? s).copyWith(voiceVolume: v));
         },
       ),
+      const SizedBox(height: 12),
+      Text('Lingua in cui parlo', style: title),
+      DropdownButton<AuraLanguage>(
+        key: const Key('language'),
+        value: s.language,
+        isExpanded: true,
+        items: [
+          for (final l in AuraLanguage.values)
+            DropdownMenuItem(value: l, child: Text(l.label)),
+        ],
+        onChanged: (l) {
+          if (l != null) _update((_s ?? s).copyWith(language: l));
+        },
+      ),
+      if (s.language != AuraLanguage.it)
+        Text(
+          _phone
+              ? 'Ascolto e rispondo in ${s.language.label}; le schermate '
+                    'restano in italiano. Uso la voce del telefono.'
+              : 'Ascolto e rispondo in ${s.language.label}; le schermate '
+                    'restano in italiano. Parlo con la voce neurale '
+                    '(o quella del sistema se non è scaricata).',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
       const SizedBox(height: 12),
       Text('Voce', style: title),
       if (!_phone)
@@ -493,6 +627,25 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   List<Widget> _systemSection(BuildContext context) => [
+    if (widget.adaptation != null)
+      ListTile(
+        key: const Key('learned'),
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.auto_awesome_outlined),
+        title: const Text('Cosa ho imparato'),
+        subtitle: const Text('Il mio stile con te, le tue regole, le lezioni'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () async {
+          if (!await AppLock.instance.guardMemory(widget.store)) return;
+          if (!context.mounted) return;
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => LearnedPage(adapt: widget.adaptation!),
+            ),
+          );
+        },
+      ),
+    LockTile(memory: widget.store),
     if (!kIsWeb)
       ListTile(
         key: const Key('diagnostics'),
@@ -506,6 +659,10 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     const SizedBox(height: 12),
+    const StoreTile(),
+    const SizedBox(height: 12),
+    const UpdateTile(),
+    const SizedBox(height: 8),
     Text(
       'AuraOS $auraVersion “$auraCodename”\n$auraBuild',
       key: const Key('build-version'),
