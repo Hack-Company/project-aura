@@ -313,7 +313,17 @@ class _HomePageState extends State<HomePage> {
               body: Stack(
                 fit: StackFit.expand,
                 children: [
-                  AuraStage(
+                  // Screen readers hear what Aura is doing.
+                  Semantics(
+                    label: 'Aura',
+                    value: switch (_phase) {
+                      AuraPhase.listening => 'ti ascolta',
+                      AuraPhase.thinking => 'sta pensando',
+                      AuraPhase.speaking => 'sta parlando',
+                      _ => 'a riposo',
+                    },
+                    liveRegion: true,
+                    child: AuraStage(
                     look: look.$1,
                     hue: look.$2,
                     phase: _phase,
@@ -326,6 +336,7 @@ class _HomePageState extends State<HomePage> {
                             center: Offset(size.width / 2, size.height * 0.27),
                             scale: _min(size.height * 0.62, size.width * 0.95),
                           ),
+                  ),
                   ),
                   SafeArea(
                     child: wide

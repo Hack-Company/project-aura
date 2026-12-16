@@ -68,6 +68,27 @@ enum NotifyCategory {
   final Set<SignalKind> kinds;
 }
 
+/// The language Aura listens and answers in. The app's screens stay in
+/// Italian; the voice, the recognizer and the answers follow this.
+enum AuraLanguage {
+  it('Italiano', 'italiano', 'it-IT'),
+  en('English', 'inglese', 'en-US'),
+  es('Español', 'spagnolo', 'es-ES'),
+  fr('Français', 'francese', 'fr-FR'),
+  de('Deutsch', 'tedesco', 'de-DE');
+
+  const AuraLanguage(this.label, this.italianName, this.locale);
+
+  /// The name in the language itself, for the settings menu.
+  final String label;
+
+  /// The name in Italian, for Aura's instructions.
+  final String italianName;
+
+  /// Speech locale (recognizer and system voice).
+  final String locale;
+}
+
 class AuraSettings {
   const AuraSettings({
     this.irony = 0.6,
@@ -82,7 +103,22 @@ class AuraSettings {
     this.voiceVolume = 1.0,
     this.look = AuraLook.prism,
     this.hue = 0,
+    this.language = AuraLanguage.it,
+    this.reduceMotion = false,
+    this.largeText = false,
+    this.highContrast = false,
   });
+
+  final AuraLanguage language;
+
+  /// Accessibility: still core and no moving effects.
+  final bool reduceMotion;
+
+  /// Accessibility: text 30% larger everywhere.
+  final bool largeText;
+
+  /// Accessibility: brighter text and borders on a darker background.
+  final bool highContrast;
 
   /// Theme of the core, and its color as a hue turn (0-1, 0 = natural).
   final AuraLook look;
@@ -123,6 +159,10 @@ class AuraSettings {
     double? voiceVolume,
     AuraLook? look,
     double? hue,
+    AuraLanguage? language,
+    bool? reduceMotion,
+    bool? largeText,
+    bool? highContrast,
   }) => AuraSettings(
     irony: irony ?? this.irony,
     chattiness: chattiness ?? this.chattiness,
@@ -136,6 +176,10 @@ class AuraSettings {
     voiceVolume: (voiceVolume ?? this.voiceVolume).clamp(0.1, 1.0),
     look: look ?? this.look,
     hue: (hue ?? this.hue) % 1.0,
+    language: language ?? this.language,
+    reduceMotion: reduceMotion ?? this.reduceMotion,
+    largeText: largeText ?? this.largeText,
+    highContrast: highContrast ?? this.highContrast,
   );
 
   InterventionPolicy get policy => switch (chattiness) {
@@ -154,7 +198,7 @@ class AuraSettings {
 
   void applyTo(AuraBrain brain) {
     brain
-      ..persona = Persona(ironyLevel: irony)
+      ..persona = Persona(ironyLevel: irony, language: language.name)
       ..policy = policy
       ..mutedKinds = {for (final c in muted) ...c.kinds};
   }
@@ -186,6 +230,12 @@ class AuraSettings {
           .clamp(0.1, 1.0),
       look: AuraLook.values.asNameMap()[all['${_prefix}look']] ?? AuraLook.prism,
       hue: (double.tryParse(all['${_prefix}hue'] ?? '') ?? 0) % 1.0,
+      language:
+          AuraLanguage.values.asNameMap()[all['${_prefix}language']] ??
+          AuraLanguage.it,
+      reduceMotion: all['${_prefix}reduceMotion'] == 'true',
+      largeText: all['${_prefix}largeText'] == 'true',
+      highContrast: all['${_prefix}highContrast'] == 'true',
     );
   }
 
@@ -205,5 +255,9 @@ class AuraSettings {
     );
     await store.remember('${_prefix}look', look.name);
     await store.remember('${_prefix}hue', hue.toStringAsFixed(3));
+    await store.remember('${_prefix}language', language.name);
+    await store.remember('${_prefix}reduceMotion', '$reduceMotion');
+    await store.remember('${_prefix}largeText', '$largeText');
+    await store.remember('${_prefix}highContrast', '$highContrast');
   }
 }

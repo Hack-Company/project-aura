@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:aura_core/aura_core.dart';
 
+import 'src/accessibility.dart';
 import 'src/adapters/crash_guard.dart';
 import 'src/home_page.dart';
 import 'src/lock_gate.dart';
@@ -34,6 +35,7 @@ Future<void> main() async {
   final services = await AuraServices.forPlatform();
   final settings = await AuraSettings.load(services.memory);
   settings.applyTo(services.brain);
+  accessibility.value = settings;
   // Closing the window in the middle of an answer is not a crash.
   _exit = AppLifecycleListener(
     onExitRequested: () async {
@@ -54,35 +56,35 @@ class AuraApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'AuraOS',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        colorSchemeSeed: const Color(0xFF4FD8FF),
-        scaffoldBackgroundColor: const Color(0xFF070A14),
-      ),
-      home: onboarded
-          ? LockGate(
-              memory: services.memory,
-              child: HomePage(services: services),
-            )
-          : Builder(
-              builder: (context) => OnboardingPage(
-                onDone: () async {
-                  final s = await AuraSettings.load(services.memory);
-                  await s.copyWith(onboarded: true).save(services.memory);
-                  if (context.mounted) {
-                    await Navigator.of(context).pushReplacement(
-                      MaterialPageRoute<void>(
-                        builder: (_) => HomePage(services: services),
-                      ),
-                    );
-                  }
-                  await services.start();
-                },
+    return ValueListenableBuilder(
+      valueListenable: accessibility,
+      builder: (context, a, _) => MaterialApp(
+        title: 'AuraOS',
+        debugShowCheckedModeBanner: false,
+        theme: auraTheme(highContrast: a.highContrast),
+        builder: withAccessibility,
+        home: onboarded
+            ? LockGate(
+                memory: services.memory,
+                child: HomePage(services: services),
+              )
+            : Builder(
+                builder: (context) => OnboardingPage(
+                  onDone: () async {
+                    final s = await AuraSettings.load(services.memory);
+                    await s.copyWith(onboarded: true).save(services.memory);
+                    if (context.mounted) {
+                      await Navigator.of(context).pushReplacement(
+                        MaterialPageRoute<void>(
+                          builder: (_) => HomePage(services: services),
+                        ),
+                      );
+                    }
+                    await services.start();
+                  },
+                ),
               ),
-            ),
+      ),
     );
   }
 }

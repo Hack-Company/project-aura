@@ -624,6 +624,11 @@ class AuraServices {
       _applyVolume();
       return next.voiceVolume;
     };
+    // Language: answers, recognizer and voices follow it (screens stay
+    // in Italian). The classic voice reads only Italian.
+    voice?.locale = s.language.locale;
+    final sysVoice = systemTts;
+    if (sysVoice is NativeTextToSpeech) sysVoice.language = s.language.locale;
     if (tts != null && systemTts != null) {
       final neural =
           s.voice == VoiceEngine.neural &&
@@ -631,6 +636,7 @@ class AuraServices {
           !await CrashGuard.isOff(KokoroTextToSpeech.neuralStep);
       if (neural ||
           (s.voice != VoiceEngine.system &&
+              s.language == AuraLanguage.it &&
               await m.isReady(SpeechModel.auraVoice))) {
         if (_auraTts != null && _auraTts!.neural != neural) {
           final old = _auraTts!;
@@ -646,6 +652,7 @@ class AuraServices {
           // one at a comma to start talking sooner.
           splitFirst: !_desktop,
         )..volume = _nightVolume;
+        k.language = s.language.name;
         // If Aura's voice fails or stalls, the system voice says it instead
         // and the reason shows on screen: never silence.
         await tts!.use(

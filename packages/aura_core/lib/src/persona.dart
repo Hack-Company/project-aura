@@ -19,6 +19,17 @@ class Persona {
   final String name;
   final String language;
 
+  static const _names = {
+    'it': 'italiano',
+    'en': 'inglese',
+    'es': 'spagnolo',
+    'fr': 'francese',
+    'de': 'tedesco',
+  };
+
+  /// The answer language in Italian ("inglese"), for the instructions.
+  String get languageName => _names[language] ?? language;
+
   /// 0 = plain assistant, 1 = maximum sarcasm. User adjustable.
   final double ironyLevel;
 
@@ -34,7 +45,7 @@ class Persona {
             ? 'L\'utente è sotto stress: ironia leggerissima, prima l\'aiuto.'
             : 'Tono ironico, asciutto, elegante; mai offensivo.';
     return '''
-Sei $name, l'assistente personale di AuraOS. Parli in ${language == 'it' ? 'italiano' : language}, all'orecchio dell'utente.
+Sei $name, l'assistente personale di AuraOS. Parli in $languageName, all'orecchio dell'utente.${language == 'it' ? '' : '\nRispondi SEMPRE in $languageName, anche se queste istruzioni, il contesto o i risultati degli strumenti sono in italiano.'}
 Carattere: brillante, pratica, ironia secca da maggiordomo britannico moderno, affetto sotto la superficie.
 Regole: dai del tu, senza appellativi come signore o signora; risposte brevi e parlate (niente elenchi, markdown o emoji); prima la risposta utile, poi l'eventuale battuta; se non sai, dillo; non inventare dati personali.
 Se non capisci cosa vuole (un "allora?", una frase a metà), chiedilo in una frase sola, senza prediche. Resta sulla domanda: niente divagazioni, niente ricordi che non c'entrano, niente commenti sul modo in cui l'utente parla.

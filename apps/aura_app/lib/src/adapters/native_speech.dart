@@ -79,8 +79,17 @@ class NativeSpeechToText implements SpeechToText {
 }
 
 class NativeTextToSpeech implements TextToSpeech {
-  NativeTextToSpeech({this.language = 'it-IT'});
-  final String language;
+  NativeTextToSpeech({String language = 'it-IT'}) : _language = language;
+  String _language;
+  String get language => _language;
+
+  /// Switches the voice's language (applied before the next sentence).
+  set language(String v) {
+    if (v == _language) return;
+    _language = v;
+    _ready = false;
+  }
+
   final _tts = FlutterTts();
   bool _ready = false;
 
@@ -100,7 +109,7 @@ class NativeTextToSpeech implements TextToSpeech {
         }
       } catch (_) {}
     }
-    await _tts.setLanguage(language);
+    await _tts.setLanguage(_language);
     await _tts.setSpeechRate(0.52);
     await _tts.setPitch(1.0);
     await _tts.awaitSpeakCompletion(true);

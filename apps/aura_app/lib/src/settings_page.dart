@@ -20,6 +20,7 @@ import 'update_tile.dart';
 import 'prism/look_palette.dart';
 import 'services.dart';
 import 'connections_page.dart';
+import 'accessibility.dart';
 import 'diagnostics_page.dart';
 import 'voice_training_page.dart';
 import 'version.dart';
@@ -140,6 +141,31 @@ class _SettingsPageState extends State<SettingsPage> {
         onPressed: () => _setLook((_s ?? s).copyWith(hue: 0)),
         child: const Text('Colori originali'),
       ),
+      const SizedBox(height: 12),
+      Text('Accessibilità', style: Theme.of(context).textTheme.titleSmall),
+      SwitchListTile(
+        key: const Key('a11y-motion'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Meno movimento'),
+        subtitle: const Text('Il nucleo resta fermo, niente effetti animati.'),
+        value: s.reduceMotion,
+        onChanged: (v) => _update((_s ?? s).copyWith(reduceMotion: v)),
+      ),
+      SwitchListTile(
+        key: const Key('a11y-text'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Testo più grande'),
+        value: s.largeText,
+        onChanged: (v) => _update((_s ?? s).copyWith(largeText: v)),
+      ),
+      SwitchListTile(
+        key: const Key('a11y-contrast'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Contrasto alto'),
+        subtitle: const Text('Testi bianchi su nero pieno.'),
+        value: s.highContrast,
+        onChanged: (v) => _update((_s ?? s).copyWith(highContrast: v)),
+      ),
     ];
   }
 
@@ -187,7 +213,8 @@ class _SettingsPageState extends State<SettingsPage> {
         s.voice != _s?.voice ||
         s.listen != _s?.listen ||
         s.brain != _s?.brain ||
-        s.voiceVolume != _s?.voiceVolume;
+        s.voiceVolume != _s?.voiceVolume ||
+        s.language != _s?.language;
     // Also after the page is closed (a download that ended later).
     if (mounted) {
       setState(() => _s = s);
@@ -195,6 +222,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _s = s;
     }
     s.applyTo(widget.brain);
+    accessibility.value = s;
     await s.save(widget.store);
     if (voiceChanged) await widget.onVoiceChanged?.call(s);
   }
@@ -442,6 +470,30 @@ class _SettingsPageState extends State<SettingsPage> {
           await _update((_s ?? s).copyWith(voiceVolume: v));
         },
       ),
+      const SizedBox(height: 12),
+      Text('Lingua in cui parlo', style: title),
+      DropdownButton<AuraLanguage>(
+        key: const Key('language'),
+        value: s.language,
+        isExpanded: true,
+        items: [
+          for (final l in AuraLanguage.values)
+            DropdownMenuItem(value: l, child: Text(l.label)),
+        ],
+        onChanged: (l) {
+          if (l != null) _update((_s ?? s).copyWith(language: l));
+        },
+      ),
+      if (s.language != AuraLanguage.it)
+        Text(
+          _phone
+              ? 'Ascolto e rispondo in ${s.language.label}; le schermate '
+                    'restano in italiano. Uso la voce del telefono.'
+              : 'Ascolto e rispondo in ${s.language.label}; le schermate '
+                    'restano in italiano. Parlo con la voce neurale '
+                    '(o quella del sistema se non è scaricata).',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
       const SizedBox(height: 12),
       Text('Voce', style: title),
       if (!_phone)
