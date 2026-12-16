@@ -33,6 +33,7 @@ dependencies:
   web: ^1.1.2
   ffi: ^2.2.0
   permission_handler: ^13.1.1
+  in_app_purchase: ^3.3.2
 dev_dependencies:
   flutter_test:
     sdk: flutter

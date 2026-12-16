@@ -23,6 +23,7 @@ import 'adapters/kokoro_tts.dart';
 import 'adapters/local_llm.dart';
 import 'adapters/browser_bridge.dart';
 import 'adapters/claude_key.dart';
+import 'adapters/store.dart';
 import 'adapters/updater.dart';
 import 'adapters/crash_guard.dart';
 import 'adapters/model_store.dart';
@@ -848,6 +849,7 @@ class AuraServices {
   Future<void> start() async {
     // Self-update: a look twice a day; Windows and Android download in the
     // background, Windows swaps the files when Aura closes.
+    if (AuraStore.supported) unawaited(AuraStore.instance.init());
     if (!kIsWeb) {
       unawaited(_checkUpdates());
       _updateTimer ??= Timer.periodic(
