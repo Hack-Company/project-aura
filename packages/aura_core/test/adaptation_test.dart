@@ -2,6 +2,7 @@ import 'package:aura_core/aura_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  hoursTests();
   test('style is learned from what the user says', () async {
     final a = Adaptation(InMemoryStore());
     await a.observe('troppo lunga, sii più breve');
@@ -77,5 +78,19 @@ void main() {
     expect(llm.lastRequest!.notes, contains('brevi'));
     final names = llm.lastRequest!.tools.map((t) => t.name);
     expect(names, contains('cosa_hai_imparato'));
+  });
+}
+
+void hoursTests() {
+  test('briefing hours follow the real day', () async {
+    final a = Adaptation(InMemoryStore());
+    for (var d = 1; d <= 6; d++) {
+      await a.noteActivity(DateTime(2026, 12, d, 9, 40));
+      await a.noteActivity(DateTime(2026, 12, d, 13));
+      await a.noteActivity(DateTime(2026, 12, d + 1, 0, 30)); // after midnight
+    }
+    expect(a.morningHour, 9);
+    expect(a.eveningHour, 23);
+    expect(Adaptation(InMemoryStore()).morningHour, isNull);
   });
 }

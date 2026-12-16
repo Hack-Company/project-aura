@@ -177,6 +177,10 @@ class AuraBrain {
   late final Adaptation? adapt =
       memory == null ? null : Adaptation(memory!, now: clock.now);
   List<Learned> _justLearned = const [];
+
+  /// Briefing hours follow when the user is really up (see
+  /// [Adaptation.morningHour]); off keeps the fixed hours.
+  bool learnHours = true;
   int _spokenNow = 0;
   DateTime _decayedAt = DateTime(2000);
 
@@ -262,6 +266,7 @@ class AuraBrain {
     _justLearned = const [];
     if (!guestMode && !overheard) {
       try {
+        await adapt?.noteActivity(clock.now());
         _justLearned = await adapt?.observe(input,
                 prevQuestion: prevQuestion?.text,
                 prevAnswer: prevAnswer?.text,
@@ -782,6 +787,11 @@ class AuraBrain {
       _decayedAt = now0;
       try {
         await adapt!.decay();
+        // Good morning and evening summary follow the user's real day.
+        if (learnHours) {
+          morningHour = adapt!.morningHour ?? morningHour;
+          eveningHour = adapt!.eveningHour ?? eveningHour;
+        }
       } catch (_) {}
     }
     await _maybeBriefing();

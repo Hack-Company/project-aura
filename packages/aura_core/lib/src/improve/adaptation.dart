@@ -388,6 +388,70 @@ class Adaptation {
     await save();
   }
 
+  // ---- Learned hours ------------------------------------------------------
+
+  static const hoursKey = 'adapt:hours';
+  Map<String, List<int>> _hours = {};
+  bool _hoursLoaded = false;
+
+  /// Notes the time of each request: the first of the day says when the
+  /// user is really up, the last when the evening ends.
+  Future<void> noteActivity(DateTime t) async {
+    if (!_hoursLoaded) {
+      _hoursLoaded = true;
+      try {
+        final raw = await store.recall(hoursKey);
+        if (raw != null) {
+          _hours = {
+            for (final e in (jsonDecode(raw) as Map).entries)
+              '${e.key}': [for (final v in e.value as List) (v as num).toInt()],
+          };
+        }
+      } catch (_) {}
+    }
+    // Before 4 in the morning it still counts as the evening before.
+    final d = t.hour < 4 ? t.subtract(const Duration(hours: 4)) : t;
+    final key = '${d.year}-${d.month}-${d.day}';
+    final m = t.hour * 60 + t.minute + (t.hour < 4 ? 24 * 60 : 0);
+    final day = _hours[key];
+    final changed = day == null || m < day[0] || m > day[1];
+    _hours[key] = day == null ? [m, m] : [min(day[0], m), max(day[1], m)];
+    if (!changed) return;
+    if (_hours.length > 21) {
+      final keys = _hours.keys.toList()
+        ..sort((a, b) => _dayOf(a).compareTo(_dayOf(b)));
+      for (final k in keys.take(_hours.length - 21)) {
+        _hours.remove(k);
+      }
+    }
+    await store.remember(hoursKey, jsonEncode(_hours));
+  }
+
+  static DateTime _dayOf(String k) {
+    final p = k.split('-').map(int.parse).toList();
+    return DateTime(p[0], p[1], p[2]);
+  }
+
+  static int? _median(List<int> v) {
+    if (v.length < 5) return null;
+    final s = [...v]..sort();
+    return s[s.length ~/ 2];
+  }
+
+  /// The hour for the good morning: when the user usually first talks to
+  /// Aura (5 days at least), between 5 and 11. Null = keep the default.
+  int? get morningHour {
+    final m = _median([for (final d in _hours.values) d[0]]);
+    return m == null ? null : (m ~/ 60).clamp(5, 11);
+  }
+
+  /// The hour for the evening summary: an hour before the usual last
+  /// request, between 18 and 23.
+  int? get eveningHour {
+    final m = _median([for (final d in _hours.values) d[1]]);
+    return m == null ? null : (m ~/ 60 - 1).clamp(18, 23);
+  }
+
   /// "Cosa hai imparato?" in words.
   String describe() {
     final s = style.notes();
