@@ -39,10 +39,14 @@ class QuickReplies {
 
   Future<void> _onNotification(ServiceNotificationEvent e) async {
     final app = NotificationAdvisor.messagingApps[e.packageName];
-    if (app == null || e.hasRemoved || !e.canReply) return;
+    if (app == null || e.hasRemoved) return;
     final from = e.title.trim();
     final text = e.content.trim();
     if (from.isEmpty || text.isEmpty) return;
+    // Group chats are kept two days for "riassumimi i gruppi"; a group
+    // message gets no suggested reply.
+    if (await brain.groups?.add(app, from, text) ?? false) return;
+    if (!e.canReply) return;
     // Guests do not see the user's messages; one suggestion per chat
     // every 20 s (a burst of messages gets one answer).
     if (brain.guestMode) return;

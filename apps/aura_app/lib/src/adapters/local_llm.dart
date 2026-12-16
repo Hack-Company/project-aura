@@ -636,6 +636,7 @@ const _toolHints = <String, List<String>>{
   'imposta_casa': ['sono a casa', 'vivo qui'],
   'trova_buco': ['buco', 'libero', 'tempo libero', 'quando posso'],
   'pianifica_giornata': ['organizz', 'pianific', 'piano della giornata'],
+  'riassunto_gruppi': ['gruppo', 'gruppi', 'chat di gruppo'],
   'trova_telefono': ['telefono', 'cellulare', 'squill'],
   'cerca_ricordi': [
     'cosa mi ha detto',

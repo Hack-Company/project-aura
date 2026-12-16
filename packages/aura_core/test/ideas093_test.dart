@@ -4,6 +4,7 @@ import 'package:test/test.dart';
 void main() {
   slotTests();
   planTests();
+  groupTests();
   final now = DateTime(2026, 12, 16, 10);
 
   test('deadlines are found near a deadline word only', () {
@@ -88,5 +89,23 @@ void planTests() {
     expect(plan, contains('15:00 chiamare Anna'));
     final gap = await tools['trova_buco']!.run({'minuti': 90, 'giorni': 1});
     expect(gap, contains('dalle 11:00'));
+  });
+}
+
+void groupTests() {
+  test('group chats are kept two days and summarized on request', () async {
+    final store = InMemoryStore();
+    var now = DateTime(2026, 12, 16, 10);
+    final g = GroupDigest(store, now: () => now);
+    expect(await g.add('WhatsApp', 'Marco', 'ci sei stasera?'), isFalse);
+    expect(await g.add('WhatsApp', 'Calcetto', 'Luca: giovedì alle 21'), isTrue);
+    await g.add('WhatsApp', 'Calcetto', 'Luca: giovedì alle 21');
+    await g.add('WhatsApp', 'Calcetto', 'Anna: porto io il pallone');
+    final text = await g.tools.single.run({'gruppo': 'calcetto'});
+    expect(text, contains('Luca: giovedì alle 21'));
+    expect('Luca:'.allMatches(text).length, 1);
+    expect(text, contains('Riassumi'));
+    now = now.add(const Duration(days: 3));
+    expect(await g.messages(''), isEmpty);
   });
 }

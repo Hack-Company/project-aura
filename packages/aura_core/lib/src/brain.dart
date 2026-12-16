@@ -20,6 +20,7 @@ import 'features/context_reminders.dart';
 import 'features/diary.dart';
 import 'features/life.dart';
 import 'features/deadlines.dart';
+import 'features/group_digest.dart';
 import 'features/planner.dart';
 import 'features/travel.dart';
 import 'reminders.dart';
@@ -711,6 +712,11 @@ class AuraBrain {
     ),
   ];
 
+  /// Group chats seen in notifications (Android), for summaries.
+  late final GroupDigest? groups = memory == null
+      ? null
+      : GroupDigest(memory!, now: clock.now);
+
   /// Every action the model may use now (fewer in guest mode).
   List<AuraTool> get availableTools => [
     _guestTool,
@@ -727,6 +733,7 @@ class AuraBrain {
       ...?life?.tools,
       ...?diary?.tools,
       ...?travel?.tools,
+      ...?groups?.tools,
       ..._planTools,
     ],
   ];
