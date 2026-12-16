@@ -418,6 +418,14 @@ class AuraServices {
     if (defaultTargetPlatform == TargetPlatform.android) {
       brain.tools.addAll(PhoneActions.tools);
     }
+    // Email (app password, IMAP over TLS), the home and the weather work
+    // on the phone too: same encrypted connections as on the PC.
+    final phoneMail = ImapMail();
+    brain.tools.addAll([
+      ...phoneMail.tools,
+      ...HomeAssistant().tools,
+      ...Weather().tools,
+    ]);
     final systemStt = NativeSpeechToText();
     final stt = SwitchableSpeechToText(systemStt);
     final wake = AuraWakeWord();
@@ -437,6 +445,7 @@ class AuraServices {
         MotionSource(),
         HealthSource(),
         AndroidNotificationSource(),
+        MailWatcher(phoneMail),
       ],
       models: models,
       tts: tts,

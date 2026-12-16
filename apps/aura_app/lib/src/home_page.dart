@@ -500,10 +500,7 @@ class _HomePageState extends State<HomePage> {
                 improver: services.improver,
                 homeLink: services.homeLink,
                 idleReason: () => services.idleGate?.lastReason,
-                onConnectionsChanged:
-                    defaultTargetPlatform == TargetPlatform.windows
-                    ? services.restartSources
-                    : null,
+                onConnectionsChanged: kIsWeb ? null : services.restartSources,
               ),
             ),
           ),
