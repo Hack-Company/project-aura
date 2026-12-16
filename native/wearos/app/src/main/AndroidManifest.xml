@@ -26,6 +26,7 @@
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/aura" />
             </intent-filter>
         </service>
+        <receiver android:name=".wear.ReplyReceiver" android:exported="false" />
         <!-- Aura's last sentence on any watch face. -->
         <service
             android:name="com.hackcompany.aura_app.wear.AuraComplicationService"

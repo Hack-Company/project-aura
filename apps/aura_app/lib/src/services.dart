@@ -41,6 +41,7 @@ import 'adapters/calculator.dart';
 import 'adapters/connections.dart';
 import 'adapters/pc_hardware.dart';
 import 'adapters/phone_actions.dart';
+import 'adapters/quick_replies.dart';
 import 'adapters/native_speech.dart';
 import 'adapters/offline_stt.dart';
 import 'adapters/sherpa_wake_word.dart';
@@ -154,6 +155,37 @@ class AuraServices {
       : null;
 
   Timer? _pcSync;
+  StreamSubscription<String>? _pcCommands;
+
+  /// PC: "trova il telefono" rings the phone over the home link.
+  late final AuraTool findPhoneTool = FunctionTool(
+    name: 'trova_telefono',
+    description: 'Fa squillare forte il telefono dell\'utente, anche se è '
+        'in silenzioso ("dov\'è il mio telefono?", "fai suonare il '
+        'telefono", "smetti di suonare").',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'stop': {
+          'type': 'boolean',
+          'description': 'true per farlo smettere di suonare',
+        },
+      },
+    },
+    run: (i) async {
+      final server = _homeServer;
+      if (server == null) {
+        return 'il collegamento col telefono è spento: si accende in '
+            'Impostazioni › Cervello › Cervello per il telefono';
+      }
+      final n = await server.host.push(i['stop'] == true ? 'ring-stop' : 'ring');
+      if (n == 0) {
+        return 'il telefono non è collegato adesso (fuori dalla Wi-Fi di casa '
+            'o con Aura chiusa); prova dall\'orologio';
+      }
+      return i['stop'] == true ? 'fatto, ha smesso' : 'il telefono sta squillando';
+    },
+  );
 
   /// Phone: picks up the conversation from the PC at home and exchanges
   /// the shared lists. Quietly does nothing away from home or unpaired.
@@ -418,6 +450,8 @@ class AuraServices {
     final watch = WatchBridge()..attach(brain);
     if (defaultTargetPlatform == TargetPlatform.android) {
       brain.tools.addAll(PhoneActions.tools);
+      // Chat messages answered from the wrist with Aura's suggestion.
+      QuickReplies(brain, watch).start();
     }
     // Email (app password, IMAP over TLS), the home and the weather work
     // on the phone too: same encrypted connections as on the PC.
@@ -952,7 +986,13 @@ class AuraServices {
       _night();
       unawaited(brain.tick().catchError((Object _) {}));
     });
+    if (_desktop && !kIsWeb) brain.tools.add(findPhoneTool);
     if (_mobile) {
+      // "Find my phone" asked on the PC.
+      _pcCommands = _homeClient.commands.listen((c) {
+        if (c == 'ring') unawaited(PhoneActions.ring());
+        if (c == 'ring-stop') unawaited(PhoneActions.stopRing());
+      });
       unawaited(_syncWithPc());
       _pcSync = Timer.periodic(
         const Duration(minutes: 5),
@@ -1011,6 +1051,7 @@ class AuraServices {
     }
     _ticker?.cancel();
     _pcSync?.cancel();
+    unawaited(_pcCommands?.cancel());
     improver?.stop();
     await _homeServer?.stop();
     features?.stop();

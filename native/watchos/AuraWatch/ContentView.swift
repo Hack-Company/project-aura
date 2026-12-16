@@ -67,8 +67,17 @@ struct ContentView: View {
             .onTapGesture { link.activate() }
             .onLongPressGesture { picking = true }
         }
+        .sheet(item: $link.reply) { r in ReplyView(reply: r).environmentObject(link) }
         .sheet(isPresented: $picking) {
-            List(FaceStyle.allCases) { s in
+            List {
+                Button {
+                    link.toggleFindPhone()
+                    picking = false
+                } label: {
+                    Label(link.ringing ? "Ferma lo squillo" : "Trova il telefono",
+                          systemImage: "iphone.radiowaves.left.and.right")
+                }
+                ForEach(FaceStyle.allCases) { s in
                 Button {
                     styleRaw = s.rawValue
                     picking = false
@@ -78,6 +87,7 @@ struct ContentView: View {
                             .frame(width: 34, height: 34).clipShape(Circle())
                         Text(s.title)
                     }
+                }
                 }
             }
         }
@@ -149,6 +159,32 @@ struct Overlay: View {
                 date
                 Text(text).font(.system(size: 12)).lineLimit(2).opacity(0.85).padding(.top, 6)
             }.padding(.bottom, 14)
+        }
+    }
+}
+
+/// A chat message with Aura's proposed answer: "Invia" sends it, "Cambia"
+/// opens dictation (or scribble) for another one.
+struct ReplyView: View {
+    @EnvironmentObject var link: AuraLink
+    let reply: PendingReply
+    @State private var other = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(reply.from) · \(reply.app)").font(.headline)
+                Text(reply.text).font(.system(size: 14)).opacity(0.85)
+                Text("Aura propone").font(.caption2).opacity(0.6).padding(.top, 4)
+                Text("«\(reply.suggestion)»").font(.system(size: 14, weight: .medium))
+                Button("Invia") { link.sendReply(reply.suggestion) }
+                    .tint(.blue)
+                TextField("Cambia", text: $other)
+                    .onSubmit { link.sendReply(other) }
+                ForEach(["Ti richiamo io", "Sto arrivando", "Ok!"], id: \.self) { q in
+                    Button(q) { link.sendReply(q) }
+                }
+            }
         }
     }
 }

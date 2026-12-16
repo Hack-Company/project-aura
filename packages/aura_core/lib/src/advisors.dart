@@ -126,6 +126,9 @@ class NotificationAdvisor {
   final Duration minGap;
   final _lastByApp = <String, DateTime>{};
 
+  /// Chat apps by package (Android), with their names.
+  static Map<String, String> get messagingApps => _messaging;
+
   static const _messaging = {
     'com.whatsapp': 'WhatsApp',
     'org.telegram.messenger': 'Telegram',

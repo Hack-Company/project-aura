@@ -12,6 +12,19 @@ abstract final class WatchPaths {
   static const activate = '/aura/activate';
   static const say = '/aura/say';
   static const phase = '/aura/phase';
+
+  /// phone -> watch: a message that can be answered from the wrist,
+  /// {id, from, app, text, suggestion}.
+  static const reply = '/aura/reply';
+
+  /// watch -> phone: send this answer, {id, text}.
+  static const replySend = '/aura/reply/send';
+
+  /// watch -> phone: ring the phone loudly, even in silent mode, {}.
+  static const findPhone = '/aura/find-phone';
+
+  /// watch -> phone: stop ringing, {}.
+  static const findPhoneStop = '/aura/find-phone/stop';
 }
 
 class WatchMessage {
@@ -29,6 +42,20 @@ class WatchMessage {
 
   static WatchMessage phase(AuraPhase p) =>
       WatchMessage(WatchPaths.phase, {'phase': p.name});
+
+  static WatchMessage reply({
+    required String id,
+    required String from,
+    required String app,
+    required String text,
+    required String suggestion,
+  }) => WatchMessage(WatchPaths.reply, {
+    'id': id,
+    'from': from,
+    'app': app,
+    'text': text,
+    'suggestion': suggestion,
+  });
 
   static WatchMessage? decode(String path, String raw) {
     try {

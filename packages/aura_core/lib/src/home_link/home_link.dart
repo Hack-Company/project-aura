@@ -161,6 +161,26 @@ class HomeLinkHost {
   final Future<Map<String, String>> Function(Map<String, String> phone)?
   syncShared;
 
+  final _live = <(LinkChannel, LinkCipher)>{};
+
+  /// Phones connected right now.
+  int get phones => _live.length;
+
+  /// Sends a command to every connected phone (e.g. 'ring' = "find my
+  /// phone"); returns how many got it.
+  Future<int> push(String command) async {
+    var sent = 0;
+    for (final (ch, cipher) in _live.toList()) {
+      try {
+        ch.send(await cipher.seal({'t': 'cmd', 'cmd': command}));
+        sent++;
+      } catch (_) {
+        _live.remove((ch, cipher));
+      }
+    }
+    return sent;
+  }
+
   /// Serves one phone connection until it closes. Frames not sealed with
   /// [cipher] (a stranger on the network) close the connection.
   Future<void> serve(LinkChannel ch, LinkCipher cipher) async {
@@ -179,6 +199,7 @@ class HomeLinkHost {
         }
         switch (f['t']) {
           case 'hello':
+            _live.add((ch, cipher));
             ch.send(await cipher.seal({'t': 'hello', 'name': name}));
           case 'tool_result':
             pending.remove('${f['call']}')?.complete('${f['out']}');
@@ -258,6 +279,7 @@ class HomeLinkHost {
       },
     );
     await done.future;
+    _live.remove((ch, cipher));
   }
 }
 
@@ -276,6 +298,10 @@ class HomeLinkClient implements LlmClient {
   LinkChannel? _ch;
   Stream<Map<String, Object?>>? _frames;
   int _ids = 0;
+  final _commands = StreamController<String>.broadcast();
+
+  /// Commands the PC sends while connected (e.g. 'ring').
+  Stream<String> get commands => _commands.stream;
 
   /// Name of the PC once connected, for the settings.
   String? pcName;
@@ -311,7 +337,13 @@ class HomeLinkClient implements LlmClient {
     }
     _ch = next;
     _frames = stream;
-    stream.listen(null, onDone: _drop, onError: (Object _) => _drop());
+    stream.listen(
+      (f) {
+        if (f['t'] == 'cmd') _commands.add('${f['cmd']}');
+      },
+      onDone: _drop,
+      onError: (Object _) => _drop(),
+    );
     return (next, stream);
   }
 

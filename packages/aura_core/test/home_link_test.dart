@@ -95,4 +95,24 @@ void main() {
     final bytes = s.codeUnits.toList()..[20] ^= 1;
     expect(await a.open(String.fromCharCodes(bytes)), isNull);
   });
+
+  test('the PC can ring a connected phone ("trova il telefono")', () async {
+    final (phone, pc) = _pair();
+    final code = LinkCipher.newCode();
+    final host = HomeLinkHost(brain: () => _ToolBrain(), name: 'PC');
+    expect(await host.push('ring'), 0);
+    unawaited(host.serve(pc, await LinkCipher.fromCode(code)));
+    final client = HomeLinkClient(
+      connect: () async => phone,
+      code: () async => code,
+    );
+    final got = <String>[];
+    final sub = client.commands.listen(got.add);
+    await client.probe();
+    expect(host.phones, 1);
+    expect(await host.push('ring'), 1);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(got, ['ring']);
+    await sub.cancel();
+  });
 }

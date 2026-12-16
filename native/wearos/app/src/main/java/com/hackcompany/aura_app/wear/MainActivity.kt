@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,13 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Quick replies arrive as notifications (Android 13+ asks once).
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
         setContent { MaterialTheme { AuraWatchFace() } }
     }
 }
@@ -54,14 +62,30 @@ private fun AuraWatchFace() {
     val phase by AuraLink.phase.collectAsState()
     val scope = rememberCoroutineScope()
     val activity = androidx.compose.ui.platform.LocalContext.current
-    AuraWatchScreen(text, phase) {
+    var ringing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    AuraWatchScreen(
+        text = text,
+        phase = phase,
+        ringing = ringing,
+        onFindPhone = {
+            ringing = !ringing
+            val path = if (ringing) AuraLink.FIND_PHONE else AuraLink.FIND_PHONE_STOP
+            scope.launch { runCatching { AuraLink.send(activity, path, org.json.JSONObject()) } }
+        },
+    ) {
         scope.launch { runCatching { AuraLink.activate(activity) } }
     }
 }
 
 /** Stateless screen, also rendered by the screenshot test. */
 @androidx.compose.runtime.Composable
-internal fun AuraWatchScreen(text: String, phase: String, onTap: () -> Unit) {
+internal fun AuraWatchScreen(
+    text: String,
+    phase: String,
+    ringing: Boolean = false,
+    onFindPhone: () -> Unit = {},
+    onTap: () -> Unit,
+) {
     Column(
         modifier = Modifier.fillMaxSize().background(Color(0xFF0B0D17)).padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -79,6 +103,16 @@ internal fun AuraWatchScreen(text: String, phase: String, onTap: () -> Unit) {
             textAlign = TextAlign.Center,
             maxLines = 3,
             modifier = Modifier.padding(top = 8.dp),
+        )
+        // "Find my phone": rings it loudly, even in silent mode.
+        Text(
+            text = if (ringing) "Ferma lo squillo" else "Trova il telefono",
+            color = Color(0xFF9FB0FF),
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onFindPhone)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
 }

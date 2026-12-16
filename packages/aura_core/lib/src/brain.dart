@@ -172,6 +172,53 @@ class AuraBrain {
     return answer;
   }
 
+  /// A short answer the user could send to [text] from [from], written as
+  /// the user (not as Aura): shown on the watch with "Invia" / "Cambia".
+  Future<String> suggestReply(String from, String text) async {
+    const fallback = 'Ora non posso, ti scrivo dopo!';
+    final style = adapt?.style.notes().join('; ') ?? '';
+    final req = LlmRequest(
+      system:
+          'Scrivi tu, al posto dell\'utente, la risposta a un messaggio '
+          'ricevuto. Una sola frase breve (massimo 15 parole), in italiano, '
+          'naturale e cordiale, senza virgolette e senza spiegazioni. Non '
+          'prendere impegni precisi (orari, soldi) che l\'utente non ha '
+          'detto: in quel caso rispondi che ci sente dopo.'
+          '${style.isEmpty ? '' : ' Tono dell\'utente: $style.'}',
+      turns: [Turn(TurnRole.user, 'Da $from: $text', at: clock.now())],
+      tier: ModelTier.fast,
+      maxTokens: 60,
+      toolsDisabled: true,
+    );
+    try {
+      final out = await llm
+          .stream(req)
+          .map((d) => d.text)
+          .join()
+          .timeout(const Duration(seconds: 25));
+      return cleanReply(out) ?? fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  /// First usable line of a model's suggested reply, or null.
+  static String? cleanReply(String raw) {
+    var t = raw
+        .replaceAll(RegExp(r'<think>[\s\S]*?</think>'), '')
+        .split('\n')
+        .map((l) => l.trim())
+        .firstWhere((l) => l.isNotEmpty, orElse: () => '');
+    t = t.replaceAll(
+      RegExp(r'^(risposta|reply)\s*:\s*', caseSensitive: false),
+      '',
+    );
+    t = t.replaceAll(RegExp(r"""^["“«']+|["”»']+$"""), '').trim();
+    if (t.isEmpty) return null;
+    if (t.length > 160) t = '${t.substring(0, 157).trimRight()}...';
+    return t;
+  }
+
   /// Learning while talking: style, lessons, corrections (see
   /// [Adaptation]).
   late final Adaptation? adapt =

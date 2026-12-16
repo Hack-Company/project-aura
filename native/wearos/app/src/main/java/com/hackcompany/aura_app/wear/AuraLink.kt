@@ -12,11 +12,18 @@ import org.json.JSONObject
  *   watch -> phone  /aura/activate   {}                      tap = talk to Aura
  *   phone -> watch  /aura/say        {"text": "...", "proactive": bool, "urgent": bool}
  *   phone -> watch  /aura/phase      {"phase": "idle|listening|thinking|speaking"}
+ *   phone -> watch  /aura/reply      {"id", "from", "app", "text", "suggestion"}
+ *   watch -> phone  /aura/reply/send {"id", "text"}
+ *   watch -> phone  /aura/find-phone and /aura/find-phone/stop  {}
  */
 object AuraLink {
     const val ACTIVATE = "/aura/activate"
     const val SAY = "/aura/say"
     const val PHASE = "/aura/phase"
+    const val REPLY = "/aura/reply"
+    const val REPLY_SEND = "/aura/reply/send"
+    const val FIND_PHONE = "/aura/find-phone"
+    const val FIND_PHONE_STOP = "/aura/find-phone/stop"
 
     private val _lastText = MutableStateFlow("Tocca per parlare con Aura")
     val lastText: StateFlow<String> = _lastText
@@ -37,6 +44,7 @@ object AuraLink {
                     else -> Tap.NONE
                 }
             }
+            REPLY -> Tap.GENTLE
             PHASE -> {
                 _phase.value = json.optString("phase", "idle")
                 Tap.NONE
@@ -45,11 +53,15 @@ object AuraLink {
         }
     }
 
-    suspend fun activate(context: Context) {
+    suspend fun activate(context: Context) = send(context, ACTIVATE, JSONObject())
+
+    /** Sends [data] to every connected phone; false if none got it. */
+    suspend fun send(context: Context, path: String, data: JSONObject): Boolean {
         val nodes = Wearable.getNodeClient(context).connectedNodes.await()
         val client = Wearable.getMessageClient(context)
         for (node in nodes) {
-            client.sendMessage(node.id, ACTIVATE, "{}".toByteArray()).await()
+            client.sendMessage(node.id, path, data.toString().toByteArray()).await()
         }
+        return nodes.isNotEmpty()
     }
 }

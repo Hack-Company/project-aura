@@ -5,6 +5,7 @@ void main() {
   guestTests();
   weekTests();
   tapTests();
+  replyTests();
   test('urgent alerts tap the wrist hard, normal ones gently', () async {
     final brain = AuraBrain(llm: FakeLlm(), tts: RecordingTts());
     await brain.init();
@@ -117,5 +118,32 @@ void tapTests() {
     expect(again, contains('Sono le dieci.'));
     expect(again, contains('Piove.'));
     expect(brain.phase, AuraPhase.idle);
+  });
+}
+
+void replyTests() {
+  test('Aura suggests a short reply in the user\'s name', () async {
+    final llm = FakeLlm(reply: (_) => '"Arrivo tra poco!"\nSpero vada bene.');
+    final brain = AuraBrain(llm: llm, tts: RecordingTts());
+    await brain.init();
+    final s = await brain.suggestReply('Marco', 'dove sei?');
+    expect(s, 'Arrivo tra poco!');
+    expect(llm.lastRequest!.toolsDisabled, isTrue);
+    expect(llm.lastRequest!.turns.last.text, contains('Marco'));
+  });
+
+  test('reply clean-up and watch message', () {
+    expect(AuraBrain.cleanReply('Risposta: «Ok, a dopo»'), 'Ok, a dopo');
+    expect(AuraBrain.cleanReply('<think>hmm</think>\n\n Ci sono!'), 'Ci sono!');
+    expect(AuraBrain.cleanReply('   '), isNull);
+    final m = WatchMessage.reply(
+      id: 'com.whatsapp|Marco',
+      from: 'Marco',
+      app: 'WhatsApp',
+      text: 'dove sei?',
+      suggestion: 'Arrivo!',
+    );
+    expect(m.path, WatchPaths.reply);
+    expect(WatchMessage.decode(m.path, m.json)!.data['suggestion'], 'Arrivo!');
   });
 }
