@@ -7,6 +7,7 @@ void main() {
   groupTests();
   findFileTests();
   cookingTests();
+  familyTests();
   final now = DateTime(2026, 12, 16, 10);
 
   test('deadlines are found near a deadline word only', () {
@@ -154,5 +155,34 @@ void cookingTests() {
     expect(llm.lastRequest, isNull);
     await brain.handleUtterance('avanti');
     expect(brain.cooking.active, isFalse);
+  });
+}
+
+void familyTests() {
+  test('family: each voice keeps its own memories, private stays private',
+      () async {
+    final store = InMemoryStore();
+    final llm = FakeLlm(delay: Duration.zero, reply: (_) => 'Ok.');
+    final brain = AuraBrain(llm: llm, tts: RecordingTts(), memory: store);
+    await brain.init();
+    String? who;
+    brain.takeSpeaker = () => who;
+    await brain.rememberFact('Ama il sushi');
+    who = 'giulia';
+    await brain.handleUtterance('ciao, che tempo fa?');
+    expect(brain.speaker, 'giulia');
+    await brain.rememberFact('Ha la verifica di matematica venerdì');
+    await brain.handleUtterance('consigliami come organizzare lo studio');
+    final ctx = llm.lastRequest!.system;
+    expect(ctx, contains('verifica di matematica'));
+    expect(ctx, isNot(contains('sushi')));
+    expect(llm.lastRequest!.notes, contains('giulia'));
+    final names = llm.lastRequest!.tools.map((t) => t.name).toSet();
+    expect(names, isNot(contains('cosa_hai_imparato')));
+    who = null;
+    await brain.handleUtterance('consigliami una cena');
+    expect(brain.speaker, isNull);
+    expect(llm.lastRequest!.system, contains('sushi'));
+    expect(llm.lastRequest!.system, isNot(contains('matematica')));
   });
 }

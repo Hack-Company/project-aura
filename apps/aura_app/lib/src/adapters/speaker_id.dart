@@ -26,8 +26,9 @@ class SpeakerId {
       File('${(await _dir()).path}/voice_print.bin');
 
   /// The saved profile, or null when the user has not recorded one.
-  static Future<SpeakerProfile?> load() async {
-    final f = await _file();
+  static Future<SpeakerProfile?> load() async => _read(await _file());
+
+  static Future<SpeakerProfile?> _read(File f) async {
     if (!f.existsSync()) return null;
     final bytes = await f.readAsBytes();
     if (bytes.length < 8) return null;
@@ -43,7 +44,10 @@ class SpeakerId {
 
   /// Averages the prints of the enrollment phrases and picks a threshold
   /// from how similar they are to each other. Returns the profile.
-  static Future<SpeakerProfile> save(List<Float32List> prints) async {
+  static Future<SpeakerProfile> save(List<Float32List> prints) async =>
+      _write(await _file(), prints);
+
+  static Future<SpeakerProfile> _write(File f, List<Float32List> prints) async {
     final dim = prints.first.length;
     final mean = Float32List(dim);
     for (final p in prints) {
@@ -62,7 +66,6 @@ class SpeakerId {
     for (var i = 0; i < dim; i++) {
       out.setFloat32(4 + i * 4, profile[i], Endian.little);
     }
-    final f = await _file();
     await f.parent.create(recursive: true);
     await f.writeAsBytes(out.buffer.asUint8List(), flush: true);
     return SpeakerProfile(profile, threshold);
@@ -71,6 +74,75 @@ class SpeakerId {
   /// Well below the weakest enrollment phrase (another day, another room,
   /// a cold), but above what other voices usually score.
   static double thresholdFor(double weakest) => (weakest * 0.6).clamp(0.3, 0.5);
+
+  // --- Family: other voices Aura knows by name (separate memories) -------
+
+  static Future<Directory> _familyDir() async =>
+      Directory('${(await _dir()).path}/family');
+
+  /// File names keep the name readable and safe.
+  static String _slug(String name) => name
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9àèéìòù]+'), '_')
+      .replaceAll(RegExp(r'^_+|_+$'), '');
+
+  static Future<SpeakerProfile> saveMember(
+    String name,
+    List<Float32List> prints,
+  ) async {
+    final d = await _familyDir();
+    return _write(File('${d.path}/${_slug(name)}.bin'), prints);
+  }
+
+  /// Family voices by name (as typed when recorded, lower case).
+  static Future<Map<String, SpeakerProfile>> loadFamily() async {
+    final d = await _familyDir();
+    if (!d.existsSync()) return {};
+    final out = <String, SpeakerProfile>{};
+    for (final f in d.listSync().whereType<File>()) {
+      if (!f.path.endsWith('.bin')) continue;
+      final name = f.uri.pathSegments.last.replaceAll('.bin', '');
+      final p = await _read(f);
+      if (p != null) out[name.replaceAll('_', ' ')] = p;
+    }
+    return out;
+  }
+
+  static Future<void> forgetMember(String name) async {
+    final f = File('${(await _familyDir()).path}/${_slug(name)}.bin');
+    if (f.existsSync()) await f.delete();
+  }
+
+  /// Who spoke: the best match above its threshold among the user
+  /// ([owner], name null) and the [family]. Returns (matched, name).
+  static (bool, String?) identify(
+    Float32List print,
+    SpeakerProfile? owner,
+    Map<String, SpeakerProfile> family,
+  ) {
+    var best = -1.0;
+    String? who;
+    var found = false;
+    if (owner != null) {
+      final s = cosine(print, owner.print);
+      if (s >= owner.threshold) {
+        best = s;
+        found = true;
+      }
+    }
+    for (final MapEntry(:key, :value) in family.entries) {
+      final s = cosine(print, value.print);
+      if (s >= value.threshold && s > best) {
+        best = s;
+        who = key;
+        found = true;
+      }
+    }
+    // No print of the user: anyone else counts as the user.
+    if (!found && owner == null) return (true, null);
+    return (found, who);
+  }
 
   static Future<void> forget() async {
     final f = await _file();

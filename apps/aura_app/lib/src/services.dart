@@ -671,10 +671,13 @@ class AuraServices {
         final o = _offlineStt ??= OfflineSpeechToText(m, shared: wake);
         wake?.shareMic = true;
         await stt!.use(o);
+        // Family voices: who spoke, for their own memories.
+        brain.takeSpeaker = o.takeSpeaker;
         unawaited(o.warmUp().catchError((Object _) => stt!.use(systemStt!)));
       } else {
         // The system recognizer opens the microphone itself.
         wake?.shareMic = false;
+        brain.takeSpeaker = null;
         await stt!.use(systemStt!);
       }
     }

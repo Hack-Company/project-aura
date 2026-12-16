@@ -299,6 +299,9 @@ class AuraBrain {
   Future<void> handleUtterance(String text, {bool overheard = false}) async {
     final input = text.trim();
     if (input.isEmpty) return;
+    // Family: whose voice this is (null = the user; typed text too).
+    final who = takeSpeaker?.call();
+    if (who != speaker) await setSpeaker(who);
     // Talked over a long answer: a hint that it was too long.
     final cutOff = _current == AuraPhase.speaking && _spokenNow >= 2;
     await interrupt();
@@ -316,7 +319,7 @@ class AuraBrain {
     onUserText?.call(input);
     // Every sentence is also feedback: style, corrections, rules, praise.
     _justLearned = const [];
-    if (!guestMode && !overheard) {
+    if (!guestMode && !overheard && speaker == null) {
       try {
         await adapt?.noteActivity(clock.now());
         _justLearned = await adapt?.observe(input,
@@ -738,10 +741,15 @@ class AuraBrain {
   /// Every action the model may use now (fewer in guest mode).
   List<AuraTool> get availableTools => [
     _guestTool,
-    if (guestMode)
+    if (guestMode || speaker != null) ...[
       for (final t in [...tools, ...?reminders?.tools])
         if (!_personal.hasMatch(t.name)) t,
-    if (!guestMode) ...[
+      // A family member keeps their own memories, lists and recipes.
+      if (!guestMode && memory != null) _rememberTool,
+      if (!guestMode) ...?life?.tools.where((t) => t.name.startsWith('lista')),
+      if (!guestMode) cooking.tool,
+    ],
+    if (!guestMode && speaker == null) ...[
       ...tools,
       if (memory != null) _rememberTool,
       if (memory != null) _noteTool,
@@ -1058,6 +1066,24 @@ class AuraBrain {
   /// Facts the user asked Aura to remember. Stored only on the device.
   static const factPrefix = 'fact:';
 
+  /// Family profiles: who is talking now (null = the user). Each family
+  /// member has their own memories; the user's private things stay private.
+  String? speaker;
+
+  /// The voice recognizer says who spoke the phrase just heard (set by the
+  /// app where family voices are recorded).
+  String? Function()? takeSpeaker;
+
+  /// Where the current speaker's facts live.
+  String get _factKey => speaker == null
+      ? factPrefix
+      : 'fact@${speaker!.trim().toLowerCase()}:';
+
+  Future<void> setSpeaker(String? name) async {
+    speaker = name;
+    await _refreshFacts();
+  }
+
   /// Saves a durable fact about the user (from "ricordami" or noticed by
   /// the model during a conversation).
   Future<void> rememberFact(String fact) async {
@@ -1067,7 +1093,7 @@ class AuraBrain {
     if (_facts.any((f) => f.toLowerCase() == fact.trim().toLowerCase())) return;
     final stamp =
         clock.now().microsecondsSinceEpoch.toString().padLeft(20, '0');
-    await mem.remember('$factPrefix$stamp-${_factSeq++}', fact.trim());
+    await mem.remember('$_factKey$stamp-${_factSeq++}', fact.trim());
     await _refreshFacts();
   }
 
@@ -1304,13 +1330,14 @@ class AuraBrain {
   /// "domani" keeps meaning the day after it was said.
   Future<List<(DateTime, String)>> _loadFactEntries() async {
     final all = await memory?.all() ?? const <String, String>{};
-    final keys = all.keys.where((k) => k.startsWith(factPrefix)).toList()
+    final prefix = _factKey;
+    final keys = all.keys.where((k) => k.startsWith(prefix)).toList()
       ..sort((a, b) => b.compareTo(a));
     return [
       for (final k in keys)
         (
           DateTime.fromMicrosecondsSinceEpoch(
-            int.tryParse(k.substring(factPrefix.length).split('-').first) ??
+            int.tryParse(k.substring(prefix.length).split('-').first) ??
                 0,
           ),
           all[k]!,
@@ -1661,7 +1688,7 @@ class AuraBrain {
   /// Plus up to 5 remembered facts, redacted.
   String _cloudContext() {
     final cutoff = clock.now().subtract(const Duration(minutes: 30));
-    final signals = _recent
+    final signals = (speaker != null ? const <ContextSignal>[] : _recent)
         .where((s) =>
             s.sensitivity != Sensitivity.high &&
             s.at.isAfter(cutoff) &&
@@ -1677,7 +1704,8 @@ class AuraBrain {
         '(${now.toIso8601String().substring(0, 16)})';
     final remembered = facts.isEmpty
         ? null
-        : 'Cose che sai dell\'utente (usale quando servono): '
+        : 'Cose che sai ${speaker == null ? 'dell\'utente' : 'di ${speaker!}'} '
+            '(usale quando servono): '
             '${facts.join('; ')}';
     final avoided = _avoided.isEmpty
         ? null
@@ -1727,7 +1755,8 @@ class AuraBrain {
     final q = _history.isEmpty ? '' : _history.last.text.toLowerCase();
     final now = clock.now();
     final parts = <String>[];
-    final learned = guestMode ? '' : (adapt?.notesFor(q) ?? '');
+    final learned =
+        guestMode || speaker != null ? '' : (adapt?.notesFor(q) ?? '');
     if (learned.isNotEmpty) parts.add(learned);
     if (_justLearned.any((l) => l.kind == 'style' || l.kind == 'lesson')) {
       parts.add('hai appena imparato qualcosa dall\'utente '
@@ -1736,6 +1765,14 @@ class AuraBrain {
     } else if (_justLearned.any((l) => l.kind == 'correction')) {
       parts.add("l'utente ti ha appena corretta: riconoscilo in poche parole "
           'senza scuse lunghe e rispondi bene');
+    }
+    if (speaker != null && !guestMode) {
+      parts.add(
+        'sta parlando ${speaker!}, un familiare dell\'utente (riconosciuto '
+        'dalla voce): chiamalo per nome, usa i suoi ricordi e non rivelare '
+        'nulla di privato dell\'utente (email, messaggi, agenda, spese, '
+        'salute)',
+      );
     }
     final away = guestMode ? '' : (travel?.notes() ?? '');
     if (away.isNotEmpty) parts.add(away);
