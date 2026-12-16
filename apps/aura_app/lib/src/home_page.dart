@@ -219,6 +219,8 @@ class _HomePageState extends State<HomePage> {
         }),
       )
       ..add(_brain.guestChanges.listen((_) => setState(() {})))
+      // "Nuova conversazione" (button, voice or after a full reset).
+      ..add(_brain.conversationResets.listen((_) => _clearChat()))
       ..add(
         _brain.outputs.listen((o) {
           // Urgent things for the wrist only: a guest may see the screen.
@@ -238,7 +240,7 @@ class _HomePageState extends State<HomePage> {
             unawaited(_history.add(t));
             setState(() {
               _newTurn = true;
-              _log.add(AuraOutput('› $t', OutputChannel.silent));
+              _log.add(stamped(AuraOutput('› $t', OutputChannel.silent)));
             });
             _chatChanged();
             _followChat();
@@ -283,13 +285,31 @@ class _HomePageState extends State<HomePage> {
     final raw = await widget.services.memory.recall(_chatKey);
     if (raw == null || !mounted) return;
     try {
+      // Older saves are plain texts; newer ones also keep the time.
       final old = [
         for (final e in jsonDecode(raw) as List)
-          AuraOutput('$e', OutputChannel.silent),
+          e is Map
+              ? stamped(
+                  AuraOutput('${e['t']}', OutputChannel.silent),
+                  at: DateTime.tryParse('${e['at']}'),
+                )
+              : AuraOutput('$e', OutputChannel.silent),
       ];
       setState(() => _log.insertAll(0, old));
       _followChat();
     } catch (_) {}
+  }
+
+  /// "Svuota chat": the screen and the saved chat are emptied; what Aura
+  /// knows and the conversation's thread stay.
+  void _clearChat() {
+    if (!mounted) return;
+    setState(() {
+      _log.clear();
+      _partial = '';
+      _newTurn = true;
+    });
+    _chatChanged();
   }
 
   void _chatChanged() {
@@ -299,7 +319,10 @@ class _HomePageState extends State<HomePage> {
       unawaited(
         widget.services.memory.remember(
           _chatKey,
-          jsonEncode([for (final o in keep) o.text]),
+          jsonEncode([
+            for (final o in keep)
+              {'t': o.text, 'at': chatTime[o]?.toIso8601String()},
+          ]),
         ),
       );
     });
@@ -312,9 +335,12 @@ class _HomePageState extends State<HomePage> {
         last != null &&
         !last.proactive &&
         !last.text.startsWith('› ')) {
-      _log[_log.length - 1] = AuraOutput('${last.text} ${o.text}', o.channel);
+      _log[_log.length - 1] = stamped(
+        AuraOutput('${last.text} ${o.text}', o.channel),
+        at: chatTime[last],
+      );
     } else {
-      _log.add(o);
+      _log.add(stamped(o));
     }
     if (!o.proactive) _newTurn = false;
     _chatChanged();
@@ -334,7 +360,9 @@ class _HomePageState extends State<HomePage> {
     if (text.trim().isEmpty) return;
     unawaited(_history.add(text));
     _newTurn = true;
-    setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
+    setState(
+      () => _log.add(stamped(AuraOutput('› $text', OutputChannel.silent))),
+    );
     _chatChanged();
     _followChat();
     await widget.services.voice?.endConversation();
@@ -760,8 +788,16 @@ class _HomePageState extends State<HomePage> {
                   context,
                   log: List.of(_log),
                   palette: palette,
+                  onClear: _clearChat,
+                  onNew: _brain.newConversation,
                 ),
                 icon: const Icon(Icons.open_in_full),
+              ),
+              IconButton(
+                key: const Key('chat-new'),
+                tooltip: 'Nuova conversazione',
+                onPressed: _brain.newConversation,
+                icon: const Icon(Icons.add_comment_outlined),
               ),
               if (services.voice != null)
                 IconButton(

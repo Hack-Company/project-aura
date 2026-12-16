@@ -806,6 +806,7 @@ class AuraBrain {
   List<AuraTool> get availableTools => [
     _guestTool,
     _explainTool,
+    if (!guestMode && speaker == null) ..._chatTools,
     if (guestMode || speaker != null) ...[
       for (final t in [...tools, ...?reminders?.tools])
         if (!_personal.hasMatch(t.name)) t,
@@ -1422,6 +1423,7 @@ class AuraBrain {
   Future<void> init() async {
     await _refreshFacts();
     await _loadAvoided();
+    _meetLeft = int.tryParse(await memory?.recall(meetKey) ?? '') ?? 0;
   }
 
   /// The memory was changed from outside (the "I miei dati" page, a
@@ -1660,6 +1662,94 @@ class AuraBrain {
     },
   );
 
+  /// The chat on screen is cleared and the talk starts over (the app
+  /// listens and empties its chat list).
+  final _resets = StreamController<void>.broadcast();
+  Stream<void> get conversationResets => _resets.stream;
+
+  /// "Nuova conversazione" / "svuota la chat": what was said so far is
+  /// forgotten as a conversation (memories and facts stay), the screen is
+  /// cleared. Anything Aura was saying stops.
+  void newConversation() {
+    _generation++;
+    _history.clear();
+    _used.clear();
+    if (!_resets.isClosed) _resets.add(null);
+    _setPhase(AuraPhase.idle);
+  }
+
+  /// Turns left in "getting to know you" after a full reset.
+  static const meetKey = 'meet:turns';
+  int _meetLeft = 0;
+
+  /// "Reset completo": everything learned is erased, then Aura introduces
+  /// herself and starts getting to know the user from scratch.
+  Future<void> resetEverything() async {
+    newConversation();
+    await memory?.eraseAll();
+    _facts = const [];
+    await init();
+    _meetLeft = 8;
+    await memory?.remember(meetKey, '$_meetLeft');
+    final gen = _generation;
+    await _askCloud(ModelTier.fast, gen,
+        task: 'Hai appena azzerato tutta la tua memoria su richiesta '
+            'dell\'utente e ripartì da zero. Presentati in due frasi (sei '
+            'Aura, la sua assistente, con il tuo carattere) e chiedigli come '
+            'si chiama. Una domanda sola.');
+    if (gen == _generation) _setPhase(AuraPhase.idle);
+  }
+
+  /// Runs [action] once the current answer is over, so a tool can clear
+  /// the chat without cutting its own confirmation.
+  void _afterAnswer(Future<void> Function() action) {
+    unawaited(() async {
+      try {
+        await _phase.stream
+            .firstWhere((p) => p == AuraPhase.idle)
+            .timeout(const Duration(seconds: 40));
+      } catch (_) {}
+      await action();
+    }());
+  }
+
+  late final List<AuraTool> _chatTools = [
+    FunctionTool(
+      name: 'nuova_conversazione',
+      description: 'Svuota la chat sullo schermo e inizia una nuova '
+          'conversazione da capo ("svuota la chat", "nuova conversazione", '
+          '"ricominciamo"). I ricordi e le impostazioni restano.',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) async {
+        _afterAnswer(() async => newConversation());
+        return 'fatto: appena finisci di parlare la chat si svuota. '
+            'Conferma in mezza frase';
+      },
+    ),
+    FunctionTool(
+      name: 'azzera_memoria',
+      description: 'Reset completo: cancella TUTTO quello che Aura sa '
+          'dell\'utente (ricordi, abitudini, preferenze imparate) e riparte '
+          'da zero presentandosi. Prima chiedi conferma all\'utente; chiama '
+          'con conferma=true solo dopo un sì esplicito.',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'conferma': {'type': 'boolean'},
+        },
+      },
+      run: (i) async {
+        if (i['conferma'] != true) {
+          return 'non ancora: chiedi all\'utente di confermare che vuole '
+              'cancellare tutta la memoria, non si può annullare';
+        }
+        _afterAnswer(resetEverything);
+        return 'confermato: appena finisci di parlare cancello tutto e mi '
+            'ripresento. Dillo in mezza frase';
+      },
+    ),
+  ];
+
   List<String> _preferred() {
     final q = _history.isEmpty ? '' : _history.last.text;
     final p = _routes.predict(q);
@@ -1805,9 +1895,19 @@ class AuraBrain {
         // The technical detail goes to the log, never to the user.
         // ignore: avoid_print
         print('Aura brain error: $why');
+        // The free online brain ran out of requests for a while: said as
+        // it is, with how long, instead of "repeat it" (repeating does
+        // not help and spends more of the limit).
+        final pause = RegExp(r'troppe richieste a ([^(]+?)(?: \(pausa ([^)]+)\))?$')
+            .firstMatch(why);
         final line = network
             ? LocalLines().pick(LocalLines.offline)
-            : 'Mi sono incartata un attimo. Ripetimelo, per favore.';
+            : pause != null
+                ? 'Il cervello online (${pause.group(1)}) ha finito il fiato '
+                    'per ${pause.group(2) ?? 'qualche secondo'}. Riprova tra '
+                    'poco, oppure aggiungi una riserva gratuita in '
+                    'Impostazioni.'
+                : 'Mi sono incartata un attimo. Ripetimelo, per favore.';
         try {
           await _say(line, gen);
         } catch (_) {
@@ -1918,6 +2018,17 @@ class AuraBrain {
     final learned =
         guestMode || speaker != null ? '' : (adapt?.notesFor(q) ?? '');
     if (learned.isNotEmpty) parts.add(learned);
+    // Just reset: a few turns of getting to know the user.
+    if (_meetLeft > 0 && !guestMode && speaker == null &&
+        _history.isNotEmpty && _history.last.role == TurnRole.user) {
+      _meetLeft--;
+      unawaited(memory?.remember(meetKey, '$_meetLeft'));
+      parts.add('stai conoscendo l\'utente da zero: salva con lo strumento '
+          'di memoria quello che ti dice di sé, poi rispondi breve e fai UNA '
+          'domanda per conoscerlo meglio (nome, lavoro, città, orari, '
+          'abitudini, cosa vuole che tu faccia per lui, come preferisce che '
+          'parli)');
+    }
     _lessonsNow = learned;
     // Several things in one sentence: all of them, in order.
     if (RegExp(r'\b(e poi|poi|dopo|quindi|infine|e anche)\b').hasMatch(q) &&
@@ -2097,6 +2208,7 @@ class AuraBrain {
       proactive: true, urgent: true));
 
   Future<void> dispose() async {
+    await _resets.close();
     await _guestChanges.close();
     await _phase.close();
     await _outputs.close();

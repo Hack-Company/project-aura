@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'adapters/app_lock.dart';
+import 'chat_panel.dart' show hasAuraFolder, openAuraFolder;
 import 'version.dart';
 
 /// "I miei dati": everything Aura remembers, with delete, export, erase.
@@ -209,7 +211,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Cancellare tutto?'),
-        content: const Text('Aura dimenticherà tutto quello che sa di te. Non si può annullare.'),
+        content: const Text('Aura dimenticherà tutto quello che sa di te, poi si ripresenterà e ti farà qualche domanda per conoscerti da capo. Non si può annullare.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annulla')),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Cancella')),
@@ -218,8 +220,13 @@ class _PrivacyPageState extends State<PrivacyPage> {
     );
     if (ok == true) {
       await widget.store.eraseAll();
-      await widget.brain?.reloadMemory();
       await _reload();
+      // From scratch: she introduces herself and gets to know the user.
+      final brain = widget.brain;
+      if (brain != null) {
+        if (mounted) Navigator.of(context).pop();
+        unawaited(brain.resetEverything());
+      }
     }
   }
 
@@ -303,12 +310,20 @@ class _PrivacyPageState extends State<PrivacyPage> {
               icon: const Icon(Icons.download_outlined),
               label: const Text('Esporta i miei dati')),
           const SizedBox(height: 8),
+          if (hasAuraFolder) ...[
+            OutlinedButton.icon(
+                key: const Key('open-folder'),
+                onPressed: () async => _tell(await openAuraFolder()),
+                icon: const Icon(Icons.folder_open_outlined),
+                label: const Text('Apri cartella esportazioni e log')),
+            const SizedBox(height: 8),
+          ],
           FilledButton.icon(
               key: const Key('erase'),
               style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
               onPressed: _eraseAll,
               icon: const Icon(Icons.delete_forever),
-              label: const Text('Cancella tutto')),
+              label: const Text('Reset completo: cancella tutto e ripresentati')),
         ],
       ),
     );

@@ -127,6 +127,7 @@ class LocalLlmClient implements LlmClient {
     if (!mobile &&
         eyesOn &&
         eyes != null &&
+        !(onCard && eyesLeftOff) &&
         await _models.isReady(eyes) &&
         !(onCard && await CrashGuard.isOff(eyesStep))) {
       try {
@@ -167,6 +168,22 @@ class LocalLlmClient implements LlmClient {
   /// How many layers to try on the graphics card, best first: all of them
   /// when the model fits with room for the screen's eyes and the working
   /// memory, else the share that fits, then smaller shares.
+  /// Kept free on the card: Windows' own use of it and the context.
+  static const cardReserve = 1100 * 1024 * 1024;
+
+  /// The brain comes first: when it fits the card only without its eyes,
+  /// the eyes stay off and the whole brain goes on the card (on a 4 GB
+  /// card the eyes pushed a third of the 4B onto the processor, slow at
+  /// every answer, for screenshots read once in a while).
+  static bool eyesCrowdOut(int weightBytes, int eyesBytes, int vramBytes) =>
+      vramBytes > 0 &&
+      eyesBytes > 0 &&
+      vramBytes - cardReserve >= weightBytes &&
+      vramBytes - cardReserve < weightBytes + eyesBytes;
+
+  /// The eyes were left off to keep the brain whole on the card.
+  bool eyesLeftOff = false;
+
   static List<int> gpuLayerPlan(
     int neededBytes,
     int vramBytes, {
@@ -174,9 +191,7 @@ class LocalLlmClient implements LlmClient {
     int? weightBytes,
   }) {
     if (vramBytes <= 0) return const [-1, 24, 12];
-    // Kept free: Windows' own use of the card and the context.
-    const reserve = 1100 * 1024 * 1024;
-    final room = vramBytes - reserve;
+    final room = vramBytes - cardReserve;
     if (room >= neededBytes) return [-1, layers * 3 ~/ 4, layers ~/ 2];
     // What is left for the layers once the rest (the eyes) is placed.
     final weights = weightBytes ?? neededBytes;
@@ -201,6 +216,8 @@ class LocalLlmClient implements LlmClient {
             await File(await _models.path(eyes, eyes.files.first)).length() +
             512 * 1024 * 1024;
       }
+      eyesLeftOff = eyesCrowdOut(size, eyesBytes, vramBytes);
+      if (eyesLeftOff) eyesBytes = 0;
       for (final layers in gpuLayerPlan(
         size + eyesBytes,
         vramBytes,
@@ -246,7 +263,10 @@ class LocalLlmClient implements LlmClient {
               : 'scheda video ($layers livelli su $count) e processore'
                     '${layers < count * 3 ~/ 4 ? ': lento, il cervello non '
                               'sta nella scheda, meglio uno più piccolo' : ''}';
-          status = '${model.title} su $device';
+          status =
+              '${model.title} su $device'
+              '${eyesLeftOff ? ' (vista spenta per lasciare la scheda al '
+                        'cervello)' : ''}';
           AuraLog.write('cervello: $status');
           return engine;
         } catch (e) {
@@ -666,6 +686,17 @@ const _toolHints = <String, List<String>>{
     'salva il',
   ],
   'traffico': ['traffico', 'quanto ci metto', 'coda', 'in macchina'],
+  'come_funziona_aura': [
+    'dove salv',
+    'dove trovo',
+    'come si fa',
+    'funzion',
+    'impostazion',
+  ],
+  'apri_cartella_aura': ['cartella', 'export', 'log'],
+  'nuova_conversazione': ['svuota', 'nuova conversazione', 'ricominci'],
+  'azzera_memoria': ['azzera', 'reset', 'cancella tutto', 'da zero'],
+  'apri_percorso': ['google maps', 'waze', 'percorso', 'portami', 'navigat'],
   'trova_telefono': ['telefono', 'cellulare', 'squill'],
   'cerca_ricordi': [
     'cosa mi ha detto',

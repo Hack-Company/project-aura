@@ -44,8 +44,17 @@ class _HomeLinkTileState extends State<HomeLinkTile> {
     try {
       await f();
     } catch (e) {
-      _status =
-          'Non riuscito: ${'$e'.replaceFirst(RegExp(r'^\w+(Exception|Error): '), '')}';
+      // Port taken (Windows 10048, Linux 98, macOS 48): almost always
+      // another Aura still open, perhaps hidden by the clock.
+      final busy = RegExp(
+        r'errno = (10048|98|48)\b|address already in use',
+        caseSensitive: false,
+      ).hasMatch('$e');
+      _status = busy
+          ? 'Non riuscito: la porta ${HomeLinkNet.port} è già usata da '
+                'un\'altra Aura aperta (anche vicino all\'orologio). '
+                'Chiudila con clic destro › Esci e riprova.'
+          : 'Non riuscito: ${'$e'.replaceFirst(RegExp(r'^\w+(Exception|Error): '), '')}';
     } finally {
       if (mounted) setState(() => _busy = false);
     }

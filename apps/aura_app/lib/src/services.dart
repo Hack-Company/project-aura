@@ -45,6 +45,7 @@ import 'adapters/phone_actions.dart';
 import 'adapters/phone_reader.dart';
 import 'adapters/quick_replies.dart';
 import 'adapters/receipt_reader.dart';
+import 'adapters/self_help.dart';
 import 'adapters/traffic.dart';
 import 'adapters/travel_watch.dart';
 import 'adapters/voice_docs_files.dart';
@@ -122,19 +123,22 @@ class AuraServices {
       final before = u.info?.version;
       final found = await u.check();
       if (found == null || found.version == before) return;
-      await brain.onSignal(ContextSignal(
-        kind: SignalKind.custom,
-        at: DateTime.now(),
-        summary: Updater.canInstall
-            ? 'È uscita la versione ${found.version} di Aura: la scarico e '
-                  'la installo da sola'
-            : 'È uscita la versione ${found.version} di Aura: la trovi in '
-                  'Impostazioni',
-        urgency: 0.3,
-      ));
+      await brain.onSignal(
+        ContextSignal(
+          kind: SignalKind.custom,
+          at: DateTime.now(),
+          summary: Updater.canInstall
+              ? 'È uscita la versione ${found.version} di Aura: la scarico e '
+                    'la installo da sola'
+              : 'È uscita la versione ${found.version} di Aura: la trovi in '
+                    'Impostazioni',
+          urgency: 0.3,
+        ),
+      );
       if (Updater.canInstall) await u.download();
     } catch (_) {}
   }
+
   final _homeConnector = HomeLinkConnector(gateway: _gateway);
   late final HomeLinkClient _homeClient = HomeLinkClient(
     connect: _homeConnector.connect,
@@ -172,7 +176,8 @@ class AuraServices {
   /// PC: "trova il telefono" rings the phone over the home link.
   late final AuraTool findPhoneTool = FunctionTool(
     name: 'trova_telefono',
-    description: 'Fa squillare forte il telefono dell\'utente, anche se è '
+    description:
+        'Fa squillare forte il telefono dell\'utente, anche se è '
         'in silenzioso ("dov\'è il mio telefono?", "fai suonare il '
         'telefono", "smetti di suonare").',
     inputSchema: const {
@@ -190,12 +195,16 @@ class AuraServices {
         return 'il collegamento col telefono è spento: si accende in '
             'Impostazioni › Cervello › Cervello per il telefono';
       }
-      final n = await server.host.push(i['stop'] == true ? 'ring-stop' : 'ring');
+      final n = await server.host.push(
+        i['stop'] == true ? 'ring-stop' : 'ring',
+      );
       if (n == 0) {
         return 'il telefono non è collegato adesso (fuori dalla Wi-Fi di casa '
             'o con Aura chiusa); prova dall\'orologio';
       }
-      return i['stop'] == true ? 'fatto, ha smesso' : 'il telefono sta squillando';
+      return i['stop'] == true
+          ? 'fatto, ha smesso'
+          : 'il telefono sta squillando';
     },
   );
 
@@ -427,6 +436,7 @@ class AuraServices {
           ...mail.tools,
           ...weather.tools,
           ...Traffic().tools,
+          ...const SelfHelp().tools,
         ]);
         final cal = calendar;
         brain.busyIn = (from, to) async => [
@@ -494,6 +504,7 @@ class AuraServices {
       ...HomeAssistant().tools,
       ...Weather().tools,
       ...Traffic().tools,
+      ...const SelfHelp().tools,
     ]);
     final systemStt = NativeSpeechToText();
     final stt = SwitchableSpeechToText(systemStt);
@@ -934,11 +945,14 @@ class AuraServices {
 
   /// A connection changed in settings: sources start or stop at once.
   void restartSources() {
+    // Several changes in a row: each restart works on its own copy, so
+    // one clearing the list never breaks another one still going through it.
     unawaited(() async {
-      for (final s in _subs) {
+      final old = [..._subs];
+      _subs.clear();
+      for (final s in old) {
         await s.cancel();
       }
-      _subs.clear();
       await _listenSources();
     }());
   }
