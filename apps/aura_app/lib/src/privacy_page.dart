@@ -5,6 +5,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
+
+import 'adapters/app_lock.dart';
+import 'version.dart';
 
 /// "I miei dati": everything Aura remembers, with delete, export, erase.
 class PrivacyPage extends StatefulWidget {
@@ -167,11 +171,36 @@ class _PrivacyPageState extends State<PrivacyPage> {
     }
   }
 
+  /// GDPR: every piece of data in one readable file. On a computer it
+  /// goes to Documenti/AuraOS; on a phone the share sheet saves or sends it.
   Future<void> _export() async {
-    await Clipboard.setData(ClipboardData(text: await widget.store.exportJson()));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Dati copiati negli appunti (JSON).')));
+    if (!await AppLock.instance.guardMemory(widget.store)) return;
+    final now = DateTime.now();
+    final text = DataExport.build(
+      await widget.store.all(),
+      version: '$auraVersion "$auraCodename"',
+      at: now,
+    );
+    try {
+      final mobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+      final base = mobile
+          ? (await getTemporaryDirectory()).path
+          : '${(await getApplicationDocumentsDirectory()).path}'
+                '${Platform.pathSeparator}AuraOS';
+      await Directory(base).create(recursive: true);
+      final f = File('$base${Platform.pathSeparator}${DataExport.fileName(now)}');
+      await f.writeAsString(text);
+      if (mobile) {
+        await SharePlus.instance.share(
+          ShareParams(files: [XFile(f.path)], subject: 'I miei dati di Aura'),
+        );
+        return;
+      }
+      _tell('Dati salvati in ${f.path}');
+    } catch (_) {
+      // No file system (web): the clipboard still works.
+      await Clipboard.setData(ClipboardData(text: text));
+      _tell('Dati copiati negli appunti (JSON).');
     }
   }
 

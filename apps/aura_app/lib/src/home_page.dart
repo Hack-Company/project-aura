@@ -11,6 +11,7 @@ import 'prism/home_widgets.dart';
 import 'prism/look_palette.dart';
 import 'prism/panels.dart';
 import 'prism/widgets_page.dart';
+import 'adapters/app_lock.dart';
 import 'privacy_page.dart';
 import 'settings_page.dart';
 import 'services.dart';
@@ -510,16 +511,20 @@ class _HomePageState extends State<HomePage> {
         IconButton(
           key: const Key('privacy'),
           tooltip: 'I miei dati',
-          onPressed: () => Navigator.of(context)
-              .push(
-                MaterialPageRoute<void>(
-                  builder: (_) => PrivacyPage(
-                    store: services.memory,
-                    brain: services.brain,
-                  ),
+          onPressed: () async {
+            // "Proteggi la memoria": fingerprint, face or PIN first.
+            if (!await AppLock.instance.guardMemory(services.memory)) return;
+            if (!context.mounted) return;
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => PrivacyPage(
+                  store: services.memory,
+                  brain: services.brain,
                 ),
-              )
-              .then((_) => _brain.init()),
+              ),
+            );
+            await _brain.init();
+          },
           icon: const Icon(Icons.shield_outlined),
         ),
         const SizedBox(width: 8),

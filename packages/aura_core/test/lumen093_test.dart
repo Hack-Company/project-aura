@@ -6,6 +6,7 @@ void main() {
   weekTests();
   tapTests();
   replyTests();
+  exportTests();
   test('urgent alerts tap the wrist hard, normal ones gently', () async {
     final brain = AuraBrain(llm: FakeLlm(), tts: RecordingTts());
     await brain.init();
@@ -145,5 +146,26 @@ void replyTests() {
     );
     expect(m.path, WatchPaths.reply);
     expect(WatchMessage.decode(m.path, m.json)!.data['suggestion'], 'Arrivo!');
+  });
+}
+
+void exportTests() {
+  test('GDPR export groups everything in one readable file', () {
+    final out = DataExport.build(
+      {
+        'fact:nome': 'Luca',
+        'adapt:style': '{"length":-1}',
+        'setting:vision': 'true',
+        'qualcosa': 'x',
+      },
+      version: '0.9.3',
+      at: DateTime(2026, 12, 16),
+    );
+    expect(out, contains('"Cosa so di te"'));
+    expect(out, contains('"length": -1'));
+    expect(out, contains('"Altro"'));
+    expect(out, contains('"voci": 4'));
+    expect(DataExport.fileName(DateTime(2026, 1, 5)),
+        'aura-i-miei-dati-2026-01-05.json');
   });
 }
