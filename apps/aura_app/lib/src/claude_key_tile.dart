@@ -4,12 +4,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'adapters/claude_key.dart';
 
-/// Settings: the user's own Anthropic API key, kept encrypted on the phone.
-/// With it Aura thinks with Claude, acts and searches the web.
+/// Settings: the user's own online brain. Claude or any service with an
+/// OpenAI-compatible API (OpenAI, Gemini, Mistral, OpenRouter, Groq,
+/// DeepSeek, a local Ollama, or any address). The key stays encrypted here.
 class ClaudeKeyTile extends StatefulWidget {
   const ClaudeKeyTile({super.key, required this.onChanged});
 
-  /// Re-applies the engines after the key changes.
+  /// Re-applies the engines after the settings change.
   final Future<void> Function() onChanged;
 
   @override
@@ -18,6 +19,10 @@ class ClaudeKeyTile extends StatefulWidget {
 
 class _ClaudeKeyTileState extends State<ClaudeKeyTile> {
   final _field = TextEditingController();
+  final _url = TextEditingController();
+  final _fast = TextEditingController();
+  final _smart = TextEditingController();
+  CloudConfig? _conf;
   bool? _has;
   String? _status;
   bool _busy = false;
@@ -25,27 +30,63 @@ class _ClaudeKeyTileState extends State<ClaudeKeyTile> {
   @override
   void initState() {
     super.initState();
-    ClaudeKey.read().then((k) {
-      if (mounted) setState(() => _has = k != null);
+    _load();
+  }
+
+  Future<void> _load() async {
+    final c = await ClaudeKey.config();
+    final k = await ClaudeKey.read();
+    if (!mounted) return;
+    setState(() {
+      _conf = c;
+      _has = k != null;
+      _url.text = c.baseUrl;
+      _fast.text = c.modelFast;
+      _smart.text = c.modelSmart;
     });
   }
 
   @override
   void dispose() {
     _field.dispose();
+    _url.dispose();
+    _fast.dispose();
+    _smart.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickProvider(String? id) async {
+    if (id == null || id == _conf?.provider) return;
+    await ClaudeKey.saveConfig(CloudConfig(provider: id));
+    _status = null;
+    await _load();
+    await widget.onChanged();
+  }
+
+  Future<void> _saveDetails() async {
+    final c = _conf ?? const CloudConfig();
+    await ClaudeKey.saveConfig(
+      CloudConfig(
+        provider: c.provider,
+        baseUrl: _url.text.trim(),
+        modelFast: _fast.text.trim(),
+        modelSmart: _smart.text.trim(),
+      ),
+    );
+    await _load();
+    await widget.onChanged();
   }
 
   Future<void> _save() async {
     final k = _field.text.trim();
-    if (k.isEmpty) return;
     setState(() => _busy = true);
-    await ClaudeKey.write(k);
+    await _saveDetails();
+    if (k.isNotEmpty) await ClaudeKey.write(k);
     _field.clear();
     await widget.onChanged();
     if (!mounted) return;
     setState(() {
-      _has = true;
+      _has = k.isNotEmpty || _has == true;
       _busy = false;
     });
     await _test();
@@ -62,31 +103,44 @@ class _ClaudeKeyTileState extends State<ClaudeKeyTile> {
     }
   }
 
-  /// A tiny real request: says at once if the key or the credit is wrong.
+  /// A tiny real request: says at once if the key, address or credit is
+  /// wrong.
   Future<void> _test() async {
+    final name = _conf?.info.name ?? 'il servizio';
     setState(() {
       _busy = true;
-      _status = 'Provo a parlare con Claude…';
+      _status = 'Provo a parlare con $name…';
     });
-    final client = ClaudeLlmClient(apiKey: ClaudeKey.read, webSearch: false);
+    final client = await ClaudeKey.client(webSearch: false);
     String status;
-    try {
-      final reply = await client
-          .stream(
-            LlmRequest(
-              system: 'Rispondi con una sola parola.',
-              turns: [Turn(TurnRole.user, 'Di\' "pronta".', at: DateTime.now())],
-              maxTokens: 16,
-            ),
-          )
-          .map((d) => d.text)
-          .join()
-          .timeout(const Duration(seconds: 20));
-      status = 'Collegata a Claude: "${reply.trim()}".';
-    } catch (e) {
-      status = 'Non funziona: $e';
-    } finally {
-      client.close();
+    if (client == null) {
+      status = 'Manca qualcosa: controlla chiave, indirizzo e modello.';
+    } else {
+      try {
+        final reply = await client
+            .stream(
+              LlmRequest(
+                system: 'Rispondi con una sola parola.',
+                turns: [
+                  Turn(TurnRole.user, 'Di\' "pronta".', at: DateTime.now()),
+                ],
+                maxTokens: 16,
+              ),
+            )
+            .map((d) => d.text)
+            .join()
+            .timeout(const Duration(seconds: 25));
+        status = 'Collegata a $name: "${reply.trim()}".';
+      } catch (e) {
+        status = 'Non funziona: $e';
+      } finally {
+        switch (client) {
+          case ClaudeLlmClient c:
+            c.close();
+          case OpenAiCompatLlmClient c:
+            c.close();
+        }
+      }
     }
     if (mounted) {
       setState(() {
@@ -99,53 +153,117 @@ class _ClaudeKeyTileState extends State<ClaudeKeyTile> {
   @override
   Widget build(BuildContext context) {
     final has = _has;
+    final c = _conf;
+    if (c == null || has == null) return const Text('…');
+    final p = c.info;
+    final custom = p.id == 'custom';
+    final needsKey = p.needsKey || custom;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        DropdownButtonFormField<String>(
+          key: const Key('cloud-provider'),
+          initialValue: p.id,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'Servizio',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            for (final x in CloudProvider.all)
+              DropdownMenuItem(value: x.id, child: Text(x.name)),
+          ],
+          onChanged: _busy ? null : _pickProvider,
+        ),
+        const SizedBox(height: 8),
         Text(
-          has == null
-              ? '…'
-              : has
-              ? 'Penso con Claude: risposte vere, azioni sul telefono e '
-                    'ricerche sul web. La chiave resta cifrata qui.'
-              : 'Incolla la tua chiave API Anthropic: resta cifrata sul '
-                    'telefono e non passa da nessun altro.',
+          has || !p.needsKey && !custom
+              ? 'Penso con ${p.name}: risposte vere, azioni e ricerche. '
+                    'La chiave resta cifrata qui.'
+              : 'Incolla la tua chiave API${p.keyHint.isEmpty ? '' : ' (da ${p.keyHint})'}: '
+                    'resta cifrata sul dispositivo e non passa da nessun '
+                    'altro.',
           style: const TextStyle(color: Colors.white70),
         ),
         const SizedBox(height: 8),
-        if (has == false) ...[
+        if (custom || p.id == 'ollama') ...[
+          TextField(
+            key: const Key('cloud-url'),
+            controller: _url,
+            autocorrect: false,
+            decoration: InputDecoration(
+              labelText: 'Indirizzo API',
+              hintText: p.baseUrl.isEmpty ? 'https://…/v1' : p.baseUrl,
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _saveDetails(),
+          ),
+          const SizedBox(height: 8),
+        ],
+        ExpansionTile(
+          key: const Key('cloud-models'),
+          tilePadding: EdgeInsets.zero,
+          initiallyExpanded: custom,
+          title: Text('Modelli: ${c.fast.isEmpty ? 'da scegliere' : c.fast}'),
+          children: [
+            TextField(
+              key: const Key('cloud-model-fast'),
+              controller: _fast,
+              autocorrect: false,
+              decoration: InputDecoration(
+                labelText: 'Modello veloce',
+                hintText: p.modelFast,
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _saveDetails(),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('cloud-model-smart'),
+              controller: _smart,
+              autocorrect: false,
+              decoration: InputDecoration(
+                labelText: 'Modello per le cose difficili',
+                hintText: p.modelSmart.isEmpty
+                    ? 'come il veloce'
+                    : p.modelSmart,
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _saveDetails(),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+        if (!has && needsKey) ...[
           TextField(
             key: const Key('claude-key'),
             controller: _field,
             obscureText: true,
             autocorrect: false,
             enableSuggestions: false,
-            decoration: const InputDecoration(
-              labelText: 'Chiave API (sk-ant-…)',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: custom ? 'Chiave API (se serve)' : 'Chiave API',
+              border: const OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 8),
-          FilledButton(
-            key: const Key('claude-key-save'),
-            onPressed: _busy ? null : _save,
-            child: const Text('Collega'),
-          ),
         ],
-        if (has == true)
-          Row(
-            children: [
-              FilledButton.tonal(
-                onPressed: _busy ? null : _test,
-                child: const Text('Prova'),
-              ),
-              const SizedBox(width: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            FilledButton(
+              key: const Key('claude-key-save'),
+              onPressed: _busy ? null : _save,
+              child: const Text('Collega e prova'),
+            ),
+            if (has)
               TextButton(
                 onPressed: _busy ? null : _remove,
                 child: const Text('Rimuovi chiave'),
               ),
-            ],
-          ),
+          ],
+        ),
         if (_status != null) ...[
           const SizedBox(height: 4),
           Text(_status!, key: const Key('claude-status')),

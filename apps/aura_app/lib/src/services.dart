@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:aura_cloud/aura_cloud.dart';
@@ -206,7 +207,8 @@ class AuraServices {
   /// The cloud model, or the demo stand-in when no gateway is configured.
   final LlmClient? cloudLlm;
   LocalLlmClient? _localLlm;
-  ClaudeLlmClient? _claude;
+  LlmClient? _online;
+  String _onlineSig = '';
 
   /// Self-improvement while the PC rests (desktop only; null elsewhere).
   SelfImprover? improver;
@@ -457,12 +459,16 @@ class AuraServices {
     final m = models;
     if (m == null) return;
     final brainLlm = llm;
-    // The user's own Claude key (settings) is the real cloud brain until
-    // the gateway exists; without either, the cloud is the demo stand-in.
-    final key = await ClaudeKey.read();
-    final claude = key == null
-        ? null
-        : (_claude ??= ClaudeLlmClient(apiKey: ClaudeKey.read));
+    // The user's own online brain (settings: Claude or any compatible
+    // provider) is the real cloud until the gateway exists; without either,
+    // the cloud is the demo stand-in.
+    final conf = await ClaudeKey.config();
+    final sig = '${jsonEncode(conf.toJson())}|${await ClaudeKey.ready()}';
+    if (sig != _onlineSig) {
+      _onlineSig = sig;
+      _online = await ClaudeKey.client();
+    }
+    final claude = _online;
     final realCloud = _gateway.isNotEmpty || claude != null;
     final cloud = _gateway.isEmpty ? (claude ?? cloudLlm) : cloudLlm;
     brain.briefings = realCloud;

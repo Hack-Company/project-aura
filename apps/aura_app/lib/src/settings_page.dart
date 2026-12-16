@@ -236,7 +236,7 @@ class _SettingsPageState extends State<SettingsPage> {
         HomeLinkTile(control: widget.homeLink!),
         const SizedBox(height: 16),
       ],
-      Text('Cloud (Claude)', style: title),
+      Text('Cervello online', style: title),
       const SizedBox(height: 8),
       ClaudeKeyTile(
         onChanged: () async => widget.onVoiceChanged?.call(_s ?? s),
