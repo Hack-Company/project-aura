@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -423,12 +424,13 @@ class KokoroWorker {
                     phonemeCodepoints: [cps],
                   ),
                 );
+          final loud = louder(a.samples);
           if (path == null) {
-            out.send((a.samples, a.sampleRate));
+            out.send((loud, a.sampleRate));
           } else if (a.samples.isEmpty) {
             out.send(false);
           } else {
-            final shaped = withNaturalPause(a.samples, a.sampleRate, pause);
+            final shaped = withNaturalPause(loud, a.sampleRate, pause);
             File(
               path,
             ).writeAsBytesSync(wavBytes(shaped, a.sampleRate), flush: true);
@@ -484,6 +486,38 @@ class FallbackTextToSpeech implements PreparingTextToSpeech {
     await primary.stop();
     await fallback.stop();
   }
+}
+
+/// Brings a synthesized sentence to a clear speaking level. The voice
+/// models come out quiet (the neural one well below -20 dBFS), so even at
+/// full volume Aura was hard to hear: the level is raised to about
+/// -15 dBFS (at most 8x), and the rare peaks above 0.9 are rounded off
+/// softly instead of clipping.
+Float32List louder(Float32List samples, {double target = 0.18}) {
+  if (samples.isEmpty) return samples;
+  var sum = 0.0;
+  for (final x in samples) {
+    sum += x * x;
+  }
+  final rms = math.sqrt(sum / samples.length);
+  if (rms < 1e-4) return samples;
+  final gain = (target / rms).clamp(1.0, 8.0);
+  if (gain == 1.0) return samples;
+  final out = Float32List(samples.length);
+  const knee = 0.9;
+  for (var i = 0; i < samples.length; i++) {
+    final x = samples[i] * gain;
+    final a = x.abs();
+    out[i] = a <= knee
+        ? x
+        : x.sign * (knee + (1 - knee) * _tanh((a - knee) / (1 - knee)));
+  }
+  return out;
+}
+
+double _tanh(double x) {
+  final e = math.exp(2 * x);
+  return (e - 1) / (e + 1);
 }
 
 /// 16-bit PCM mono WAV from float samples (-1..1).

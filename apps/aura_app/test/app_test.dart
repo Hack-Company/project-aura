@@ -43,7 +43,7 @@ void main() {
       find.byKey(const Key('build-version')),
       200,
     );
-    expect(find.text('AuraOS 0.9.3 “Lumen”\nsviluppo'), findsOneWidget);
+    expect(find.text('AuraOS 0.9.4 “Lumen”\nsviluppo'), findsOneWidget);
     await tester.tap(find.byKey(const Key('notify-categories')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('notify-battery')));
