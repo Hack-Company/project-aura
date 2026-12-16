@@ -9,6 +9,7 @@ import com.google.android.gms.wearable.WearableListenerService
 class AuraListenerService : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
         val kind = AuraLink.onMessage(event.path, event.data)
+        if (event.path == AuraLink.SAY) AuraComplicationService.update(this, AuraLink.lastText.value)
         if (kind == AuraLink.Tap.NONE) return
         val vibrator = getSystemService(VibratorManager::class.java).defaultVibrator
         if (kind == AuraLink.Tap.URGENT) {

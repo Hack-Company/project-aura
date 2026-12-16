@@ -91,6 +91,13 @@ jobs:
         run: gradle -p native/wearos :app:assembleDebug
       - name: Watch screenshots
         run: gradle -p native/wearos :app:testDebugUnitTest
+      - name: Aura watch faces (Watch Face Format) build
+        run: gradle -p native/wearos :watchface:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auraos-wear-watchface
+          path: native/wearos/watchface/build/outputs/apk/release/*.apk
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: auraos-wear-screenshots

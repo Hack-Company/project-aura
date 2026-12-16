@@ -48,6 +48,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.+")
     implementation("androidx.wear.compose:compose-material3:1.+")
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
+    implementation("androidx.wear.watchface:watchface-complications-data-source-ktx:1.+")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
 
     // Screenshot tests on the JVM (no emulator).

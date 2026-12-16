@@ -1,64 +1,154 @@
 import SwiftUI
+import WatchKit
 
-/// Aura's orb, the last thing she said, tap to talk. The animation adapts:
-/// paused with the wrist down (always-on), fewer frames on older watches.
-struct ContentView: View {
-    @EnvironmentObject var link: AuraLink
-    @Environment(\.isLuminanceReduced) private var dimmed
-
-    /// Older or smaller watches (under 1 GB) draw fewer frames.
-    private var interval: Double {
-        ProcessInfo.processInfo.physicalMemory < 1_000_000_000 ? 1.0 / 8 : 1.0 / 20
-    }
-
-    var body: some View {
-        VStack(spacing: 6) {
-            TimelineView(.animation(minimumInterval: interval, paused: dimmed || link.phase == "idle")) { ctx in
-                Orb(t: ctx.date.timeIntervalSinceReferenceDate, phase: link.phase, dimmed: dimmed)
-            }
-            .frame(width: 96, height: 96)
-            .onTapGesture { link.activate() }
-            Text(link.lastText)
-                .font(.footnote)
-                .multilineTextAlignment(.center)
-                .lineLimit(4)
-                .opacity(dimmed ? 0.6 : 1)
+/// The five approved looks. Apple Watch has no third-party faces, so they
+/// are Aura's own screen (and Aura sits on system faces as a complication).
+enum FaceStyle: String, CaseIterable, Identifiable {
+    case prism, plasma, fire, rift, aurora
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .prism: return "Nucleo prismatico"
+        case .plasma: return "Plasma"
+        case .fire: return "Fuoco"
+        case .rift: return "Squarcio nello spazio"
+        case .aurora: return "Aurora boreale"
         }
-        .padding(.horizontal, 6)
+    }
+    var glow: Color {
+        switch self {
+        case .prism: return Color(red: 0.6, green: 0.75, blue: 1)
+        case .plasma: return Color(red: 0.75, green: 0.4, blue: 1)
+        case .fire: return Color(red: 1, green: 0.6, blue: 0.25)
+        case .rift: return Color(red: 0.88, green: 0.44, blue: 1)
+        case .aurora: return Color(red: 0.3, green: 1, blue: 0.65)
+        }
     }
 }
 
-/// Layered glowing light, cheap to draw (a few gradients per frame).
-struct Orb: View {
-    let t: Double
-    let phase: String
-    let dimmed: Bool
+struct ContentView: View {
+    @EnvironmentObject var link: AuraLink
+    @AppStorage("faceStyle") private var styleRaw = FaceStyle.prism.rawValue
+    @Environment(\.isLuminanceReduced) private var dimmed
+    @State private var picking = false
 
-    private var tint: Color {
-        switch phase {
-        case "listening": return Color(red: 0.35, green: 0.85, blue: 1)
-        case "thinking": return Color(red: 0.75, green: 0.5, blue: 1)
-        case "speaking": return Color(red: 1, green: 0.75, blue: 0.45)
-        default: return Color(red: 0.35, green: 0.66, blue: 1)
-        }
+    private var style: FaceStyle { FaceStyle(rawValue: styleRaw) ?? .prism }
+
+    /// Older watches (under 1 GB) keep the picture still: no animation cost.
+    private var animate: Bool {
+        !dimmed && ProcessInfo.processInfo.physicalMemory >= 1_000_000_000
     }
 
     var body: some View {
-        Canvas { ctx, size in
-            let c = CGPoint(x: size.width / 2, y: size.height / 2)
-            let pulse = phase == "idle" ? 0 : 0.08 * sin(t * 4)
-            let r = min(size.width, size.height) / 2 * (0.82 + pulse)
-            for (i, k) in [1.0, 0.7, 0.42].enumerated() {
-                let rr = r * k
-                let off = CGFloat(sin(t * (1.3 + Double(i)) + Double(i))) * r * 0.06
-                let rect = CGRect(x: c.x - rr + off, y: c.y - rr - off, width: rr * 2, height: rr * 2)
-                ctx.fill(Path(ellipseIn: rect), with: .radialGradient(
-                    Gradient(colors: [tint.opacity(dimmed ? 0.35 : 0.9 - Double(i) * 0.15), .clear]),
-                    center: c, startRadius: 0, endRadius: rr))
+        GeometryReader { geo in
+            ZStack {
+                Image("face_\(style.rawValue)")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                    .opacity(dimmed ? 0.25 : 1)
+                // A slow breath of light over the picture: two gradients,
+                // a few frames a second, paused with the wrist down.
+                TimelineView(.animation(minimumInterval: 1.0 / 12, paused: !animate)) { ctx in
+                    let t = ctx.date.timeIntervalSinceReferenceDate
+                    let k = link.phase == "idle" ? 0.5 : 2.0
+                    RadialGradient(
+                        colors: [style.glow.opacity(0.10 + 0.08 * sin(t * k)), .clear],
+                        center: .center, startRadius: 0, endRadius: geo.size.width * 0.55)
+                        .blendMode(.screen)
+                }
+                .allowsHitTesting(false)
+                Overlay(style: style, text: link.lastText, dimmed: dimmed)
+                    .padding(.horizontal, 8)
             }
-            let core = r * 0.22
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - core, y: c.y - core, width: core * 2, height: core * 2)),
-                     with: .color(.white.opacity(dimmed ? 0.4 : 0.95)))
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture { link.activate() }
+            .onLongPressGesture { picking = true }
+        }
+        .sheet(isPresented: $picking) {
+            List(FaceStyle.allCases) { s in
+                Button {
+                    styleRaw = s.rawValue
+                    picking = false
+                } label: {
+                    HStack {
+                        Image("face_\(s.rawValue)").resizable().scaledToFill()
+                            .frame(width: 34, height: 34).clipShape(Circle())
+                        Text(s.title)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Time, date and Aura's last sentence, laid out as in the approved renders.
+struct Overlay: View {
+    let style: FaceStyle
+    let text: String
+    let dimmed: Bool
+
+    private func time(_ size: CGFloat, _ weight: Font.Weight) -> some View {
+        Text(Date(), style: .time)
+            .font(.system(size: size, weight: weight, design: .default))
+            .monospacedDigit()
+            .shadow(color: .black.opacity(0.6), radius: 6)
+    }
+
+    private var date: some View {
+        Text(Date().formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)).uppercased())
+            .font(.system(size: 12, weight: .medium))
+            .tracking(2)
+            .opacity(0.8)
+    }
+
+    private var card: some View {
+        Text(text)
+            .font(.system(size: 13))
+            .lineLimit(3)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.ultraThinMaterial.opacity(dimmed ? 0 : 1), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    var body: some View {
+        switch style {
+        case .prism:
+            VStack {
+                HStack(alignment: .top) { date; Spacer(); time(36, .light) }
+                Spacer()
+                card
+            }.padding(.vertical, 10)
+        case .plasma:
+            VStack(alignment: .leading, spacing: 0) {
+                Spacer()
+                date
+                time(64, .bold)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 14)
+        case .fire:
+            VStack(alignment: .leading) {
+                time(40, .light)
+                date
+                Spacer()
+                card
+            }.padding(.vertical, 10)
+        case .rift:
+            VStack {
+                date
+                Spacer()
+                time(50, .thin)
+                Spacer()
+                Text(text).font(.system(size: 11)).lineLimit(2).opacity(0.8)
+            }.padding(.vertical, 12)
+        case .aurora:
+            VStack(spacing: 2) {
+                Spacer()
+                time(58, .thin)
+                date
+                Text(text).font(.system(size: 12)).lineLimit(2).opacity(0.85).padding(.top, 6)
+            }.padding(.bottom, 14)
         }
     }
 }

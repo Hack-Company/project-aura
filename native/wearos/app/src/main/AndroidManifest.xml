@@ -26,5 +26,22 @@
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/aura" />
             </intent-filter>
         </service>
+        <!-- Aura's last sentence on any watch face. -->
+        <service
+            android:name="com.hackcompany.aura_app.wear.AuraComplicationService"
+            android:exported="true"
+            android:label="Aura"
+            android:icon="@android:drawable/ic_btn_speak_now"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="LONG_TEXT,SHORT_TEXT" />
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="0" />
+        </service>
     </application>
 </manifest>

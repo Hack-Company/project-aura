@@ -9,7 +9,11 @@ targets:
   AuraWatch:
     type: application
     platform: watchOS
-    sources: [AuraWatch]
+    sources:
+      - path: AuraWatch
+        excludes: ["Faces/*"]
+      - path: AuraWatch/Faces
+        buildPhase: resources
     info:
       path: AuraWatch/Info.plist
       properties:
