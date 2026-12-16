@@ -1,5 +1,6 @@
 import 'chat_panel.dart';
 import 'command_history.dart';
+import 'prism/glass.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -36,6 +37,53 @@ class _HomePageState extends State<HomePage> {
     _layout.value = await WidgetLayout.load(widget.services.memory, _specs);
   }
 
+  /// Right click on a panel: a small glass menu with "Aggiorna".
+  Future<void> _panelMenu(
+    BuildContext context,
+    AuraWidgetSpec w,
+    Offset at,
+    LookPalette p,
+  ) async {
+    final size = MediaQuery.sizeOf(context);
+    final left = at.dx.clamp(8.0, size.width - 208);
+    final top = at.dy.clamp(8.0, size.height - 64);
+    final go = await showGeneralDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Chiudi',
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 120),
+      pageBuilder: (ctx, _, _) => BackdropGroup(
+        child: Stack(
+          children: [
+            Positioned(
+              left: left,
+              top: top,
+              width: 200,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Glass(
+                  key: const Key('panel-menu'),
+                  palette: p,
+                  radius: 14,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: ListTile(
+                    key: const Key('panel-refresh'),
+                    dense: true,
+                    leading: const Icon(Icons.refresh, size: 20),
+                    title: Text('Aggiorna ${w.title}'),
+                    onTap: () => Navigator.of(ctx).pop(true),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (go == true) await widget.services.dashboard.refresh(w.id);
+  }
+
   /// A side column: the widgets from the top, those pinned to the bottom
   /// (music) at the bottom; scrolls when they do not fit.
   Widget _widgetColumn(WidgetSide side, LookPalette p) =>
@@ -45,8 +93,11 @@ class _HomePageState extends State<HomePage> {
           animation: widget.services.dashboard,
           builder: (context, _) {
             final shown = layout.shown(_specs, side);
-            Widget one(AuraWidgetSpec w) => KeyedSubtree(
+            Widget one(AuraWidgetSpec w) => GestureDetector(
               key: Key('home-widget-${w.id}'),
+              behavior: HitTestBehavior.deferToChild,
+              onSecondaryTapUp: (d) =>
+                  _panelMenu(context, w, d.globalPosition, p),
               child: w.build(context, widget.services.dashboard, p),
             );
             final top = [

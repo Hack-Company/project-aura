@@ -74,6 +74,22 @@ class Dashboard extends ChangeNotifier {
     if (pc != null) _every(const Duration(seconds: 45), _playing);
   }
 
+  /// Right click › Aggiorna: reads that panel's data again now.
+  Future<void> refresh(String id) async {
+    final f = switch (id) {
+      'meteo' when weather != null => _weather,
+      'oggi' when calendar != null => _agenda,
+      'email' when mail != null => _mail,
+      'musica' when pc != null => _playing,
+      'sveglie' => _alarms,
+      'spesa' => _shopping,
+      'computer' => _sys,
+      _ => null,
+    };
+    if (f != null) await _safe(f);
+    notifyListeners();
+  }
+
   void _every(Duration d, Future<void> Function() f) {
     unawaited(_safe(f));
     _timers.add(Timer.periodic(d, (_) => _safe(f)));

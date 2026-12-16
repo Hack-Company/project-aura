@@ -3,6 +3,7 @@ import 'package:aura_app/src/prism/panels.dart';
 import 'package:aura_app/src/prism/home_widgets.dart';
 import 'package:aura_app/src/services.dart';
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -103,5 +104,26 @@ void main() {
     );
     expect(ora.dx, lessThan(400));
     expect(riposo.dx, greaterThan(880));
+  });
+
+  testWidgets('right click on a panel: glass menu with Aggiorna', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final services = AuraServices.create(llm: FakeLlm(delay: Duration.zero));
+    await tester.pumpWidget(AuraApp(services: services));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(
+      find.byKey(const Key('home-widget-ora')),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('panel-menu')), findsOneWidget);
+    expect(find.text('Aggiorna Ora'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('panel-refresh')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('panel-menu')), findsNothing);
   });
 }
