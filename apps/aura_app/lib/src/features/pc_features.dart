@@ -228,7 +228,12 @@ class PcFeatures {
 
   /// Starts the light watchers: clipboard, front window (only while some
   /// context reminder waits), and the PC guard every 6 hours.
+  bool _started = false;
+
   Future<void> start() async {
+    // Once: a second start doubled every watcher (each warning said twice).
+    if (_started) return;
+    _started = true;
     brain.contextReminders = contextReminders;
     brain.onUserText = (t) => unawaited(style.observe(t));
     unawaited(docs.load());
@@ -267,6 +272,7 @@ class PcFeatures {
     // long at the screen, new messages on Telegram and WhatsApp ----------
     var ramHigh = 0;
     var warnedAt = DateTime(2000);
+    var episode = false;
     var active = 0; // seconds at the PC without a real break
     var unread = <String, int>{};
     _timers.add(
@@ -280,9 +286,14 @@ class PcFeatures {
             for (final g in GpuLoad.instance.sample())
               if ((g.tempC ?? 0) >= 87) g,
           ];
+          // Once per episode: again only after memory went back under 85%
+          // and the card cooled down, or after 3 hours.
+          if (s.ramPercent < 85 && hot.isEmpty) episode = false;
           if ((ramHigh >= 2 || hot.isNotEmpty) &&
-              now.difference(warnedAt) > const Duration(minutes: 30)) {
+              (!episode ||
+                  now.difference(warnedAt) > const Duration(hours: 3))) {
             warnedAt = now;
+            episode = true;
             if (hot.isNotEmpty) {
               _tell(
                 'La scheda video è a ${hot.first.tempC} gradi: '
@@ -290,7 +301,9 @@ class PcFeatures {
               );
             } else {
               final top = (await runPowerShell(
-                r"Get-Process | Sort-Object WorkingSet64 -Descending | "
+                r"Get-Process | Where-Object { $_.ProcessName -notin "
+                r"'Memory Compression','System','Registry','Idle','vmmem' } | "
+                r"Sort-Object WorkingSet64 -Descending | "
                 r"Select-Object -First 1 | ForEach-Object { $_.ProcessName + "
                 r"'|' + [math]::Round($_.WorkingSet64/1GB,1) }",
               )).trim().split('|');
@@ -323,16 +336,19 @@ class PcFeatures {
             final n = int.tryParse(m.group(1) ?? m.group(3) ?? '') ?? 0;
             counts[m.group(2)!] = n;
           }
+          // A window that disappears for a moment (minimized to the tray)
+          // is not "0 unread": the last count stays, so the same messages
+          // are never announced twice. Only a title with no number resets.
           for (final MapEntry(key: app, value: n) in counts.entries) {
             if (n > (unread[app] ?? 0)) {
               _tell(
-                n == 1
+                n - (unread[app] ?? 0) == 1
                     ? 'Hai un messaggio nuovo su $app.'
-                    : 'Hai $n messaggi nuovi su $app.',
+                    : 'Hai ${n - (unread[app] ?? 0)} messaggi nuovi su $app.',
               );
             }
+            unread[app] = n;
           }
-          unread = counts;
         } catch (_) {}
       }),
     );

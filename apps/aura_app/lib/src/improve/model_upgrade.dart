@@ -94,6 +94,7 @@ class ModelUpgradeJob implements ImprovementJob {
     'qwen3.5-0.8b': 20,
     'qwen3.5-2b-q4km': 35,
     'qwen3.5-4b-q4km': 60,
+    'qwen3.5-9b-iq3xxs': 68,
     'qwen3.5-9b-q4km': 75,
   };
 

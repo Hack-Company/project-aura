@@ -469,7 +469,8 @@ class AuraServices {
     if (brainLlm != null && cloud != null) {
       final model = await _brainModel(s, m);
       if (model != null) {
-        if (_localLlm?.model.id != model.id) {
+        final eyes = await memory.recall(visionKey) != 'off';
+        if (_localLlm?.model.id != model.id || _localLlm?.eyesOn != eyes) {
           await _localLlm?.dispose();
           _localLlm = null;
         }
@@ -482,7 +483,8 @@ class AuraServices {
                 gpu: _desktop && (await PcHardware.detect()).usableGpu,
               )
               ..vramBytes = (await PcHardware.detect()).vramBytes
-              ..gpuIndex = (await PcHardware.detect()).gpuIndex;
+              ..gpuIndex = (await PcHardware.detect()).gpuIndex
+              ..eyesOn = eyes;
         // The tuning the self-improvement found best on the user's requests.
         final tuned = await memory.recall(TuneJob.key);
         if (tuned != null && LocalLlmClient.variants.contains(tuned)) {
@@ -638,6 +640,9 @@ class AuraServices {
   /// Settings key: the user picked the cleverer (slower) brain on the PC.
   static const smartBrainKey = 'setting:pcBrainSmart';
 
+  /// Screen vision on the PC ("off" to turn it off; on by default).
+  static const visionKey = 'setting:vision';
+
   /// Aura's loudness as set by the user (0.1-1).
   double _volume = 1;
 
@@ -677,9 +682,12 @@ class AuraServices {
         await memory.forget(smartBrainKey);
       }
     }
-    final smart = _desktop && await memory.recall(smartBrainKey) == 'true';
+    final pick = _desktop ? await memory.recall(smartBrainKey) : null;
+    final smart = pick == 'true' || pick == 'lite';
     final full = _mobile
         ? SpeechModel.offlineBrainPhone
+        : pick == 'lite'
+        ? SpeechModel.offlineBrainPc9bLite
         : smart
         ? SpeechModel.offlineBrainPc9b
         : _desktop
@@ -691,9 +699,11 @@ class AuraServices {
     for (final model in [
       wanted,
       full,
+      // While the chosen one downloads: the lightest PC brain first.
       if (_desktop) ...[
-        SpeechModel.offlineBrainPc9b,
         SpeechModel.offlineBrainPc4b,
+        SpeechModel.offlineBrainPc9bLite,
+        SpeechModel.offlineBrainPc9b,
       ],
       SpeechModel.offlineBrain,
       SpeechModel.offlineBrainLite,

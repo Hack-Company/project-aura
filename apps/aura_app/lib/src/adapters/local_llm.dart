@@ -29,6 +29,10 @@ class LocalLlmClient implements LlmClient {
   /// Where the brain runs, for the settings ("scheda video" or "CPU").
   String device = '';
 
+  /// Screen vision on (Impostazioni › Vista dello schermo): the eyes are
+  /// loaded with the brain. Off saves about 0,7 GB of video memory.
+  bool eyesOn = true;
+
   /// Phone temperature (Android thermal status), checked before each answer.
   final Future<int> Function()? thermal;
 
@@ -120,6 +124,7 @@ class LocalLlmClient implements LlmClient {
     const eyesStep = 'vista sulla scheda video';
     final onCard = device.startsWith('scheda');
     if (!mobile &&
+        eyesOn &&
         eyes != null &&
         await _models.isReady(eyes) &&
         !(onCard && await CrashGuard.isOff(eyesStep))) {

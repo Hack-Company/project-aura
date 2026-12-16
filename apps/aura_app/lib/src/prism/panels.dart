@@ -60,19 +60,31 @@ class PanelRow extends StatelessWidget {
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Color(0x14FFFFFF))),
       ),
-      child: Row(
-        children: [
-          Flexible(child: Text(left, overflow: TextOverflow.ellipsis)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              right,
-              textAlign: TextAlign.right,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white70),
+      // The left label takes at most 60% of the row and the value always
+      // ends at the right edge, so numbers line up (a Flexible next to an
+      // Expanded left the unused space at the end, a different amount on
+      // each row).
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: box.maxWidth * 0.6),
+              child: Text(left, overflow: TextOverflow.ellipsis),
             ),
-          ),
-        ],
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                right,
+                textAlign: TextAlign.right,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

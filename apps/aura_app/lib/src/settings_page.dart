@@ -133,13 +133,18 @@ class _SettingsPageState extends State<SettingsPage> {
     ];
   }
 
-  /// The cleverer (slower) brain is chosen on this PC.
-  bool _smart = false;
+  /// The brain picked on this PC beyond the recommended one: '' (none),
+  /// 'lite' (9B light) or 'true' (full 9B).
+  String _pick = '';
+  bool get _smart => _pick.isNotEmpty;
 
-  Future<void> _setSmart(bool on) async {
-    _smart = on;
-    if (on) {
-      await widget.store.remember(AuraServices.smartBrainKey, 'true');
+  /// Screen vision on the PC (on unless turned off).
+  bool _vision = true;
+
+  Future<void> _setPick(String pick) async {
+    _pick = pick;
+    if (pick.isNotEmpty) {
+      await widget.store.remember(AuraServices.smartBrainKey, pick);
     } else {
       await widget.store.forget(AuraServices.smartBrainKey);
     }
@@ -150,15 +155,17 @@ class _SettingsPageState extends State<SettingsPage> {
     super.initState();
     () async {
       final s = await AuraSettings.load(widget.store);
-      final smart =
-          await widget.store.recall(AuraServices.smartBrainKey) == 'true';
+      final pick = await widget.store.recall(AuraServices.smartBrainKey) ?? '';
+      final vision =
+          await widget.store.recall(AuraServices.visionKey) != 'off';
       final imp = widget.improver;
       final improveOn = imp == null ? null : await imp.enabled;
       final stats = imp == null ? const <String, int>{} : await imp.stats();
       if (mounted) {
         setState(() {
           _s = s;
-          _smart = smart;
+          _pick = pick;
+          _vision = vision;
           _improveOn = improveOn;
           _improveStats = stats;
         });
@@ -293,7 +300,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   'e senza internet.',
               enabled: s.brain == BrainEngine.device && !_smart,
               onEnabled: (on) async {
-                await _setSmart(false);
+                await _setPick('');
                 await _update(
                   (_s ?? s).copyWith(
                     brain: on ? BrainEngine.device : BrainEngine.cloud,
@@ -307,33 +314,92 @@ class _SettingsPageState extends State<SettingsPage> {
                 // alone, or with less memory, it would fill the PC.
                 h.usableGpu &&
                 h.ramGb >= 15;
-            if (!smarter) return fast;
+            final brainNow = _pick == 'lite'
+                ? SpeechModel.offlineBrainPc9bLite
+                : _smart
+                ? SpeechModel.offlineBrainPc9b
+                : h.recommendedBrain;
+            final eyes = SpeechModel.visionFor(brainNow);
+            final vision = eyes == null
+                ? const SizedBox.shrink()
+                : FutureBuilder<bool>(
+                    future: models.isReady(eyes),
+                    builder: (context, ready) => SwitchListTile(
+                      key: const Key('vision-switch'),
+                      contentPadding: EdgeInsets.zero,
+                      secondary: const Icon(Icons.visibility_outlined),
+                      title: const Text('Vista dello schermo'),
+                      subtitle: Text(
+                        ready.data == true
+                            ? 'Chiedimi "cosa vedi?" o "leggimi questo errore": '
+                                  'guardo lo schermo con il cervello del PC, '
+                                  'senza internet. Spenta libera circa 0,7 GB '
+                                  'della scheda video.'
+                            : 'Si scarica insieme al cervello del PC '
+                                  '(circa 0,7 GB), poi si accende da sola.',
+                      ),
+                      value: _vision,
+                      onChanged: s.brain != BrainEngine.device
+                          ? null
+                          : (on) async {
+                              setState(() => _vision = on);
+                              if (on) {
+                                await widget.store.forget(
+                                  AuraServices.visionKey,
+                                );
+                              } else {
+                                await widget.store.remember(
+                                  AuraServices.visionKey,
+                                  'off',
+                                );
+                              }
+                              await widget.onVoiceChanged?.call(_s ?? s);
+                            },
+                    ),
+                  );
+            if (!smarter) return Column(children: [fast, vision]);
             return Column(
               children: [
                 fast,
-                ModelTile(
-                  key: const Key('model-brain-smart'),
-                  store: models,
-                  model: SpeechModel.offlineBrainPc9b,
-                  companions: const [SpeechModel.visionPc9b],
-                  onCompanionReady: () async =>
-                      widget.onVoiceChanged?.call(_s ?? s),
-                  description:
-                      'Più intelligente: ragiona meglio e sbaglia meno, ma su '
-                      'questo computer risponde più lentamente (parte del '
-                      'lavoro passa al processore).',
-                  enabled: s.brain == BrainEngine.device && _smart,
-                  onEnabled: (on) async {
-                    await _setSmart(on);
-                    final cur = _s ?? s;
-                    if (on && cur.brain != BrainEngine.device) {
-                      await _update(cur.copyWith(brain: BrainEngine.device));
-                    } else {
-                      await widget.onVoiceChanged?.call(cur);
-                      if (mounted) setState(() {});
-                    }
-                  },
-                ),
+                for (final (pick, model, text) in [
+                  (
+                    'lite',
+                    SpeechModel.offlineBrainPc9bLite,
+                    'Via di mezzo: il 9B in versione leggera. Ragiona meglio '
+                        'del 4B, usa circa 2 GB di memoria in meno del 9B e '
+                        'risponde più in fretta.',
+                  ),
+                  (
+                    'true',
+                    SpeechModel.offlineBrainPc9b,
+                    'Più intelligente: ragiona meglio e sbaglia meno, ma su '
+                        'questo computer risponde più lentamente e occupa '
+                        'molta memoria (parte del lavoro passa al processore).',
+                  ),
+                ])
+                  ModelTile(
+                    key: Key(
+                      pick == 'lite' ? 'model-brain-lite' : 'model-brain-smart',
+                    ),
+                    store: models,
+                    model: model,
+                    companions: const [SpeechModel.visionPc9b],
+                    onCompanionReady: () async =>
+                        widget.onVoiceChanged?.call(_s ?? s),
+                    description: text,
+                    enabled: s.brain == BrainEngine.device && _pick == pick,
+                    onEnabled: (on) async {
+                      await _setPick(on ? pick : '');
+                      final cur = _s ?? s;
+                      if (on && cur.brain != BrainEngine.device) {
+                        await _update(cur.copyWith(brain: BrainEngine.device));
+                      } else {
+                        await widget.onVoiceChanged?.call(cur);
+                        if (mounted) setState(() {});
+                      }
+                    },
+                  ),
+                vision,
               ],
             );
           },
