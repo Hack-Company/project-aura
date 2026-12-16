@@ -4,6 +4,9 @@
 #include <flutter/standard_method_codec.h>
 
 #include <optional>
+#include <shellapi.h>
+
+#include "resource.h"
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -37,6 +40,7 @@ bool FlutterWindow::OnCreate() {
           &flutter::StandardMethodCodec::GetInstance());
   RegisterHotKey(GetHandle(), kAuraHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
                  'A');
+  AddTrayIcon();
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -50,7 +54,63 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::AddTrayIcon() {
+  NOTIFYICONDATA nid = {};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = GetHandle();
+  nid.uID = 1;
+  nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  nid.uCallbackMessage = kTrayMessage;
+  nid.hIcon = static_cast<HICON>(
+      LoadImage(GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_APP_ICON),
+                IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON), 0));
+  wcscpy_s(nid.szTip, L"Aura (Ctrl+Alt+A per parlarle)");
+  tray_added_ = Shell_NotifyIcon(NIM_ADD, &nid) == TRUE;
+}
+
+void FlutterWindow::RemoveTrayIcon() {
+  if (!tray_added_) return;
+  NOTIFYICONDATA nid = {};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = GetHandle();
+  nid.uID = 1;
+  Shell_NotifyIcon(NIM_DELETE, &nid);
+  tray_added_ = false;
+}
+
+void FlutterWindow::BringToFront() {
+  HWND hwnd = GetHandle();
+  if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+  ShowWindow(hwnd, SW_SHOW);
+  SetForegroundWindow(hwnd);
+}
+
+void FlutterWindow::ShowTrayMenu() {
+  HMENU menu = CreatePopupMenu();
+  AppendMenu(menu, MF_STRING, kTrayOpen, L"Apri Aura");
+  AppendMenu(menu, MF_STRING, kTrayListen, L"Parla con Aura\tCtrl+Alt+A");
+  AppendMenu(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenu(menu, MF_STRING, kTrayQuit, L"Esci da Aura");
+  POINT pt;
+  GetCursorPos(&pt);
+  SetForegroundWindow(GetHandle());
+  UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x,
+                            pt.y, 0, GetHandle(), nullptr);
+  DestroyMenu(menu);
+  if (cmd == kTrayOpen) {
+    BringToFront();
+  } else if (cmd == kTrayListen) {
+    BringToFront();
+    if (hotkey_channel_) hotkey_channel_->InvokeMethod("pressed", nullptr);
+  } else if (cmd == kTrayQuit) {
+    quitting_ = true;
+    DestroyWindow(GetHandle());
+  }
+}
+
 void FlutterWindow::OnDestroy() {
+  RemoveTrayIcon();
   UnregisterHotKey(GetHandle(), kAuraHotkeyId);
   hotkey_channel_ = nullptr;
   if (flutter_controller_) {
@@ -78,11 +138,28 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_CLOSE:
+      // Closing the window keeps Aura running in the tray (she is an
+      // always-on assistant); "Esci da Aura" in the tray menu quits.
+      if (tray_added_ && !quitting_) {
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+      }
+      break;
+    case kTrayMessage:
+      if (LOWORD(lparam) == WM_LBUTTONUP ||
+          LOWORD(lparam) == WM_LBUTTONDBLCLK) {
+        BringToFront();
+        return 0;
+      }
+      if (LOWORD(lparam) == WM_RBUTTONUP || LOWORD(lparam) == WM_CONTEXTMENU) {
+        ShowTrayMenu();
+        return 0;
+      }
+      break;
     case WM_HOTKEY:
       if (wparam == kAuraHotkeyId) {
-        if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-        ShowWindow(hwnd, SW_SHOW);
-        SetForegroundWindow(hwnd);
+        BringToFront();
         if (hotkey_channel_) hotkey_channel_->InvokeMethod("pressed", nullptr);
         return 0;
       }

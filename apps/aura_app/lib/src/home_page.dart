@@ -1,4 +1,5 @@
 import 'chat_panel.dart';
+import 'command_history.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -183,6 +184,7 @@ class _HomePageState extends State<HomePage> {
         // What was heard by voice shows up in the chat like typed text.
         ..add(
           voice.heard.listen((t) {
+            unawaited(_history.add(t));
             setState(() {
               _newTurn = true;
               _log.add(AuraOutput('› $t', OutputChannel.silent));
@@ -271,7 +273,15 @@ class _HomePageState extends State<HomePage> {
     final text = _input.text;
     _input.clear();
     _inputFocus.requestFocus(); // keep typing without clicking again
+    await _ask(text);
+  }
+
+  late final _history = CommandHistory(widget.services.brain.memory);
+
+  /// Asks Aura as if typed: the box, the history, the copied-text offer.
+  Future<void> _ask(String text) async {
     if (text.trim().isEmpty) return;
+    unawaited(_history.add(text));
     _newTurn = true;
     setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
     _chatChanged();
@@ -606,6 +616,52 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
         ),
+        if (widget.services.features?.copiedOffer case final offer?)
+          ValueListenableBuilder(
+            valueListenable: offer,
+            builder: (_, text, _) => text == null
+                ? const SizedBox.shrink()
+                : Padding(
+                    key: const Key('copied-offer'),
+                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Icon(Icons.content_paste, size: 16),
+                        const Text(
+                          'Hai copiato un testo lungo:',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                        ActionChip(
+                          key: const Key('copied-summary'),
+                          label: const Text('Riassumilo'),
+                          onPressed: () {
+                            offer.value = null;
+                            _ask('Riassumi il testo copiato');
+                          },
+                        ),
+                        ActionChip(
+                          key: const Key('copied-translate'),
+                          label: const Text('Traducilo'),
+                          onPressed: () {
+                            offer.value = null;
+                            _ask(
+                              'Traduci il testo copiato (in italiano, o in '
+                              'inglese se è già in italiano)',
+                            );
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Lascia stare',
+                          iconSize: 16,
+                          icon: const Icon(Icons.close),
+                          onPressed: () => offer.value = null,
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
           child: Row(
@@ -633,6 +689,17 @@ class _HomePageState extends State<HomePage> {
                       borderSide: BorderSide(color: palette.a),
                     ),
                   ),
+                ),
+              ),
+              IconButton(
+                key: const Key('history-open'),
+                tooltip: 'Richieste recenti',
+                icon: const Icon(Icons.history),
+                onPressed: () => showCommandHistory(
+                  context,
+                  history: _history,
+                  palette: palette,
+                  onPick: _ask,
                 ),
               ),
               IconButton(

@@ -6,8 +6,8 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:aura_core/aura_core.dart';
 import 'package:llamadart/llamadart.dart';
 
@@ -187,7 +187,7 @@ class LocalLlmClient implements LlmClient {
 
   Future<LlamaEngine> _loadModel() async {
     final file = await _models.path(model, model.files.first);
-    if (gpu && !await CrashGuard.isOff(gpuStep)) {
+    if (gpu && !gameMode.value && !await CrashGuard.isOff(gpuStep)) {
       // A GPU driver can take the whole app down instead of throwing: the
       // step is guarded, so a crash makes the next start use the CPU.
       final size = await File(file).length();
@@ -588,6 +588,10 @@ class LocalLlmClient implements LlmClient {
 
 /// Small models drift to earlier answers and fill gaps with made-up
 /// facts: said right under each question.
+/// Game mode: the graphics card is the game's. The local brain loads on
+/// the processor, animations stand still, Aura speaks only if it matters.
+final gameMode = ValueNotifier<bool>(false);
+
 const _answerRule =
     'rispondi solo a questa frase, senza ripetere cose dette prima; '
     'notizie, dati e fatti solo se vengono da uno strumento o dalle note, '
@@ -596,6 +600,16 @@ const _answerRule =
 /// Words that call for each action. On the processor every tool described
 /// costs seconds of reading, so only the ones the sentence hints at go in.
 const _toolHints = <String, List<String>>{
+  'luminosita': ['luminosit', 'luce dello schermo', 'schermo più'],
+  'blocca_pc': ['blocca', 'blocco'],
+  'modalita_gioco': ['gioco', 'giocare', 'gaming', 'gioca'],
+  'promemoria_da_schermo': [
+    'questa mail',
+    'questa pagina',
+    'questo documento',
+    'questa cosa',
+    'ricordami',
+  ],
   'apri_app': ['apri', 'avvia', 'lancia', 'programma', 'app'],
   'apri_sito': ['sito', 'pagina', 'apri', 'www', '.com', '.it', 'youtube'],
   'naviga': [

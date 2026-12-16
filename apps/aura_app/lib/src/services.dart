@@ -21,6 +21,7 @@ import 'adapters/device_context.dart';
 import 'adapters/encrypted_memory.dart';
 import 'adapters/kokoro_tts.dart';
 import 'adapters/local_llm.dart';
+import 'prism/glass.dart';
 import 'adapters/browser_bridge.dart';
 import 'adapters/claude_key.dart';
 import 'adapters/store.dart';
@@ -346,6 +347,7 @@ class AuraServices {
       Dashboard? dashboard;
       PcFeatures? features;
       VoiceController? voiceRef;
+      AuraServices? selfRef;
       if (windows) {
         final pc = PcTools();
         final routines = Routines(
@@ -407,7 +409,13 @@ class AuraServices {
           weather: weather,
           pc: pc,
         );
-        features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef);
+        features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef)
+          ..onGameMode = (on) async {
+            glassBlur.value = !on;
+            // The brain reloads at the next question: on the processor
+            // while a game runs, back on the card afterwards.
+            await selfRef?._localLlm?.dispose();
+          };
         brain.tools.addAll([
           if (brain.memory != null)
             voiceDocsFor(brain.memory!, openOnPc: pc.openPath).tool,
@@ -432,7 +440,7 @@ class AuraServices {
         wakeWord: FallbackWakeWord(wake, SherpaWakeWord()),
       );
       voiceRef = voice;
-      return AuraServices._(
+      return selfRef = AuraServices._(
         brain,
         voice,
         [
