@@ -50,6 +50,23 @@ jobs:
         working-directory: apps/aura_app
         shell: bash
         run: flutter build windows --release --dart-define=AURA_BUILD="$(date -u +%Y-%m-%d) ${GITHUB_SHA::7}"
+      # Code signing, only when a certificate is in the repository secrets
+      # (docs/FIRMA.md): then Smart App Control and SmartScreen trust Aura.
+      - name: Sign the Windows app (optional)
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.AURA_WIN_CERT_B64 }}
+          CERT_PW: ${{ secrets.AURA_WIN_CERT_PASSWORD }}
+        run: |
+          if (-not $env:CERT_B64) { Write-Host "Nessun certificato: app non firmata"; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP 'aura.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_B64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe | Where-Object { $_.FullName -match 'x64' } | Select-Object -Last 1
+          Get-ChildItem apps/aura_app/build/windows/x64/runner/Release -Recurse -Include *.exe,*.dll | Where-Object { -not (Get-AuthenticodeSignature $_.FullName).SignerCertificate } | ForEach-Object {
+            & $signtool.FullName sign /f $pfx /p $env:CERT_PW /fd sha256 /tr http://timestamp.digicert.com /td sha256 $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "firma fallita: $($_.Name)" }
+          }
+          Remove-Item $pfx
       - uses: actions/upload-artifact@v4
         with:
           name: auraos-windows
@@ -73,6 +90,32 @@ jobs:
       - name: Build macOS desktop app (ad-hoc signed, no Apple account)
         working-directory: apps/aura_app
         run: flutter build macos --release --dart-define=AURA_BUILD="$(date -u +%Y-%m-%d) ${GITHUB_SHA::7}"
+      # Developer ID signing and notarization, only when the Apple
+      # certificate is in the repository secrets (docs/FIRMA.md).
+      - name: Sign and notarize the Mac app (optional)
+        env:
+          CERT_B64: ${{ secrets.AURA_MAC_CERT_B64 }}
+          CERT_PW: ${{ secrets.AURA_MAC_CERT_PASSWORD }}
+          IDENTITY: ${{ secrets.AURA_MAC_IDENTITY }}
+          APPLE_ID: ${{ secrets.AURA_APPLE_ID }}
+          APPLE_PW: ${{ secrets.AURA_APPLE_APP_PASSWORD }}
+          TEAM_ID: ${{ secrets.AURA_APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$CERT_B64" ]; then echo "Nessun certificato Apple: firma ad-hoc"; exit 0; fi
+          KC="$RUNNER_TEMP/aura.keychain-db"
+          echo "$CERT_B64" | base64 -d > "$RUNNER_TEMP/aura.p12"
+          security create-keychain -p ci "$KC"
+          security set-keychain-settings "$KC"
+          security unlock-keychain -p ci "$KC"
+          security import "$RUNNER_TEMP/aura.p12" -k "$KC" -P "$CERT_PW" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$KC"
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          APP=apps/aura_app/build/macos/Build/Products/Release/AuraOS.app
+          codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$APP"
+          ditto -c -k --keepParent "$APP" notarize.zip
+          xcrun notarytool submit notarize.zip --apple-id "$APPLE_ID" --password "$APPLE_PW" --team-id "$TEAM_ID" --wait
+          xcrun stapler staple "$APP"
+          rm -f "$RUNNER_TEMP/aura.p12" notarize.zip
       - name: Zip the .app (ditto keeps symlinks and permissions)
         run: ditto -c -k --keepParent apps/aura_app/build/macos/Build/Products/Release/AuraOS.app AuraOS-macos.zip
       - uses: actions/upload-artifact@v4

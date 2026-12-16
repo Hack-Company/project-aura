@@ -44,6 +44,7 @@ import 'adapters/phone_actions.dart';
 import 'adapters/phone_reader.dart';
 import 'adapters/quick_replies.dart';
 import 'adapters/receipt_reader.dart';
+import 'adapters/traffic.dart';
 import 'adapters/travel_watch.dart';
 import 'adapters/voice_docs_files.dart';
 import 'adapters/native_speech.dart';
@@ -408,6 +409,7 @@ class AuraServices {
           ...calendar.tools,
           ...mail.tools,
           ...weather.tools,
+          ...Traffic().tools,
         ]);
         final cal = calendar;
         brain.busyIn = (from, to) async => [
@@ -474,6 +476,7 @@ class AuraServices {
       ...phoneMail.tools,
       ...HomeAssistant().tools,
       ...Weather().tools,
+      ...Traffic().tools,
     ]);
     final systemStt = NativeSpeechToText();
     final stt = SwitchableSpeechToText(systemStt);

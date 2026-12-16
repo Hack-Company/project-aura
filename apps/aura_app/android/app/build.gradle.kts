@@ -41,11 +41,25 @@ android {
         }
     }
 
+    // Store builds: the upload key comes from CI secrets (docs/FIRMA.md),
+    // never from the repository. Without it, the fixed test key above.
+    val uploadStore = System.getenv("AURA_UPLOAD_KEYSTORE")
+        ?.let { file(it) }
+        ?.takeIf { it.exists() }
+    if (uploadStore != null) {
+        signingConfigs.create("upload") {
+            storeFile = uploadStore
+            storePassword = System.getenv("AURA_UPLOAD_STORE_PASSWORD")
+            keyAlias = System.getenv("AURA_UPLOAD_KEY_ALIAS")
+            keyPassword = System.getenv("AURA_UPLOAD_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(
+                if (uploadStore != null) "upload" else "debug",
+            )
         }
     }
 }

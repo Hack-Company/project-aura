@@ -61,6 +61,23 @@ jobs:
           cache: true
       # Release (compiled, fast) build signed with the fixed test key, so it
       # installs over earlier test builds. The version shows in Settings.
+      # Store signing, only when the upload key is in the repository secrets
+      # (docs/FIRMA.md). Pull requests from forks never see secrets.
+      - name: Upload key for the store (optional)
+        env:
+          KEYSTORE_B64: ${{ secrets.AURA_ANDROID_KEYSTORE_B64 }}
+          STORE_PW: ${{ secrets.AURA_ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AURA_ANDROID_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.AURA_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "Nessuna chiave store: firma di prova"; exit 0; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          {
+            echo "AURA_UPLOAD_KEYSTORE=$RUNNER_TEMP/upload.jks"
+            echo "AURA_UPLOAD_STORE_PASSWORD=$STORE_PW"
+            echo "AURA_UPLOAD_KEY_ALIAS=$KEY_ALIAS"
+            echo "AURA_UPLOAD_KEY_PASSWORD=$KEY_PW"
+          } >> "$GITHUB_ENV"
       - name: Build APK (installabile a mano, nessun account Play richiesto)
         working-directory: apps/aura_app
         run: >

@@ -640,6 +640,7 @@ const _toolHints = <String, List<String>>{
   'trova_file_per_contenuto': ['trova il file', 'trova il documento', 'dove parlavo', 'file dove'],
   'foto_scontrino': ['scontrino', 'fotograf', 'foto', 'bolletta'],
   'documento': ['document', 'dett', 'scrivi una lettera', 'verbale', 'salva il'],
+  'traffico': ['traffico', 'quanto ci metto', 'coda', 'in macchina'],
   'trova_telefono': ['telefono', 'cellulare', 'squill'],
   'cerca_ricordi': [
     'cosa mi ha detto',
