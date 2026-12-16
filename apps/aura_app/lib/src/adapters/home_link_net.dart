@@ -1,7 +1,10 @@
-/// The home link over the local network: a WebSocket on the PC (port
-/// 47700) found by the phone with a broadcast on port 47701. What travels
-/// is sealed with the pairing code ([LinkCipher]); the PC only listens
-/// while "Cervello per il telefono" is on.
+/// The home link: a WebSocket on the PC (port 47700) found by the phone
+/// with a broadcast on port 47701. Away from home the phone tries the
+/// addresses the PC told it (a Tailscale address works from anywhere),
+/// then the bridge on the gateway, if the build has one. What travels is
+/// sealed with the pairing code ([LinkCipher]) on every path: the bridge
+/// only passes sealed text along. The PC only listens while "Cervello per
+/// il telefono" is on.
 library;
 
 import 'dart:async';
@@ -23,6 +26,45 @@ class HomeLinkNet {
   static Future<Map<String, String>?> saved() => Connections.read(name);
   static Future<void> save(Map<String, String>? v) =>
       Connections.write(name, v);
+
+  /// Tailscale and other VPN addresses (100.64.0.0/10).
+  static bool isTailnet(String ip) {
+    final p = ip.split('.');
+    if (p.length != 4 || p[0] != '100') return false;
+    final b = int.tryParse(p[1]) ?? 0;
+    return b >= 64 && b < 128;
+  }
+
+  /// This PC's IPv4 addresses, the ones reachable from away first.
+  static Future<List<String>> addresses() async {
+    try {
+      final all = [
+        for (final i in await NetworkInterface.list(
+          type: InternetAddressType.IPv4,
+        ))
+          for (final a in i.addresses)
+            if (!a.isLoopback && !a.isLinkLocal) a.address,
+      ];
+      all.sort((a, b) => (isTailnet(a) ? 0 : 1) - (isTailnet(b) ? 0 : 1));
+      return all.take(6).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// The bridge address on the gateway for a pairing code's room.
+  static Uri bridge(String gateway, String room, String role) {
+    final g = Uri.parse(gateway);
+    return g.replace(
+      scheme: g.scheme == 'http' ? 'ws' : 'wss',
+      path: '${g.path.replaceAll(RegExp(r'/$'), '')}/link/$room',
+      queryParameters: {'role': role},
+    );
+  }
+
+  static final _rooms = <String, Future<String>>{};
+  static Future<String> room(String code) =>
+      _rooms[code] ??= LinkCipher.fromCode(code).then((c) => c.room());
 }
 
 class _WsChannel implements LinkChannel {
@@ -43,8 +85,18 @@ class HomeLinkServer {
     this.host, {
     this.port = HomeLinkNet.port,
     this.discoveryPort = HomeLinkNet.discoveryPort,
+    this.gateway = '',
   });
   final HomeLinkHost host;
+
+  /// Gateway base URL: when set, the PC also waits for its phone on the
+  /// bridge, for when the phone is away from home.
+  final String gateway;
+  bool _bridgeOn = false;
+  WebSocket? _bridge;
+
+  /// The PC is reachable through the bridge right now.
+  bool get bridged => _bridge != null;
   final int port;
   final int discoveryPort;
   HttpServer? _http;
@@ -79,9 +131,37 @@ class HomeLinkServer {
       }
       udp.send(utf8.encode('AURA-LINK $port'), d.address, d.port);
     });
+    if (gateway.isNotEmpty) {
+      _bridgeOn = true;
+      unawaited(_keepBridge(code, cipher));
+    }
+  }
+
+  /// One quiet socket to the gateway, opened again after a drop with a
+  /// growing pause (5 s up to 5 min), so a PC offline costs nothing.
+  Future<void> _keepBridge(String code, LinkCipher cipher) async {
+    var wait = 5;
+    final room = await HomeLinkNet.room(code);
+    while (_bridgeOn) {
+      try {
+        final ws = _bridge = await WebSocket.connect(
+          '${HomeLinkNet.bridge(gateway, room, 'pc')}',
+        ).timeout(const Duration(seconds: 10));
+        ws.pingInterval = const Duration(seconds: 45);
+        wait = 5;
+        await RelaySessions(host, cipher).run(_WsChannel(ws));
+      } catch (_) {}
+      _bridge = null;
+      if (!_bridgeOn) break;
+      await Future<void>.delayed(Duration(seconds: wait));
+      wait = (wait * 2).clamp(5, 300);
+    }
   }
 
   Future<void> stop() async {
+    _bridgeOn = false;
+    await _bridge?.close();
+    _bridge = null;
     await _http?.close(force: true);
     _http = null;
     _udp?.close();
@@ -99,6 +179,7 @@ class HomeLinkConnector {
     this.port = HomeLinkNet.port,
     this.discoveryPort = HomeLinkNet.discoveryPort,
     this.broadcast = '255.255.255.255',
+    this.gateway = '',
   }) : _load = load ?? HomeLinkNet.saved,
        _store = store ?? HomeLinkNet.save;
 
@@ -107,7 +188,46 @@ class HomeLinkConnector {
   final int port;
   final int discoveryPort;
   final String broadcast;
+
+  /// Gateway base URL for the bridge (empty: no bridge in this build).
+  final String gateway;
   String? _host;
+
+  /// How the last connection went: 'casa', 'remoto' (Tailscale or another
+  /// saved address) or 'ponte' (the gateway bridge).
+  String? route;
+
+  /// Keeps the addresses the PC told at its hello, for next time.
+  Future<void> rememberAddresses(List<String> addrs) async {
+    final c = await _load() ?? {};
+    final joined = addrs.join(',');
+    if (c['addrs'] != joined) await _store({...c, 'addrs': joined});
+  }
+
+  /// The first of [hosts] that answers within 2 seconds, all tried at once.
+  Future<(String, WebSocket)?> _first(List<String> hosts) async {
+    if (hosts.isEmpty) return null;
+    final won = Completer<(String, WebSocket)?>();
+    var left = hosts.length;
+    for (final h in hosts) {
+      WebSocket.connect('ws://$h:$port/link')
+          .timeout(const Duration(seconds: 2))
+          .then(
+            (ws) {
+              if (won.isCompleted) {
+                ws.close();
+              } else {
+                won.complete((h, ws));
+              }
+            },
+            onError: (Object _) {
+              if (--left == 0 && !won.isCompleted) won.complete(null);
+            },
+          );
+    }
+    return won.future;
+  }
+
   DateTime? _failedAt;
 
   Future<String?> _discover() async {
@@ -143,26 +263,40 @@ class HomeLinkConnector {
     if (f != null && DateTime.now().difference(f).inSeconds < 60) {
       throw const SocketException('PC di casa non raggiungibile ora');
     }
-    Future<WebSocket> open(String h) => WebSocket.connect(
-      'ws://$h:$port/link',
-    ).timeout(const Duration(seconds: 2));
     try {
-      final saved = _host ?? (await _load())?['host'];
-      if (saved != null) {
-        try {
-          final ws = await open(saved);
-          _failedAt = null;
-          return _WsChannel(ws);
-        } catch (_) {}
+      final saved = await _load() ?? {};
+      final last = _host ?? saved['host'];
+      final known = [
+        ?last,
+        for (final a in (saved['addrs'] ?? '').split(','))
+          if (a.isNotEmpty && a != last) a,
+      ];
+      // 1. Where the PC was, and the addresses it told (Tailscale too).
+      var hit = await _first(known);
+      // 2. On the home Wi-Fi, the broadcast finds it after a change.
+      if (hit == null) {
+        final h = await _discover();
+        if (h != null) hit = await _first([h]);
       }
-      final h = await _discover();
-      if (h == null) throw const SocketException('PC di casa non trovato');
-      final ws = await open(h);
-      _host = h;
-      final c = await _load() ?? {};
-      if (c['host'] != h) await _store({...c, 'host': h});
-      _failedAt = null;
-      return _WsChannel(ws);
+      if (hit != null) {
+        final (h, ws) = hit;
+        route = HomeLinkNet.isTailnet(h) ? 'remoto' : 'casa';
+        _host = h;
+        if (saved['host'] != h) await _store({...saved, 'host': h});
+        _failedAt = null;
+        return _WsChannel(ws);
+      }
+      // 3. Away from home: the bridge on the gateway, if there is one.
+      final code = saved['code'];
+      if (gateway.isNotEmpty && code != null) {
+        final ws = await WebSocket.connect(
+          '${HomeLinkNet.bridge(gateway, await HomeLinkNet.room(code), 'phone')}',
+        ).timeout(const Duration(seconds: 3));
+        route = 'ponte';
+        _failedAt = null;
+        return _WsChannel(ws);
+      }
+      throw const SocketException('PC di casa non trovato');
     } catch (e) {
       _failedAt = DateTime.now();
       rethrow;

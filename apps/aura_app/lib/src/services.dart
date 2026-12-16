@@ -134,10 +134,11 @@ class AuraServices {
       if (Updater.canInstall) await u.download();
     } catch (_) {}
   }
-  final _homeConnector = HomeLinkConnector();
+  final _homeConnector = HomeLinkConnector(gateway: _gateway);
   late final HomeLinkClient _homeClient = HomeLinkClient(
     connect: _homeConnector.connect,
     code: () async => (await HomeLinkNet.saved())?['code'],
+    onAddresses: (a) => unawaited(_homeConnector.rememberAddresses(a)),
   );
 
   /// For the settings: PC side on desktop, phone side on phones.
@@ -152,9 +153,14 @@ class AuraServices {
             _homeConnector.reset();
             await applyVoice(await AuraSettings.load(memory));
           },
-          probe: () {
+          probe: () async {
             _homeConnector.reset();
-            return _homeClient.probe();
+            final name = await _homeClient.probe();
+            return switch (_homeConnector.route) {
+              'remoto' => '$name (da fuori casa, rete privata)',
+              'ponte' => '$name (da fuori casa, tramite ponte cifrato)',
+              _ => name,
+            };
           },
         )
       : null;
@@ -224,7 +230,9 @@ class AuraServices {
         onPhoneTurn: this.brain.absorb,
         recent: () => this.brain.history,
         syncShared: (phone) => SharedSync.merge(memory, phone),
+        addresses: HomeLinkNet.addresses,
       ),
+      gateway: _gateway,
     );
     await server.start(code);
     return code;
