@@ -1,5 +1,5 @@
-/// Unlock with fingerprint, face or the device PIN (Windows Hello and
-/// Touch ID on computers). Two separate choices: lock the whole app, and
+/// Unlock with fingerprint, face or the device PIN (Touch ID on the
+/// Mac). Two separate choices: lock the whole app, and
 /// protect Aura's memory pages (what she knows and learned about you).
 library;
 
@@ -7,7 +7,9 @@ import 'dart:io' show Platform;
 
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
-import 'package:local_auth/local_auth.dart';
+import 'package:local_auth_android/local_auth_android.dart';
+import 'package:local_auth_darwin/local_auth_darwin.dart';
+import 'package:local_auth_platform_interface/local_auth_platform_interface.dart';
 
 class AppLock {
   AppLock._();
@@ -19,7 +21,7 @@ class AppLock {
   /// How long the app may stay in the background before asking again.
   static const grace = Duration(minutes: 2);
 
-  final _auth = LocalAuthentication();
+  LocalAuthPlatform get _auth => LocalAuthPlatform.instance;
   DateTime? _unlockedAt;
 
   /// Test hook: replaces the system prompt.
@@ -29,7 +31,10 @@ class AppLock {
   /// Is there anything to unlock with on this device?
   Future<bool> supported() async {
     if (prompt != null) return true;
-    if (kIsWeb || Platform.isLinux) return false;
+    // Android, iPhone/iPad and Mac (Touch ID); not Windows or Linux yet.
+    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
+      return false;
+    }
     try {
       return await _auth.isDeviceSupported();
     } catch (_) {
@@ -60,7 +65,11 @@ class AppLock {
           await (prompt?.call(reason) ??
               _auth.authenticate(
                 localizedReason: reason,
-                persistAcrossBackgrounding: true,
+                authMessages: const [AndroidAuthMessages(), IOSAuthMessages()],
+                options: const AuthenticationOptions(
+                  stickyAuth: true,
+                  useErrorDialogs: false,
+                ),
               ));
     } catch (_) {
       ok = false;

@@ -28,7 +28,7 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".AuraFileProvider"
             android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true">
