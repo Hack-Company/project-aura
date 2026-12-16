@@ -48,7 +48,39 @@ void main() {
     tts.spoken.clear();
     await b.handleUtterance('raccontami qualcosa');
     expect(tts.spoken.map((e) => e.$1), ['Il tempo è bello.']);
-    expect(llm.lastRequest!.system, contains('sciur'));
+    // Not named to the model: naming it makes small models say it.
+    expect(llm.lastRequest!.system, isNot(contains('sciur')));
+  });
+
+  test('"dimentica la parola sciure" and old broken entries work', () async {
+    const r = IntentRouter();
+    LocalRoute local(String s) => r.route(s) as LocalRoute;
+    for (final q in [
+      'dimentica la parola sciure',
+      'non dire più la parola "sciure"',
+      'non dire mai sciure',
+      'smetti di dire sciure',
+    ]) {
+      final r = local(q);
+      expect(r.intent, LocalIntent.avoidTopic, reason: q);
+      expect(AuraBrain.topicStem(r.args['topic']!), 'sciur', reason: q);
+    }
+    expect(AuraBrain.topicStem("l'argomento calcio"), 'calci');
+    // A list saved by 0.9.3 with the broken entry is repaired at start.
+    final mem = InMemoryStore();
+    await mem.remember(AuraBrain.avoidKey, 'parola sciure');
+    await mem.remember('fact:1', 'le sciure del bar');
+    final tts = RecordingTts();
+    final b = make(
+      FakeLlm(reply: (_) => 'Ciao sciure. Tutto bene.', delay: Duration.zero),
+      tts,
+      mem,
+    );
+    await b.init();
+    expect(b.avoidedTopics, ['sciur']);
+    expect(await mem.recall('fact:1'), isNull);
+    await b.handleUtterance('come va?');
+    expect(tts.spoken.map((e) => e.$1), ['Tutto bene.']);
   });
 
   test('answers stop at the sentence limit', () async {

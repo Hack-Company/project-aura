@@ -102,6 +102,7 @@ class AuraBrain {
   /// Takes in a question and answer from another device, so the talk can
   /// go on here ("e poi?").
   void absorb(String question, String answer) {
+    if (_mentionsAvoided(question) || _mentionsAvoided(answer)) return;
     final now = clock.now();
     _history
       ..add(Turn(TurnRole.user, question, at: now))
@@ -117,6 +118,7 @@ class AuraBrain {
   int absorbTurns(List<Turn> turns) {
     var n = 0;
     for (final t in turns) {
+      if (_mentionsAvoided(t.text)) continue;
       if (_history.any((h) => h.text == t.text && h.role == t.role)) continue;
       _history.add(t);
       n++;
@@ -1381,12 +1383,31 @@ class AuraBrain {
     _avoided = raw == null
         ? const []
         : [for (final t in raw.split('\n')) if (t.trim().isNotEmpty) t.trim()];
+    // Before 0.9.4 "dimentica la parola sciure" kept "parola sciure",
+    // which never matched: repaired, and the forgetting done again.
+    for (final t in _avoided.where((t) => t.contains(' ')).toList()) {
+      final fixed = topicStem(t);
+      if (fixed != t) {
+        _avoided = [for (final a in _avoided) if (a != t) a];
+        await avoidTopic(t);
+      }
+    }
   }
 
   /// "sciure" -> "sciur", "calcio" -> "calci": matches the singular and the
   /// plural. Short words stay whole.
   static String topicStem(String topic) {
-    final t = topic.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    // "la parola «sciure»", "il discorso delle sciure": only the topic.
+    final t = topic
+        .toLowerCase()
+        .replaceAll(RegExp('["«»“”]'), ' ')
+        .replaceFirst(
+          RegExp(r'^(?:(?:la |le )?parol[ae]|(?:il |l\x27)?(?:argomento|discorso|nome|frase|termine)|quella cosa)\s+'
+              r'(?:(?:di|degli|dei|delle|della|dello|del|dell\x27|sulle|sui|sulla|sul)\s*)?'),
+          '',
+        )
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
     if (t.contains(' ') || t.length < 5) return t;
     return t.replaceFirst(RegExp(r'[aeiouàèéìòù]$'), '');
   }
@@ -1786,11 +1807,9 @@ class AuraBrain {
         : 'Cose che sai ${speaker == null ? 'dell\'utente' : 'di ${speaker!}'} '
             '(usale quando servono): '
             '${facts.join('; ')}';
-    final avoided = _avoided.isEmpty
-        ? null
-        : 'L\'utente non vuole che tu parli di questi argomenti, mai e '
-            'neanche per scherzo: ${_avoided.join(', ')}';
-    return [today, ...signals, ?remembered, ?avoided].join('. ');
+    // Topics to avoid are NOT named here: naming them to a small model
+    // makes it say them. Sentences that name one are dropped instead.
+    return [today, ...signals, ?remembered].join('. ');
   }
 
   static const _stop = {
