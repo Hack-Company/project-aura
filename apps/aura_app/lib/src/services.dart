@@ -1043,6 +1043,8 @@ class AuraServices {
         ConsolidateJob(memory),
         ?features?.docs,
         DistillJob(log, memory),
+        if (brain.adapt != null)
+          ReflectJob(log, brain.adapt!, judge: _LocalJudge(() => _localLlm)),
         RoutineFinderJob(log, memory, propose: (t) async => brain.suggest(t)),
         TuneJob(
           log,

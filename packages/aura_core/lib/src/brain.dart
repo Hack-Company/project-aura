@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'dates.dart';
+import 'improve/adaptation.dart';
 import 'improve/experience.dart';
 import 'improve/route_learner.dart';
 import 'improve/self_improver.dart';
@@ -171,6 +172,39 @@ class AuraBrain {
     return answer;
   }
 
+  /// Learning while talking: style, lessons, corrections (see
+  /// [Adaptation]).
+  late final Adaptation? adapt =
+      memory == null ? null : Adaptation(memory!, now: clock.now);
+  List<Learned> _justLearned = const [];
+  int _spokenNow = 0;
+  DateTime _decayedAt = DateTime(2000);
+
+  late final List<AuraTool> _learnTools = [
+    FunctionTool(
+      name: 'cosa_hai_imparato',
+      description: 'Dice cosa Aura ha imparato sull\'utente e sul suo modo '
+          'di rispondere ("cosa hai imparato?", "come ti sei adattata?").',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) async {
+        await adapt?.load();
+        return adapt?.describe() ?? 'niente';
+      },
+    ),
+    FunctionTool(
+      name: 'dimentica_lezioni',
+      description: 'Cancella quello che Aura ha imparato sullo stile e le '
+          'regole ("torna come prima", "dimentica le regole che ti ho dato").',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) async {
+        await adapt?.load();
+        adapt?.lessons.clear();
+        await adapt?.resetStyle();
+        return 'fatto: stile e regole imparate cancellati';
+      },
+    ),
+  ];
+
   /// Earbud double tap: while Aura talks she goes quiet (without starting
   /// to listen); otherwise she says her last answer again.
   Future<void> silenceOrRepeat() async {
@@ -209,12 +243,32 @@ class AuraBrain {
   Future<void> handleUtterance(String text, {bool overheard = false}) async {
     final input = text.trim();
     if (input.isEmpty) return;
+    // Talked over a long answer: a hint that it was too long.
+    final cutOff = _current == AuraPhase.speaking && _spokenNow >= 2;
     await interrupt();
     lastIgnored = false;
     _overheard = overheard;
     final gen = _generation;
+    final prevAnswer = _history.isNotEmpty && _history.last.role == TurnRole.aura
+        ? _history.last
+        : null;
+    final prevQuestion = prevAnswer == null
+        ? null
+        : _history.lastWhere((t) => t.role == TurnRole.user,
+            orElse: () => const Turn(TurnRole.user, ''));
     _history.add(Turn(TurnRole.user, input, at: clock.now()));
     onUserText?.call(input);
+    // Every sentence is also feedback: style, corrections, rules, praise.
+    _justLearned = const [];
+    if (!guestMode && !overheard) {
+      try {
+        _justLearned = await adapt?.observe(input,
+                prevQuestion: prevQuestion?.text,
+                prevAnswer: prevAnswer?.text,
+                cutOff: cutOff) ??
+            const [];
+      } catch (_) {}
+    }
 
     if (translateTo != null) {
       await _translate(input, gen);
@@ -723,6 +777,13 @@ class AuraBrain {
       }
     }
     if (guestMode) return;
+    final now0 = clock.now();
+    if (adapt != null && now0.difference(_decayedAt).inHours >= 24) {
+      _decayedAt = now0;
+      try {
+        await adapt!.decay();
+      } catch (_) {}
+    }
     await _maybeBriefing();
     final r = reminders;
     if (r == null) return;
@@ -1204,6 +1265,7 @@ class AuraBrain {
             if (memory != null) _rememberTool,
             if (memory != null) _noteTool,
             if (memory != null) _weekTool,
+            if (memory != null) ..._learnTools,
             ...?reminders?.tools,
             ...?life?.tools,
             ...?diary?.tools,
@@ -1277,7 +1339,7 @@ class AuraBrain {
               ? initiativeSentences
               : night
                   ? 3
-                  : maxSentences;
+                  : (adapt?.style.maxSentences ?? maxSentences);
       final talk = driving
           ? const Duration(seconds: 12)
           : task != null
@@ -1286,6 +1348,7 @@ class AuraBrain {
                   ? const Duration(seconds: 25)
                   : maxTalk;
       var spoken = 0;
+      _spokenNow = 0;
       DateTime? talkStart;
       try {
         while (gen == _generation) {
@@ -1302,6 +1365,7 @@ class AuraBrain {
             final sentence = queue.removeAt(0);
             talkStart ??= clock.now();
             spoken++;
+            _spokenNow = spoken;
             full.write(full.isEmpty ? sentence : ' $sentence');
             await _speakSentence(sentence, gen);
             continue;
@@ -1435,6 +1499,16 @@ class AuraBrain {
     final q = _history.isEmpty ? '' : _history.last.text.toLowerCase();
     final now = clock.now();
     final parts = <String>[];
+    final learned = guestMode ? '' : (adapt?.notesFor(q) ?? '');
+    if (learned.isNotEmpty) parts.add(learned);
+    if (_justLearned.any((l) => l.kind == 'style' || l.kind == 'lesson')) {
+      parts.add('hai appena imparato qualcosa dall\'utente '
+          '(${_justLearned.map((l) => l.detail).join(', ')}): confermalo in '
+          'mezza frase e applicalo da subito');
+    } else if (_justLearned.any((l) => l.kind == 'correction')) {
+      parts.add("l'utente ti ha appena corretta: riconoscilo in poche parole "
+          'senza scuse lunghe e rispondi bene');
+    }
     if (guestMode) {
       parts.add(
         "modalità ospite: c'è un'altra persona. Non rivelare nulla di "

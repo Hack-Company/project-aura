@@ -498,6 +498,7 @@ class _HomePageState extends State<HomePage> {
                 wake: services.wake,
                 onLookChanged: services.setLook,
                 improver: services.improver,
+                adaptation: services.brain.adapt,
                 homeLink: services.homeLink,
                 idleReason: () => services.idleGate?.lastReason,
                 onConnectionsChanged: kIsWeb ? null : services.restartSources,

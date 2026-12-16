@@ -27,6 +27,7 @@ export 'src/features/research.dart';
 export 'src/features/style.dart';
 export 'src/features/translation.dart';
 export 'src/home_link/home_link.dart';
+export 'src/improve/adaptation.dart';
 export 'src/improve/experience.dart';
 export 'src/improve/route_learner.dart';
 export 'src/improve/self_improver.dart';

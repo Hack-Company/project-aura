@@ -4,7 +4,7 @@ import 'dart:async';
 
 import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Adaptation;
 
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
@@ -12,6 +12,7 @@ import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
 import 'browser_tile.dart';
 import 'claude_key_tile.dart';
+import 'learned_page.dart';
 import 'store_tile.dart';
 import 'update_tile.dart';
 import 'prism/look_palette.dart';
@@ -32,6 +33,7 @@ class SettingsPage extends StatefulWidget {
     this.onConnectionsChanged,
     this.onLookChanged,
     this.improver,
+    this.adaptation,
     this.idleReason,
     this.homeLink,
   });
@@ -41,6 +43,9 @@ class SettingsPage extends StatefulWidget {
 
   /// Self-improvement at rest (PC); null hides its switch.
   final SelfImprover? improver;
+
+  /// What Aura learned while talking ("Cosa ho imparato").
+  final Adaptation? adaptation;
 
   /// Why the PC is not free for it right now, or null.
   final String? Function()? idleReason;
@@ -159,8 +164,7 @@ class _SettingsPageState extends State<SettingsPage> {
     () async {
       final s = await AuraSettings.load(widget.store);
       final pick = await widget.store.recall(AuraServices.smartBrainKey) ?? '';
-      final vision =
-          await widget.store.recall(AuraServices.visionKey) != 'off';
+      final vision = await widget.store.recall(AuraServices.visionKey) != 'off';
       final imp = widget.improver;
       final improveOn = imp == null ? null : await imp.enabled;
       final stats = imp == null ? const <String, int>{} : await imp.stats();
@@ -569,6 +573,20 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   List<Widget> _systemSection(BuildContext context) => [
+    if (widget.adaptation != null)
+      ListTile(
+        key: const Key('learned'),
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.auto_awesome_outlined),
+        title: const Text('Cosa ho imparato'),
+        subtitle: const Text('Il mio stile con te, le tue regole, le lezioni'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => LearnedPage(adapt: widget.adaptation!),
+          ),
+        ),
+      ),
     if (!kIsWeb)
       ListTile(
         key: const Key('diagnostics'),

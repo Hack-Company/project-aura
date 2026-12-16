@@ -1,3 +1,4 @@
+import 'adaptation.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -460,5 +461,95 @@ class TuneJob implements ImprovementJob {
     await probe.apply(best.$1);
     await store.remember(key, best.$1);
     return {'Prove del cervello': bench.length, 'Regolazioni migliorate': 1};
+  }
+}
+
+/// Evolving from mistakes: for each answer the review found wrong, Aura
+/// asks herself (the local brain) what she should have done, and keeps the
+/// answer as a lesson for similar questions (see [Adaptation]).
+class ReflectJob implements ImprovementJob {
+  ReflectJob(
+    this.log,
+    this.adapt, {
+    required this.judge,
+    this.clock = const SystemClock(),
+    this.perRun = 5,
+  });
+
+  final ExperienceLog log;
+  final Adaptation adapt;
+  final LlmClient judge;
+  final Clock clock;
+  final int perRun;
+  static const doneKey = 'improve:reflected';
+
+  @override
+  String get id => 'reflect';
+  @override
+  Duration get every => const Duration(minutes: 30);
+
+  Future<String> _lesson(Exchange e, String? correction) async {
+    final out = StringBuffer();
+    await for (final d
+        in judge
+            .stream(
+              LlmRequest(
+                system:
+                    'Sei la coscienza critica di un\'assistente vocale. Data '
+                    'una richiesta e una risposta sbagliata, scrivi UNA sola '
+                    'regola breve (massimo 20 parole, imperativo, in '
+                    'italiano) per rispondere meglio la prossima volta a '
+                    'richieste simili. Solo la regola, niente altro.',
+                turns: [
+                  Turn(
+                    TurnRole.user,
+                    'Richiesta: ${e.question}\nRisposta data: ${e.answer}'
+                    '${correction == null ? '' : '\nCorrezione dell\'utente: $correction'}',
+                    at: e.at,
+                  ),
+                ],
+                maxTokens: 60,
+              ),
+            )
+            .timeout(const Duration(seconds: 90))) {
+      out.write(d.text);
+    }
+    final r = out.toString().trim().split('\n').first.trim();
+    return r.replaceAll(RegExp(r'^(regola:|-|\*)\s*', caseSensitive: false), '');
+  }
+
+  @override
+  Future<Map<String, int>> run(WorkToken token) async {
+    final all = await log.all();
+    final done = <String>{
+      ...((await adapt.store.recall(doneKey)) ?? '').split('\n'),
+    }..remove('');
+    var n = 0;
+    for (var i = 0; i < all.length && !token.stopped && n < perRun; i++) {
+      final e = all[i];
+      final key = '${e.at.toIso8601String()}|${e.question.hashCode}';
+      if (e.verdict != 'bad' || done.contains(key)) continue;
+      final next = i + 1 < all.length ? all[i + 1] : null;
+      final correction =
+          next != null && next.at.difference(e.at).inSeconds < 120
+          ? next.question
+          : null;
+      try {
+        final rule = await _lesson(e, correction);
+        if (rule.length >= 8 && rule.length <= 220) {
+          await adapt.learnLesson(e.question, rule);
+          n++;
+        }
+      } catch (_) {
+        break; // brain busy or gone: next time
+      }
+      done.add(key);
+    }
+    final keep = done.toList();
+    await adapt.store.remember(
+      doneKey,
+      keep.skip(keep.length > 500 ? keep.length - 500 : 0).join('\n'),
+    );
+    return n == 0 ? const {} : {'Lezioni dagli errori': n};
   }
 }
