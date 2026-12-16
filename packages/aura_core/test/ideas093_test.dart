@@ -5,6 +5,7 @@ void main() {
   slotTests();
   planTests();
   groupTests();
+  findFileTests();
   final now = DateTime(2026, 12, 16, 10);
 
   test('deadlines are found near a deadline word only', () {
@@ -107,5 +108,18 @@ void groupTests() {
     expect(text, contains('Riassumi'));
     now = now.add(const Duration(days: 3));
     expect(await g.messages(''), isEmpty);
+  });
+}
+
+void findFileTests() {
+  test('files are found by what they say', () async {
+    final idx = DocIndex()
+      ..addDocument('/doc/preventivo-rossi.txt', 'Preventivo per la cucina '
+          'della signora Rossi: totale 4.500 euro.')
+      ..addDocument('/doc/lista.txt', 'Latte, pane, uova.');
+    final out = await DocIndex.findTool(() => idx)
+        .run({'contenuto': 'preventivo cucina Rossi'});
+    expect(out, startsWith('/doc/preventivo-rossi.txt'));
+    expect(out, isNot(contains('lista.txt')));
   });
 }

@@ -41,6 +41,7 @@ import 'adapters/calculator.dart';
 import 'adapters/connections.dart';
 import 'adapters/pc_hardware.dart';
 import 'adapters/phone_actions.dart';
+import 'adapters/phone_reader.dart';
 import 'adapters/quick_replies.dart';
 import 'adapters/travel_watch.dart';
 import 'adapters/native_speech.dart';
@@ -462,6 +463,7 @@ class AuraServices {
     // Email (app password, IMAP over TLS), the home and the weather work
     // on the phone too: same encrypted connections as on the PC.
     final phoneMail = ImapMail();
+    brain.tools.add(PhoneReader(brain).tool);
     brain.tools.addAll([
       ...phoneMail.tools,
       ...HomeAssistant().tools,

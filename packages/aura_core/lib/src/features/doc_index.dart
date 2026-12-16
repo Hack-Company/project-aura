@@ -246,4 +246,39 @@ class DocIndex {
       return hits.map((c) => '[${_name(c.path)}] ${c.text}').join('\n\n');
     },
   );
+
+  /// "Trova il file dove parlavo del preventivo": the files whose content
+  /// matches, with their full path (to open them) and a short excerpt.
+  static AuraTool findTool(DocIndex? Function() index) => FunctionTool(
+    name: 'trova_file_per_contenuto',
+    description:
+        'Trova un file dell\'utente da quello che c\'è scritto dentro, '
+        'quando non ricorda il nome ("trova il documento dove parlavo del '
+        'preventivo"). Restituisce i percorsi: poi puoi aprirlo con '
+        'apri_file.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'contenuto': {'type': 'string', 'description': 'di cosa parla'},
+      },
+      'required': ['contenuto'],
+    },
+    run: (i) async {
+      final idx = index();
+      if (idx == null || idx.fileCount == 0) {
+        return 'non ho ancora letto i documenti: lo faccio quando il PC è '
+            'libero, riprova più tardi';
+      }
+      final hits = idx.search('${i['contenuto'] ?? ''}', limit: 12);
+      final seen = <String>{};
+      final out = <String>[];
+      for (final c in hits) {
+        if (!seen.add(c.path) || out.length >= 3) continue;
+        final t = c.text.replaceAll(RegExp(r'\s+'), ' ');
+        out.add('${c.path} (…${t.length > 140 ? t.substring(0, 140) : t}…)');
+      }
+      if (out.isEmpty) return 'nessun file parla di questo';
+      return out.join('\n');
+    },
+  );
 }

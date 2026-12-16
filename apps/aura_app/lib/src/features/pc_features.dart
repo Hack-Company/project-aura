@@ -212,6 +212,7 @@ class PcFeatures {
     _focusTool,
     _callNotesTool,
     DocIndex.tool(() => docs.index),
+    DocIndex.findTool(() => docs.index),
     meeting.tool((done) => unawaited(brain.speakUp(done))),
     translationTool(brain),
     ...clipboard.tools,
