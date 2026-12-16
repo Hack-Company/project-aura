@@ -7,6 +7,7 @@ import 'package:aura_core/aura_core.dart';
 
 import 'src/adapters/crash_guard.dart';
 import 'src/home_page.dart';
+import 'src/lock_gate.dart';
 import 'src/onboarding_page.dart';
 import 'src/services.dart';
 import 'src/version.dart';
@@ -62,7 +63,10 @@ class AuraApp extends StatelessWidget {
         scaffoldBackgroundColor: const Color(0xFF070A14),
       ),
       home: onboarded
-          ? HomePage(services: services)
+          ? LockGate(
+              memory: services.memory,
+              child: HomePage(services: services),
+            )
           : Builder(
               builder: (context) => OnboardingPage(
                 onDone: () async {

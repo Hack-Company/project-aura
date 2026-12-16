@@ -12,7 +12,9 @@ import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
 import 'browser_tile.dart';
 import 'claude_key_tile.dart';
+import 'adapters/app_lock.dart';
 import 'learned_page.dart';
+import 'lock_gate.dart';
 import 'store_tile.dart';
 import 'update_tile.dart';
 import 'prism/look_palette.dart';
@@ -581,12 +583,17 @@ class _SettingsPageState extends State<SettingsPage> {
         title: const Text('Cosa ho imparato'),
         subtitle: const Text('Il mio stile con te, le tue regole, le lezioni'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => LearnedPage(adapt: widget.adaptation!),
-          ),
-        ),
+        onTap: () async {
+          if (!await AppLock.instance.guardMemory(widget.store)) return;
+          if (!context.mounted) return;
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => LearnedPage(adapt: widget.adaptation!),
+            ),
+          );
+        },
       ),
+    LockTile(memory: widget.store),
     if (!kIsWeb)
       ListTile(
         key: const Key('diagnostics'),
