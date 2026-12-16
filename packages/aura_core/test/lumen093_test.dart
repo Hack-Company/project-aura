@@ -1,0 +1,101 @@
+import 'package:aura_core/aura_core.dart';
+import 'package:test/test.dart';
+
+void main() {
+  guestTests();
+  weekTests();
+  test('urgent alerts tap the wrist hard, normal ones gently', () async {
+    final brain = AuraBrain(llm: FakeLlm(), tts: RecordingTts());
+    await brain.init();
+    brain.estimator.set(brain.state.copyWith(earbudsConnected: true));
+    final outs = <AuraOutput>[];
+    final sub = brain.outputs.listen(outs.add);
+    await brain.onSignal(
+      ContextSignal(
+        kind: SignalKind.message,
+        at: DateTime.now(),
+        summary: 'Mamma: chiamami subito',
+        urgency: 0.95,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(outs.where((o) => o.urgent), isNotEmpty);
+    final msg = WatchMessage.say(outs.firstWhere((o) => o.urgent));
+    expect(msg.data['urgent'], isTrue);
+    expect(
+      WatchMessage.say(const AuraOutput('ciao', OutputChannel.silent)).data,
+      isNot(contains('urgent')),
+    );
+    await sub.cancel();
+  });
+}
+
+class _Spy implements AuraTool {
+  _Spy(this.name);
+  @override
+  final String name;
+  @override
+  String get description => name;
+  @override
+  Map<String, Object?> get inputSchema => const {'type': 'object'};
+  @override
+  Future<String> run(Map<String, Object?> input) async => 'ok';
+}
+
+void guestTests() {
+  test('guest mode hides personal tools and context, holds alerts', () async {
+    final llm = FakeLlm();
+    final brain = AuraBrain(
+      llm: llm,
+      tts: RecordingTts(),
+      memory: InMemoryStore(),
+      tools: [_Spy('leggi_email'), _Spy('meteo')],
+    );
+    await brain.init();
+    brain.estimator.set(brain.state.copyWith(earbudsConnected: true));
+    brain.setGuestMode(true);
+    expect(brain.guestMode, isTrue);
+    await brain.handleUtterance('che tempo fa?');
+    final names = llm.lastRequest!.tools.map((t) => t.name).toSet();
+    expect(names, containsAll(['meteo', 'modalita_ospite']));
+    expect(names, isNot(contains('leggi_email')));
+    expect(names, isNot(contains('lista_aggiungi')));
+    expect(llm.lastRequest!.notes, contains('ospite'));
+    final d = await brain.onSignal(
+      ContextSignal(
+        kind: SignalKind.email,
+        at: DateTime.now(),
+        summary: 'Email dalla banca',
+        urgency: 0.6,
+      ),
+    );
+    expect(d.action, InterventionAction.hold);
+    brain.setGuestMode(false);
+    await brain.tick();
+    expect(brain.held, isEmpty);
+  });
+}
+
+void weekTests() {
+  test('Sunday evening brings the weekly summary, with real data', () async {
+    final llm = FakeLlm(reply: (_) => 'Bella settimana.');
+    // 2026-12-20 is a Sunday.
+    final clock = FixedClock(DateTime(2026, 12, 20, 21, 5));
+    final brain = AuraBrain(
+      llm: llm,
+      tts: RecordingTts(),
+      memory: InMemoryStore(),
+      clock: clock,
+    );
+    await brain.init();
+    brain.estimator.set(brain.state.copyWith(earbudsConnected: true));
+    brain.briefings = true;
+    await brain.diary!.write('giornata lunga ma ho chiuso il progetto');
+    await brain.life!.addExpense(42, 'cena', 'ristoranti');
+    await brain.tick();
+    final asked = llm.lastRequest!.turns.map((t) => t.text).join(' ');
+    expect(asked, contains('domenica sera'));
+    expect(asked, contains('chiuso il progetto'));
+    expect(asked, contains('ristoranti'));
+  });
+}

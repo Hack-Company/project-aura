@@ -630,6 +630,8 @@ const _toolHints = <String, List<String>>{
   ],
   'traccia_pacco': ['pacco', 'spedizion', 'tracking', 'corriere'],
   'modalita_guida': ['guida', 'guidando', 'in macchina', 'in auto'],
+  'modalita_ospite': ['ospite', 'ospiti', 'non sono solo', 'torna normale'],
+  'riepilogo_settimana': ['settimana', 'settimanale'],
   'cerca_ricordi': [
     'cosa mi ha detto',
     'ricordi',

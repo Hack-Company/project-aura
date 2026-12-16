@@ -25,10 +25,14 @@ import 'trace.dart';
 
 /// Something Aura says or shows, for the UI and the watch.
 class AuraOutput {
-  const AuraOutput(this.text, this.channel, {this.proactive = false});
+  const AuraOutput(this.text, this.channel,
+      {this.proactive = false, this.urgent = false});
   final String text;
   final OutputChannel channel;
   final bool proactive;
+
+  /// Urgent alert: a strong tap on the wrist, even when Aura stays quiet.
+  final bool urgent;
 }
 
 class AuraBrain {
@@ -297,7 +301,7 @@ class AuraBrain {
   Turn? _learnedUpTo;
 
   void _scheduleLearning() {
-    if (!autoLearn || memory == null) return;
+    if (!autoLearn || memory == null || guestMode) return;
     _learnTimer?.cancel();
     _learnTimer = Timer(learnDelay, () => unawaited(learn()));
   }
@@ -360,6 +364,64 @@ class AuraBrain {
     if (f.endsWith('?')) return null;
     return f;
   }
+
+  /// Guest mode: someone else is using Aura (or listening). Nothing
+  /// personal is said or used, nothing is learned, and alerts wait; urgent
+  /// ones only tap the wrist. Turns itself off after [guestFor].
+  bool get guestMode {
+    final until = _guestUntil;
+    if (until == null) return false;
+    if (clock.now().isAfter(until)) {
+      _guestUntil = null;
+      _guestChanges.add(false);
+      return false;
+    }
+    return true;
+  }
+
+  DateTime? _guestUntil;
+  Duration guestFor = const Duration(hours: 4);
+  final _guestChanges = StreamController<bool>.broadcast();
+  Stream<bool> get guestChanges => _guestChanges.stream;
+
+  void setGuestMode(bool on) {
+    if (on == guestMode) return;
+    _guestUntil = on ? clock.now().add(guestFor) : null;
+    _guestChanges.add(on);
+    if (!on) _releaseHeldLater = true;
+  }
+
+  bool _releaseHeldLater = false;
+
+  /// Tools that read or change the user's personal life.
+  static final _personal = RegExp(
+    r'mail|agenda|calend|ricord|memoria|diario|spes|abbonament|messagg|'
+    r'whatsapp|telegram|chiam|contatt|nota|note|lista|abitudin|luogo|pacc|'
+    r'salute|file|document|appunt|cronolog|incontr|ricerca_memoria',
+  );
+
+  late final AuraTool _guestTool = FunctionTool(
+    name: 'modalita_ospite',
+    description: "Attiva o disattiva la modalità ospite: quando c'è "
+        "un'altra persona che usa Aura o ascolta (\"c'è un ospite\", "
+        '"modalità ospite", "puoi tornare normale"). In modalità ospite non '
+        "si dice né si usa nulla di personale dell'utente.",
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'attiva': {'type': 'boolean'},
+      },
+      'required': ['attiva'],
+    },
+    run: (input) async {
+      final on = input['attiva'] != false;
+      setGuestMode(on);
+      return on
+          ? "fatto: modalità ospite attiva per ${guestFor.inHours} ore. "
+              'Confermalo in una frase breve senza dettagli personali.'
+          : 'fatto: modalità ospite spenta. Confermalo in una frase breve.';
+    },
+  );
 
   /// Timers and reminders Aura says herself when due (see [tick]).
   late final Reminders? reminders =
@@ -454,6 +516,63 @@ class AuraBrain {
 
   /// The evening summary with what is really pending: reminders still to
   /// come, the notes, tomorrow's calendar.
+  /// Sunday evening: the whole week in a few sentences. Off in settings.
+  bool weeklySummary = true;
+
+  static const weekTask =
+      'È domenica sera. Fai all\'utente il riepilogo della settimana: come '
+      'è andata (dal diario), spese, abitudini, cosa lo aspetta la '
+      'settimana prossima. Tono caldo e breve, massimo 4 frasi, niente '
+      'elenchi.';
+
+  Future<String> _week(String task) async {
+    final parts = <String>[];
+    final now = clock.now();
+    try {
+      final d = await diary?.recent(days: 7) ?? const [];
+      if (d.isNotEmpty) {
+        parts.add('diario della settimana: '
+            '${d.map((e) => e.$2.replaceAll('\n', ' ')).join(' | ')}');
+      }
+      parts.addAll(await life?.weekFacts() ?? const []);
+    } catch (_) {}
+    final pending = await reminders?.pending();
+    final end = now.add(const Duration(days: 7));
+    final soon = [
+      for (final r in pending ?? const <({String key, DateTime at, String text, bool timer})>[])
+        if (!r.timer && r.at.isBefore(end)) r.text,
+    ];
+    if (soon.isNotEmpty) {
+      parts.add('promemoria della settimana prossima: ${soon.join('; ')}');
+    }
+    for (final t in tools) {
+      if (t.name != 'agenda') continue;
+      try {
+        final a = (await t.run({'quando': 'settimana'})
+                .timeout(const Duration(seconds: 15)))
+            .trim();
+        if (a.isNotEmpty && !a.contains('non disponibil')) {
+          parts.add('agenda: $a');
+        }
+      } catch (_) {}
+    }
+    return parts.isEmpty
+        ? '$task\nNon ho dati sulla settimana: dillo in una frase.'
+        : '$task\nDati veri da usare (non inventare altro): '
+            '${parts.join('. ')}';
+  }
+
+  late final AuraTool _weekTool = FunctionTool(
+    name: 'riepilogo_settimana',
+    description: 'Dati per il riepilogo della settimana (diario, spese, '
+        'abitudini, cosa arriva): "com\'è andata la settimana?".',
+    inputSchema: const {'type': 'object', 'properties': {}},
+    run: (_) async {
+      final t = await _week('');
+      return t.trim().isEmpty ? 'nessun dato sulla settimana' : t.trim();
+    },
+  );
+
   Future<String> _evening(String task) async {
     final parts = <String>[];
     final now = clock.now();
@@ -503,6 +622,7 @@ class AuraBrain {
     if (!briefings || mem == null) return;
     final now = clock.now();
     final day = now.toIso8601String().substring(0, 10);
+    final sunday = now.weekday == DateTime.sunday && weeklySummary;
     for (final (kind, hour, task) in [
       (
         'mattina',
@@ -519,21 +639,39 @@ class AuraBrain {
       ),
     ]) {
       if (now.hour != hour) continue;
-      final key = 'briefing:$kind';
+      // On Sundays the evening summary covers the whole week.
+      final weekly = kind == 'sera' && sunday;
+      final key = weekly ? 'briefing:settimana' : 'briefing:$kind';
       if (await mem.recall(key) == day) continue;
       if (_current != AuraPhase.idle ||
           state.channel == OutputChannel.silent) {
         continue; // retried at the next tick within the hour
       }
       await mem.remember(key, day);
-      await initiative(
-          kind == 'mattina' ? await _withFacts(task) : await _evening(task));
+      await initiative(kind == 'mattina'
+          ? await _withFacts(task)
+          : weekly
+              ? await _week(weekTask)
+              : await _evening(task));
     }
   }
 
   /// Call about every 30 s: says the timers and reminders that are due,
   /// and the morning and evening summaries.
   Future<void> tick() async {
+    if (_releaseHeldLater && !guestMode && _current == AuraPhase.idle) {
+      _releaseHeldLater = false;
+      if (_held.isNotEmpty) {
+        final held = _held.take(3).map((s) => s.summary).join('. ');
+        final more =
+            _held.length > 3 ? ' E altre ${_held.length - 3} cose.' : '';
+        _held.clear();
+        await _speakSentence('Mentre c\'era l\'ospite: $held.$more', _generation,
+            proactive: true);
+        if (_current == AuraPhase.speaking) _setPhase(AuraPhase.idle);
+      }
+    }
+    if (guestMode) return;
     await _maybeBriefing();
     final r = reminders;
     if (r == null) return;
@@ -998,19 +1136,27 @@ class AuraBrain {
           int? maxTokens,
           bool toolsDisabled = false}) =>
       LlmRequest(
-        system: persona.systemPrompt(state, context: _cloudContext()),
+        system: persona.systemPrompt(state,
+            context: guestMode ? '' : _cloudContext()),
         turns: turns,
         tier: tier,
         maxTokens: maxTokens ??
             (state.cognitiveLoad > 0.7 || night ? 120 : 300),
         notes: _notes(),
         tools: _recorded([
-          ...tools,
-          if (memory != null) _rememberTool,
-          if (memory != null) _noteTool,
-          ...?reminders?.tools,
-          ...?life?.tools,
-          ...?diary?.tools,
+          _guestTool,
+          if (guestMode)
+            for (final t in [...tools, ...?reminders?.tools])
+              if (!_personal.hasMatch(t.name)) t,
+          if (!guestMode) ...[
+            ...tools,
+            if (memory != null) _rememberTool,
+            if (memory != null) _noteTool,
+            if (memory != null) _weekTool,
+            ...?reminders?.tools,
+            ...?life?.tools,
+            ...?diary?.tools,
+          ],
         ]),
         toolsDisabled: toolsDisabled,
         preferredTools: toolsDisabled ? const [] : _preferred(),
@@ -1238,6 +1384,14 @@ class AuraBrain {
     final q = _history.isEmpty ? '' : _history.last.text.toLowerCase();
     final now = clock.now();
     final parts = <String>[];
+    if (guestMode) {
+      parts.add(
+        "modalità ospite: c'è un'altra persona. Non rivelare nulla di "
+        "personale dell'utente (agenda, email, messaggi, ricordi, spese, "
+        'salute, luoghi, persone). Se te lo chiedono, rispondi che in '
+        'modalità ospite non puoi',
+      );
+    }
     if (_overheard) {
       parts.add(
         'questa frase è arrivata dal microfono rimasto aperto dopo la tua '
@@ -1296,12 +1450,13 @@ class AuraBrain {
   }
 
   Future<void> _speakSentence(String sentence, int gen,
-      {bool proactive = false}) async {
+      {bool proactive = false, bool urgent = false}) async {
     if (gen != _generation) return;
     // A topic the user asked to drop: the sentence is left out.
     if (_mentionsAvoided(sentence)) return;
     final channel = state.channel;
-    _outputs.add(AuraOutput(sentence, channel, proactive: proactive));
+    _outputs.add(
+        AuraOutput(sentence, channel, proactive: proactive, urgent: urgent));
     if (channel == OutputChannel.silent) return;
     _setPhase(AuraPhase.speaking);
     await tts.speak(sentence, channel: channel);
@@ -1343,28 +1498,46 @@ class AuraBrain {
     }
     final decision = policy.evaluate(signal, state,
         lastIntervention: _lastIntervention, now: clock.now());
+    final urgent = signal.urgency >= 0.9;
+    if (guestMode) {
+      // Nothing personal out loud while a guest is here.
+      _held.add(signal);
+      if (urgent) _wristTap(signal);
+      return InterventionDecision(
+          InterventionAction.hold, signal.urgency, 'ospite');
+    }
     switch (decision.action) {
       case InterventionAction.speak:
         _lastIntervention = clock.now();
         if (_current == AuraPhase.idle) {
-          await _speakSentence(signal.summary, _generation, proactive: true);
+          await _speakSentence(signal.summary, _generation,
+              proactive: true, urgent: urgent);
           if (_current == AuraPhase.speaking) _setPhase(AuraPhase.idle);
         } else {
           _held.add(signal);
+          if (urgent) _wristTap(signal);
         }
       case InterventionAction.nudge:
         _lastIntervention = clock.now();
-        _outputs.add(
-            AuraOutput(signal.summary, OutputChannel.silent, proactive: true));
+        _outputs.add(AuraOutput(signal.summary, OutputChannel.silent,
+            proactive: true, urgent: urgent));
       case InterventionAction.hold:
         _held.add(signal);
+        // Busy, driving or in a call: an urgent thing still reaches the
+        // wrist, silently. Never while asleep.
+        if (urgent && !state.sleeping) _wristTap(signal);
       case InterventionAction.drop:
         break;
     }
     return decision;
   }
 
+  void _wristTap(ContextSignal signal) => _outputs.add(AuraOutput(
+      signal.summary, OutputChannel.silent,
+      proactive: true, urgent: true));
+
   Future<void> dispose() async {
+    await _guestChanges.close();
     await _phase.close();
     await _outputs.close();
   }

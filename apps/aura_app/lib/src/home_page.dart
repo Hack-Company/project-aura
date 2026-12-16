@@ -164,8 +164,11 @@ class _HomePageState extends State<HomePage> {
           _followChat();
         }),
       )
+      ..add(_brain.guestChanges.listen((_) => setState(() {})))
       ..add(
         _brain.outputs.listen((o) {
+          // Urgent things for the wrist only: a guest may see the screen.
+          if (o.urgent && _brain.guestMode) return;
           if (_newTurn && !o.proactive) voiceTrace.mark('prima frase');
           setState(() => _addOutput(o));
           _followChat();
@@ -423,6 +426,16 @@ class _HomePageState extends State<HomePage> {
             letterSpacing: 4,
           ),
         ),
+        if (_brain.guestMode)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: ActionChip(
+              key: const Key('guest-chip'),
+              avatar: const Icon(Icons.person_outline, size: 16),
+              label: const Text('Modalità ospite · tocca per uscire'),
+              onPressed: () => setState(() => _brain.setGuestMode(false)),
+            ),
+          ),
         if (_phase == AuraPhase.listening && _partial.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 6),

@@ -10,7 +10,7 @@ import org.json.JSONObject
 /**
  * Watch <-> phone protocol (mirrors aura_core/lib/src/watch_protocol.dart):
  *   watch -> phone  /aura/activate   {}                      tap = talk to Aura
- *   phone -> watch  /aura/say        {"text": "...", "proactive": bool}
+ *   phone -> watch  /aura/say        {"text": "...", "proactive": bool, "urgent": bool}
  *   phone -> watch  /aura/phase      {"phase": "idle|listening|thinking|speaking"}
  */
 object AuraLink {
@@ -23,18 +23,25 @@ object AuraLink {
     private val _phase = MutableStateFlow("idle")
     val phase: StateFlow<String> = _phase
 
-    fun onMessage(path: String, data: ByteArray): Boolean {
-        val json = runCatching { JSONObject(String(data)) }.getOrNull() ?: return false
+    enum class Tap { NONE, GENTLE, URGENT }
+
+    /** Applies a message; says how the wrist should be tapped. */
+    fun onMessage(path: String, data: ByteArray): Tap {
+        val json = runCatching { JSONObject(String(data)) }.getOrNull() ?: return Tap.NONE
         return when (path) {
             SAY -> {
                 _lastText.value = json.optString("text")
-                json.optBoolean("proactive")
+                when {
+                    json.optBoolean("urgent") -> Tap.URGENT
+                    json.optBoolean("proactive") -> Tap.GENTLE
+                    else -> Tap.NONE
+                }
             }
             PHASE -> {
                 _phase.value = json.optString("phase", "idle")
-                false
+                Tap.NONE
             }
-            else -> false
+            else -> Tap.NONE
         }
     }
 

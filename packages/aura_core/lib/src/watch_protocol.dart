@@ -21,8 +21,11 @@ class WatchMessage {
 
   String get json => jsonEncode(data);
 
-  static WatchMessage say(AuraOutput o) =>
-      WatchMessage(WatchPaths.say, {'text': o.text, 'proactive': o.proactive});
+  static WatchMessage say(AuraOutput o) => WatchMessage(WatchPaths.say, {
+    'text': o.text,
+    'proactive': o.proactive,
+    if (o.urgent) 'urgent': true,
+  });
 
   static WatchMessage phase(AuraPhase p) =>
       WatchMessage(WatchPaths.phase, {'phase': p.name});
