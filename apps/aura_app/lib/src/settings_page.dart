@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart' hide Adaptation;
 
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
+import 'adapters/local_llm.dart' show LocalLlmClient;
 import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
 import 'browser_tile.dart';
@@ -429,6 +430,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     store: models,
                     model: model,
                     companions: const [SpeechModel.visionPc9b],
+                    switchOnWhenReady: () => brainFitsCard(model),
                     onCompanionReady: () async =>
                         widget.onVoiceChanged?.call(_s ?? s),
                     description: text,
@@ -958,9 +960,7 @@ class _SettingsSectionState extends State<SettingsSection> {
                             if (box.maxWidth < twoColumnsFrom) {
                               return column(widget.children);
                             }
-                            final (left, right) = splitContent(
-                              widget.children,
-                            );
+                            final (left, right) = splitContent(widget.children);
                             if (right.isEmpty) return column(left);
                             return Row(
                               key: const Key('section-two-columns'),
@@ -1074,6 +1074,15 @@ class _NotifyCategoriesPageState extends State<NotifyCategoriesPage> {
   );
 }
 
+/// Whether [brain] sits whole on this PC's video card (or there is no
+/// card to speak of, and the processor does the work anyway).
+Future<bool> brainFitsCard(SpeechModel brain) async {
+  final hw = await PcHardware.detect();
+  if (!hw.usableGpu) return true;
+  return hw.vramBytes - LocalLlmClient.cardReserve >=
+      brain.approxMb * 1024 * 1024;
+}
+
 /// One downloadable model: download with progress, then an on/off switch.
 ///
 /// The download belongs to [ModelStore], not to this tile: it goes on when
@@ -1088,7 +1097,13 @@ class ModelTile extends StatefulWidget {
     required this.onEnabled,
     this.companions = const [],
     this.onCompanionReady,
+    this.switchOnWhenReady,
   });
+
+  /// Whether a finished download turns the model on by itself (default
+  /// yes). A brain that does not fit the card stays off until picked: it
+  /// would swap a fast brain for a slow one in the middle of a chat.
+  final Future<bool> Function()? switchOnWhenReady;
 
   final ModelStore store;
   final SpeechModel model;
@@ -1181,6 +1196,7 @@ class _ModelTileState extends State<ModelTile> {
     final onEnabled = widget.onEnabled;
     final onCompanionReady = widget.onCompanionReady;
     final companions = widget.companions;
+    final switchOn = widget.switchOnWhenReady;
     // Not tied to the page: switched on even if the settings are closed.
     unawaited(() async {
       try {
@@ -1189,7 +1205,8 @@ class _ModelTileState extends State<ModelTile> {
         return;
       }
       if (!await store.isReady(widget.model)) return;
-      onEnabled(true);
+      if (switchOn == null || await switchOn()) onEnabled(true);
+      if (mounted) setState(() {});
       for (final c in companions) {
         if (await store.isReady(c)) continue;
         try {
