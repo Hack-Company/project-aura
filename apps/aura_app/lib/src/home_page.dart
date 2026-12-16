@@ -93,12 +93,20 @@ class _HomePageState extends State<HomePage> {
           animation: widget.services.dashboard,
           builder: (context, _) {
             final shown = layout.shown(_specs, side);
-            Widget one(AuraWidgetSpec w) => GestureDetector(
-              key: Key('home-widget-${w.id}'),
-              behavior: HitTestBehavior.deferToChild,
-              onSecondaryTapUp: (d) =>
-                  _panelMenu(context, w, d.globalPosition, p),
-              child: w.build(context, widget.services.dashboard, p),
+            Widget one(AuraWidgetSpec w) => MouseRegion(
+              cursor: w.open == null
+                  ? MouseCursor.defer
+                  : SystemMouseCursors.click,
+              child: GestureDetector(
+                key: Key('home-widget-${w.id}'),
+                behavior: HitTestBehavior.deferToChild,
+                onTap: w.open == null
+                    ? null
+                    : () => w.open!(context, widget.services.dashboard, p),
+                onSecondaryTapUp: (d) =>
+                    _panelMenu(context, w, d.globalPosition, p),
+                child: w.build(context, widget.services.dashboard, p),
+              ),
             );
             final top = [
               for (final w in shown)
@@ -155,8 +163,18 @@ class _HomePageState extends State<HomePage> {
                     width: cardW,
                     child: Padding(
                       padding: const EdgeInsets.only(right: 12),
-                      child: PanelFit(
-                        child: w.build(context, widget.services.dashboard, p),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.deferToChild,
+                        onTap: w.open == null
+                            ? null
+                            : () => w.open!(
+                                context,
+                                widget.services.dashboard,
+                                p,
+                              ),
+                        child: PanelFit(
+                          child: w.build(context, widget.services.dashboard, p),
+                        ),
                       ),
                     ),
                   ),

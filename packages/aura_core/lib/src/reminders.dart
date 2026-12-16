@@ -18,6 +18,11 @@ class Reminders {
     await memory.remember(key, jsonEncode({'text': text, 'timer': timer}));
   }
 
+  /// Cancels one (its key from [pending]).
+  Future<void> cancel(String key) async {
+    if (key.startsWith(prefix)) await memory.forget(key);
+  }
+
   /// Pending ones, soonest first.
   Future<List<({String key, DateTime at, String text, bool timer})>>
       pending() async {

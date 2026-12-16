@@ -128,6 +128,18 @@ class LifeKit {
     return 'fatto: lista $name con ${now.length} cose';
   }
 
+  /// Rewrites [list] exactly as given (the list panel, edited by hand).
+  Future<void> setList(String list, List<String> items) async {
+    final name = _norm(list.isEmpty ? 'spesa' : list);
+    final seen = <String>{};
+    await _doc('list:$name').write({
+      'items': [
+        for (final i in items.map((e) => e.trim()))
+          if (i.isNotEmpty && seen.add(_norm(i))) i,
+      ],
+    });
+  }
+
   Future<String> removeFromList(String list, List<String> items) async {
     final name = _norm(list.isEmpty ? 'spesa' : list);
     final all = items.any(

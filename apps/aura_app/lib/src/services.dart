@@ -1003,7 +1003,9 @@ class AuraServices {
     }
     final rem = brain.reminders;
     if (rem != null) dashboard.pendingReminders = rem.pending;
+    dashboard.reminders = rem;
     final life = brain.life;
+    dashboard.life = life;
     if (life != null) dashboard.readShopping = () => life.listItems('spesa');
     dashboard.start();
     if (_desktop && autoInstall) await _startImprover();

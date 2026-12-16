@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:aura_core/aura_core.dart' show LifeKit, Reminders;
 import 'package:flutter/foundation.dart';
 
 import '../adapters/connections.dart';
@@ -36,6 +37,11 @@ class Dashboard extends ChangeNotifier {
   /// The shopping list (shared with the phone), when Aura keeps one.
   List<String> shopping = const [];
   Future<List<String>> Function()? readShopping;
+
+  /// Where lists and alarms are written, for the panels that open on a
+  /// tap (set by the app).
+  LifeKit? life;
+  Reminders? reminders;
 
   /// The first event after today, shown when today is free.
   CalendarEvent? nextEvent;

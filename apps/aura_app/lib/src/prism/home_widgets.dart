@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'dashboard.dart';
 import 'look_palette.dart';
+import 'panel_dialogs.dart';
 import 'panels.dart';
 import 'weather_scene.dart';
 
@@ -28,7 +29,12 @@ class AuraWidgetSpec {
     this.storeId,
     this.desktopOnly = false,
     this.pinBottom = false,
+    this.open,
   });
+
+  /// The big panel a touch opens (calendar, list, alarms), if any.
+  final Future<void> Function(BuildContext context, Dashboard d, LookPalette p)?
+  open;
 
   /// Kept at the bottom of its column (the music, out of the way).
   final bool pinBottom;
@@ -224,8 +230,9 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
     description: 'Tempo di oggi e di domani nella tua città.',
     icon: Icons.wb_sunny_outlined,
     side: WidgetSide.left,
-    build: (c, d, p) => Tooltip(
-      message: 'Cambia città',
+    // No hover hint: the panel just opens the town choice when touched.
+    build: (c, d, p) => Material(
+      type: MaterialType.transparency,
       child: InkWell(
         key: const Key('weather-town'),
         borderRadius: BorderRadius.circular(18),
@@ -236,8 +243,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (d.weatherText != null)
-                WeatherView(text: d.weatherText!),
+              if (d.weatherText != null) WeatherView(text: d.weatherText!),
               if (d.weatherError != null)
                 Text(d.weatherError!, style: _muted)
               else if (d.weatherText == null)
@@ -255,6 +261,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
   ),
   AuraWidgetSpec(
     id: 'oggi',
+    open: openCalendarPanel,
     title: 'Oggi',
     description: 'I tuoi impegni di oggi dal calendario.',
     icon: Icons.event_note_outlined,
@@ -300,6 +307,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
   ),
   AuraWidgetSpec(
     id: 'sveglie',
+    open: openAlarmsPanel,
     title: 'Sveglie e timer',
     description:
         'Timer, sveglie e promemoria in arrivo: te li dico io '
@@ -328,6 +336,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
   ),
   AuraWidgetSpec(
     id: 'spesa',
+    open: openShoppingPanel,
     title: 'Lista della spesa',
     description:
         'Quello che detti ad Aura ("aggiungi il latte alla spesa"), uguale '

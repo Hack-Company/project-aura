@@ -756,37 +756,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       24,
                     ),
                     children: [
-                      LayoutBuilder(
-                        builder: (context, box) {
-                          // Wide window: the same sections in two columns
-                          // (the long Cervello on one side, the others
-                          // beside it), so far less scrolling.
-                          if (box.maxWidth < twoColumnsFrom) {
-                            return Center(
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 860,
-                                ),
-                                child: Column(children: sections),
-                              ),
-                            );
-                          }
-                          final (left, right) = splitColumns(sections);
-                          return Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 1500),
-                              child: Row(
-                                key: const Key('settings-two-columns'),
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(child: Column(children: left)),
-                                  const SizedBox(width: 16),
-                                  Expanded(child: Column(children: right)),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
+                      Center(
+                        child: ConstrainedBox(
+                          // Wide enough for an open section to show its
+                          // content in two columns.
+                          constraints: const BoxConstraints(maxWidth: 1200),
+                          child: Column(children: sections),
+                        ),
                       ),
                     ],
                   ),
@@ -797,15 +773,30 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
-/// From this width the settings use two columns.
-const twoColumnsFrom = 1000.0;
+/// From this width an open section shows its content in two columns.
+const twoColumnsFrom = 760.0;
 
-/// Sections for two columns: the first (Cervello, the longest) alone on
-/// the left with every second one after it, the others on the right.
-(List<T>, List<T>) splitColumns<T>(List<T> sections) => (
-  [for (var i = 0; i < sections.length; i += 2) sections[i]],
-  [for (var i = 1; i < sections.length; i += 2) sections[i]],
-);
+/// An open section's content for two columns. The content is groups
+/// (a title, its controls) divided by spacers of 12 or more: whole groups
+/// go to a column, in order, the first half (by number of items) on the
+/// left and the rest on the right, so nothing is split from its title.
+(List<Widget>, List<Widget>) splitContent(List<Widget> children) {
+  final groups = <List<Widget>>[[]];
+  for (final c in children) {
+    groups.last.add(c);
+    if (c is SizedBox && (c.height ?? 0) >= 12 && c.child == null) {
+      groups.add([]);
+    }
+  }
+  groups.removeWhere((g) => g.isEmpty);
+  if (groups.length < 2) return (children, const []);
+  final total = children.length;
+  final left = <Widget>[], right = <Widget>[];
+  for (final g in groups) {
+    (left.length + g.length / 2 <= total / 2 ? left : right).addAll(g);
+  }
+  return (left, right);
+}
 
 /// The still scene behind the settings: soft light in the look's colours,
 /// so the glass has something to show. Painted once, no animation.
@@ -956,9 +947,31 @@ class _SettingsSectionState extends State<SettingsSection> {
                   ? Padding(
                       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                       child: Crystal(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: widget.children,
+                        child: LayoutBuilder(
+                          builder: (context, box) {
+                            Widget column(List<Widget> c) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: c,
+                            );
+                            // Wide window: the open section's content in
+                            // two columns, to save space.
+                            if (box.maxWidth < twoColumnsFrom) {
+                              return column(widget.children);
+                            }
+                            final (left, right) = splitContent(
+                              widget.children,
+                            );
+                            if (right.isEmpty) return column(left);
+                            return Row(
+                              key: const Key('section-two-columns'),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(child: column(left)),
+                                const SizedBox(width: 24),
+                                Expanded(child: column(right)),
+                              ],
+                            );
+                          },
                         ),
                       ),
                     )
