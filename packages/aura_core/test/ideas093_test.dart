@@ -8,6 +8,7 @@ void main() {
   findFileTests();
   cookingTests();
   familyTests();
+  mistakeTests();
   final now = DateTime(2026, 12, 16, 10);
 
   test('deadlines are found near a deadline word only', () {
@@ -184,5 +185,68 @@ void familyTests() {
     expect(brain.speaker, isNull);
     expect(llm.lastRequest!.system, contains('sushi'));
     expect(llm.lastRequest!.system, isNot(contains('matematica')));
+  });
+}
+
+class _Step implements LlmClient {
+  _Step(this.plan);
+  final Future<String> Function(LlmRequest r) plan;
+  LlmRequest? last;
+  @override
+  Stream<LlmDelta> stream(LlmRequest r) async* {
+    last = r;
+    yield LlmDelta(await plan(r));
+  }
+}
+
+void mistakeTests() {
+  test('a tool failing twice becomes a lesson; choices can be explained',
+      () async {
+    final store = InMemoryStore();
+    final tools = <String, AuraTool>{};
+    late AuraBrain brain;
+    final llm = _Step((r) async {
+      for (final t in r.tools) {
+        tools[t.name] = t;
+      }
+      final q = r.turns.last.text;
+      if (q.contains('luce')) {
+        await tools['casa']!.run({'cosa': 'luce'});
+        return 'Non ci riesco.';
+      }
+      if (q.contains('perché')) {
+        return await tools['spiega_scelta']!.run({});
+      }
+      return 'Ok.';
+    });
+    brain = AuraBrain(llm: llm, tts: RecordingTts(), memory: store);
+    brain.tools.add(FunctionTool(
+      name: 'casa',
+      description: 'domotica',
+      inputSchema: const {'type': 'object'},
+      run: (_) async => 'non disponibile: Home Assistant non collegato',
+    ));
+    await brain.init();
+    await brain.handleUtterance('accendi la luce del salotto');
+    final why = await (() async {
+      await brain.handleUtterance('perché non l\'hai fatto?');
+      return llm.last!;
+    })();
+    expect(why.tools.map((t) => t.name), contains('spiega_scelta'));
+    final explained = await tools['spiega_scelta']!.run({});
+    expect(explained, contains('accendi la luce'));
+    expect(explained, contains('casa('));
+    await brain.handleUtterance('accendi la luce della cucina');
+    await brain.adapt!.load();
+    expect(brain.adapt!.describe(), contains('casa'));
+  });
+
+  test('several actions in one sentence: do them all, in order', () async {
+    final llm = FakeLlm(delay: Duration.zero, reply: (_) => 'Ok.');
+    final brain = AuraBrain(llm: llm, tts: RecordingTts());
+    await brain.init();
+    await brain.handleUtterance(
+        'metti un timer di dieci minuti e poi aggiungi il latte alla spesa');
+    expect(llm.lastRequest!.notes, contains('più azioni'));
   });
 }

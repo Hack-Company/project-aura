@@ -359,7 +359,7 @@ class LocalLlmClient implements LlmClient {
   Completer<void>? _running;
 
   /// Tool rounds in one answer before the model must reply in words.
-  static const maxToolRounds = 4;
+  static const maxToolRounds = 5;
 
   Stream<LlmDelta> _answer(
     LlamaEngine engine,

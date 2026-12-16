@@ -124,7 +124,7 @@ class OpenAiCompatLlmClient implements LlmClient {
     String? modelSmart,
     http.Client? client,
     this.timeout = const Duration(seconds: 20),
-    this.maxToolRounds = 5,
+    this.maxToolRounds = 8,
     this.name = 'il servizio online',
   }) : modelSmart = (modelSmart == null || modelSmart.isEmpty)
            ? modelFast

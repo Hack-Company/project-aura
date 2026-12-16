@@ -741,6 +741,7 @@ class AuraBrain {
   /// Every action the model may use now (fewer in guest mode).
   List<AuraTool> get availableTools => [
     _guestTool,
+    _explainTool,
     if (guestMode || speaker != null) ...[
       for (final t in [...tools, ...?reminders?.tools])
         if (!_personal.hasMatch(t.name)) t,
@@ -1500,12 +1501,81 @@ class AuraBrain {
             name: t.name,
             description: t.description,
             inputSchema: t.inputSchema,
-            run: (input) {
+            run: (input) async {
               _used.add(t.name);
-              return t.run(input);
+              final out = await t.run(input);
+              if (t.name != 'spiega_scelta') {
+                _trace.add('${t.name}(${_short(input.toString(), 80)}) → '
+                    '${_short(out.startsWith(toolImagePrefix) ? '[foto]' : out, 120)}');
+              }
+              await _learnFromFailure(t.name, out);
+              return out;
             },
           ),
       ];
+
+  // --- Learning from mistakes, explaining choices -------------------------
+
+  /// What happened in this answer (actions and results) and in the one
+  /// before, for "perché hai fatto così?".
+  List<String> _trace = [];
+  List<String> _lastTrace = const [];
+  String _lastLessons = '', _lessonsNow = '';
+  String _lastQuestion = '';
+  final _failures = <String, int>{};
+
+  static String _short(String s, int n) {
+    final t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length > n ? '${t.substring(0, n)}…' : t;
+  }
+
+  static final _failed = RegExp(
+    r'^(non ci sono riuscit|non riuscit|non riesco|non disponibile|errore|'
+    r'non trovo|non funziona|non è collegat|non collegat|manca)',
+    caseSensitive: false,
+  );
+
+  /// The same action failing the same way twice becomes a lesson: next
+  /// time Aura says so at once or tries another way, instead of insisting.
+  Future<void> _learnFromFailure(String tool, String out) async {
+    if (!_failed.hasMatch(out.trim()) || guestMode) return;
+    final reason = _short(out, 90);
+    final key = '$tool|$reason';
+    final n = _failures[key] = (_failures[key] ?? 0) + 1;
+    if (n != 2) return;
+    final q = _history.lastWhere(
+      (t) => t.role == TurnRole.user,
+      orElse: () => const Turn(TurnRole.user, ''),
+    ).text;
+    try {
+      await adapt?.learnLesson(
+        q.isEmpty ? tool : q,
+        'lo strumento $tool di solito non riesce ("$reason"): dillo subito '
+        'all\'utente e proponi un\'alternativa invece di riprovare uguale',
+      );
+    } catch (_) {}
+  }
+
+  late final AuraTool _explainTool = FunctionTool(
+    name: 'spiega_scelta',
+    description: 'Spiega perché Aura ha risposto o agito così nella '
+        'risposta precedente ("perché hai fatto così?", "come hai deciso?", '
+        '"perché mi hai detto questo?"): azioni usate, risultati e regole '
+        'imparate che ha seguito.',
+    inputSchema: const {'type': 'object', 'properties': {}},
+    run: (_) async {
+      if (_lastTrace.isEmpty && _lastLessons.isEmpty) {
+        return 'nella risposta precedente non ho usato azioni né regole '
+            'particolari: ho risposto con quello che so';
+      }
+      return [
+        if (_lastQuestion.isNotEmpty) 'richiesta: "$_lastQuestion"',
+        if (_lastTrace.isNotEmpty) 'azioni: ${_lastTrace.join('; ')}',
+        if (_lastLessons.isNotEmpty) 'regole imparate seguite: $_lastLessons',
+        'Spiegalo in 2-3 frasi semplici, senza nomi tecnici degli strumenti',
+      ].join('\n');
+    },
+  );
 
   List<String> _preferred() {
     final q = _history.isEmpty ? '' : _history.last.text;
@@ -1534,6 +1604,15 @@ class AuraBrain {
     _setPhase(AuraPhase.thinking);
     await _refreshLearned();
     _used.clear();
+    // The answer before this one, for "perché hai fatto così?".
+    if (_trace.isNotEmpty || _lessonsNow.isNotEmpty) {
+      _lastTrace = _trace;
+      _lastLessons = _lessonsNow;
+      final users = _history.where((t) => t.role == TurnRole.user).toList();
+      _lastQuestion = users.length >= 2 ? users[users.length - 2].text : '';
+    }
+    _trace = [];
+    _lessonsNow = '';
     final started = clock.now();
     int? firstMs;
     final turns = task != null
@@ -1758,6 +1837,14 @@ class AuraBrain {
     final learned =
         guestMode || speaker != null ? '' : (adapt?.notesFor(q) ?? '');
     if (learned.isNotEmpty) parts.add(learned);
+    _lessonsNow = learned;
+    // Several things in one sentence: all of them, in order.
+    if (RegExp(r'\b(e poi|poi|dopo|quindi|infine|e anche)\b').hasMatch(q) &&
+        q.split(RegExp(r'\s+')).length >= 6) {
+      parts.add('se la richiesta contiene più azioni, falle tutte una dopo '
+          'l\'altra nell\'ordine detto (usa gli strumenti uno alla volta), '
+          'poi conferma in una frase sola cosa hai fatto');
+    }
     if (_justLearned.any((l) => l.kind == 'style' || l.kind == 'lesson')) {
       parts.add('hai appena imparato qualcosa dall\'utente '
           '(${_justLearned.map((l) => l.detail).join(', ')}): confermalo in '
