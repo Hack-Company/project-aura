@@ -10,6 +10,7 @@ import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
 import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
+import 'browser_tile.dart';
 import 'claude_key_tile.dart';
 import 'prism/look_palette.dart';
 import 'services.dart';
@@ -234,6 +235,13 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
       if (widget.homeLink != null) ...[
         HomeLinkTile(control: widget.homeLink!),
+        const SizedBox(height: 16),
+        Text(
+          'Estensione del browser',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: 8),
+        const BrowserTile(),
         const SizedBox(height: 16),
       ],
       Text('Cervello online', style: title),

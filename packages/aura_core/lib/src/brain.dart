@@ -147,6 +147,30 @@ class AuraBrain {
     _setPhase(AuraPhase.idle);
   }
 
+  /// A written answer, not spoken (browser extension): Aura's character,
+  /// the page as material, no actions. Shown in the chat afterwards.
+  Future<String> answerInWriting(String question,
+      {String page = '', ModelTier tier = ModelTier.fast}) async {
+    final material = page.length > 12000 ? page.substring(0, 12000) : page;
+    final req = LlmRequest(
+      system: persona.systemPrompt(state,
+          context: guestMode ? '' : _cloudContext()),
+      turns: [Turn(TurnRole.user, question, at: clock.now())],
+      tier: tier,
+      maxTokens: 700,
+      notes: [
+        'risposta scritta in una finestra del browser: puoi usare elenchi '
+            'brevi, resta sintetica',
+        if (material.isNotEmpty)
+          'materiale dalla pagina aperta (usalo, non inventare): $material',
+      ].join('. '),
+    );
+    final out = await llm.stream(req).map((d) => d.text).join();
+    final answer = out.trim();
+    if (answer.isNotEmpty && !guestMode) absorb('(dal browser) $question', answer);
+    return answer;
+  }
+
   /// Earbud double tap: while Aura talks she goes quiet (without starting
   /// to listen); otherwise she says her last answer again.
   Future<void> silenceOrRepeat() async {

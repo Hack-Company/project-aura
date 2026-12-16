@@ -21,6 +21,7 @@ import 'adapters/device_context.dart';
 import 'adapters/encrypted_memory.dart';
 import 'adapters/kokoro_tts.dart';
 import 'adapters/local_llm.dart';
+import 'adapters/browser_bridge.dart';
 import 'adapters/claude_key.dart';
 import 'adapters/crash_guard.dart';
 import 'adapters/model_store.dart';
@@ -101,6 +102,9 @@ class AuraServices {
   // --- Home link: the phone thinks with the PC at home --------------------
 
   HomeLinkServer? _homeServer;
+
+  /// The browser extension's door (PC only, 127.0.0.1).
+  BrowserBridge? browserBridge;
   final _homeConnector = HomeLinkConnector();
   late final HomeLinkClient _homeClient = HomeLinkClient(
     connect: _homeConnector.connect,
@@ -811,6 +815,10 @@ class AuraServices {
 
   /// Starts context sources and the hands-free loop.
   Future<void> start() async {
+    if (_desktop && !kIsWeb) {
+      browserBridge ??= BrowserBridge(brain);
+      unawaited(browserBridge!.start());
+    }
     await brain.init();
     // What a crash at the last start switched off, said once on screen.
     if (CrashGuard.crashedNow.isNotEmpty) {
@@ -953,6 +961,7 @@ class AuraServices {
       );
     }
 
+    await step('estensione browser', () => browserBridge?.stop());
     for (final s in _subs) {
       await step('sorgente', s.cancel);
     }
