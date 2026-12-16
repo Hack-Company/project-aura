@@ -21,6 +21,7 @@ export 'src/features/context_reminders.dart';
 export 'src/features/diary.dart';
 export 'src/features/life.dart';
 export 'src/features/deadlines.dart';
+export 'src/features/cooking.dart';
 export 'src/features/group_digest.dart';
 export 'src/features/planner.dart';
 export 'src/features/travel.dart';

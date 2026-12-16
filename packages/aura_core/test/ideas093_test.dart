@@ -6,6 +6,7 @@ void main() {
   planTests();
   groupTests();
   findFileTests();
+  cookingTests();
   final now = DateTime(2026, 12, 16, 10);
 
   test('deadlines are found near a deadline word only', () {
@@ -121,5 +122,37 @@ void findFileTests() {
         .run({'contenuto': 'preventivo cucina Rossi'});
     expect(out, startsWith('/doc/preventivo-rossi.txt'));
     expect(out, isNot(contains('lista.txt')));
+  });
+}
+
+void cookingTests() {
+  test('cooking: steps on command, timers from the steps', () async {
+    final tts = RecordingTts();
+    final llm = FakeLlm(delay: Duration.zero, reply: (_) => 'Ecco.');
+    final store = InMemoryStore();
+    final brain = AuraBrain(llm: llm, tts: tts, memory: store);
+    await brain.init();
+    brain.estimator.set(brain.state.copyWith(earbudsConnected: true));
+    await brain.cooking.tool.run({
+      'piatto': 'pasta al pomodoro',
+      'ingredienti': ['pasta 320 g', 'passata 400 g'],
+      'passi': ['Metti a bollire l\'acqua.', 'Cuoci la pasta per 10 minuti.'],
+    });
+    llm.lastRequest = null;
+    await brain.handleUtterance('avanti');
+    expect(tts.spoken.last.$1, contains('Passo 1 di 2'));
+    await brain.handleUtterance('Aura, avanti');
+    expect(tts.spoken.map((s) => s.$1).join(' '), contains('Timer di 10'));
+    expect(
+      (await brain.reminders!.pending()).single.text,
+      contains('pasta al pomodoro'),
+    );
+    await brain.handleUtterance('ripeti');
+    expect(tts.spoken.map((s) => s.$1).join(' '), contains('Passo 2 di 2'));
+    await brain.handleUtterance('ingredienti');
+    expect(tts.spoken.map((s) => s.$1).join(' '), contains('passata 400 g'));
+    expect(llm.lastRequest, isNull);
+    await brain.handleUtterance('avanti');
+    expect(brain.cooking.active, isFalse);
   });
 }

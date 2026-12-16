@@ -20,6 +20,7 @@ import 'features/context_reminders.dart';
 import 'features/diary.dart';
 import 'features/life.dart';
 import 'features/deadlines.dart';
+import 'features/cooking.dart';
 import 'features/group_digest.dart';
 import 'features/planner.dart';
 import 'features/travel.dart';
@@ -324,6 +325,14 @@ class AuraBrain {
                 cutOff: cutOff) ??
             const [];
       } catch (_) {}
+    }
+
+    // Cooking: "avanti", "ripeti"... answered at once, no model.
+    final cooking = await this.cooking.handle(input);
+    if (cooking != null) {
+      await _say(cooking, gen);
+      if (gen == _generation) _setPhase(AuraPhase.idle);
+      return;
     }
 
     if (translateTo != null) {
@@ -712,6 +721,15 @@ class AuraBrain {
     ),
   ];
 
+  /// Hands-free cooking: steps on command, timers from the steps.
+  late final CookingMode cooking = CookingMode(
+    startTimer: (minutes, label) async => reminders?.add(
+      clock.now().add(Duration(minutes: minutes)),
+      label,
+      timer: true,
+    ),
+  );
+
   /// Group chats seen in notifications (Android), for summaries.
   late final GroupDigest? groups = memory == null
       ? null
@@ -735,6 +753,7 @@ class AuraBrain {
       ...?travel?.tools,
       ...?groups?.tools,
       ..._planTools,
+      cooking.tool,
     ],
   ];
 
