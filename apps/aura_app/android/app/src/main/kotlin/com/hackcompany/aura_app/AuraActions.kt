@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import androidx.core.content.FileProvider
+import java.io.File
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -27,12 +29,24 @@ class AuraActions(private val activity: Activity) : MethodChannel.MethodCallHand
                     call.argument<String>("app") ?: "sms")
                 "open" -> openApp(call.argument<String>("name") ?: "")
                 "navigate" -> navigate(call.argument<String>("to") ?: "", call.argument<String>("mode") ?: "d")
+                "installApk" -> installApk(call.argument<String>("path") ?: "")
                 else -> return result.notImplemented()
             }
         } catch (e: Exception) {
             "non ci sono riuscita: ${e.message}"
         }
         result.success(out)
+    }
+
+    /** Opens the system installer on a downloaded update (asks the user). */
+    private fun installApk(path: String): String {
+        val f = File(path)
+        if (!f.exists()) return "file dell'aggiornamento non trovato"
+        val uri = FileProvider.getUriForFile(activity, activity.packageName + ".files", f)
+        val i = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return if (start(i)) "installazione avviata" else "non riesco ad aprire l'installazione"
     }
 
     private fun start(intent: Intent): Boolean = try {

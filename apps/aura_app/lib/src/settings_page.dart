@@ -12,6 +12,7 @@ import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
 import 'browser_tile.dart';
 import 'claude_key_tile.dart';
+import 'update_tile.dart';
 import 'prism/look_palette.dart';
 import 'services.dart';
 import 'connections_page.dart';
@@ -580,6 +581,8 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     const SizedBox(height: 12),
+    const UpdateTile(),
+    const SizedBox(height: 8),
     Text(
       'AuraOS $auraVersion “$auraCodename”\n$auraBuild',
       key: const Key('build-version'),

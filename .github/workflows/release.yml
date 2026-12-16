@@ -1,0 +1,49 @@
+# Publishes a delivered version as a GitHub Release, so that installed
+# copies of Aura update themselves (Windows, Android test builds).
+# Manual only: run it when the user approves the version for release.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versione, es. 0.9.3"
+        required: true
+      codename:
+        description: "Codename, es. Lumen"
+        required: true
+      desktop_run:
+        description: "ID della run Desktop con auraos-windows e auraos-macos"
+        required: true
+      ci_run:
+        description: "ID della run CI con auraos-apk"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ inputs.version }}
+    steps:
+      - name: Download the delivered builds
+        run: |
+          mkdir -p dl out
+          gh run download "${{ inputs.desktop_run }}" -R "$GITHUB_REPOSITORY" -n auraos-windows -D dl/windows
+          gh run download "${{ inputs.desktop_run }}" -R "$GITHUB_REPOSITORY" -n auraos-macos -D dl/macos || echo "no macOS build"
+          gh run download "${{ inputs.ci_run }}" -R "$GITHUB_REPOSITORY" -n auraos-apk -D dl/apk
+      - name: Name the files for the updater
+        run: |
+          (cd dl/windows && zip -qr "../../out/auraos-windows-$V.zip" .)
+          if [ -d dl/macos ]; then (cd dl/macos && zip -qr "../../out/auraos-macos-$V.zip" .); fi
+          cp "$(find dl/apk -name '*.apk' | head -1)" "out/auraos-android-$V.apk"
+          ls -la out
+      - name: Create the release
+        run: |
+          gh release create "v$V" out/* -R "$GITHUB_REPOSITORY" \
+            --title "AuraOS $V \"${{ inputs.codename }}\"" \
+            --notes "Vedi docs/VERSIONI.md per le novità."

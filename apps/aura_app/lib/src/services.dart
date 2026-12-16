@@ -23,6 +23,7 @@ import 'adapters/kokoro_tts.dart';
 import 'adapters/local_llm.dart';
 import 'adapters/browser_bridge.dart';
 import 'adapters/claude_key.dart';
+import 'adapters/updater.dart';
 import 'adapters/crash_guard.dart';
 import 'adapters/model_store.dart';
 import 'adapters/desktop_actions.dart';
@@ -105,6 +106,27 @@ class AuraServices {
 
   /// The browser extension's door (PC only, 127.0.0.1).
   BrowserBridge? browserBridge;
+  Timer? _updateTimer;
+
+  Future<void> _checkUpdates() async {
+    try {
+      final u = Updater.instance;
+      final before = u.info?.version;
+      final found = await u.check();
+      if (found == null || found.version == before) return;
+      await brain.onSignal(ContextSignal(
+        kind: SignalKind.custom,
+        at: DateTime.now(),
+        summary: Updater.canInstall
+            ? 'È uscita la versione ${found.version} di Aura: la scarico e '
+                  'la installo da sola'
+            : 'È uscita la versione ${found.version} di Aura: la trovi in '
+                  'Impostazioni',
+        urgency: 0.3,
+      ));
+      if (Updater.canInstall) await u.download();
+    } catch (_) {}
+  }
   final _homeConnector = HomeLinkConnector();
   late final HomeLinkClient _homeClient = HomeLinkClient(
     connect: _homeConnector.connect,
@@ -815,6 +837,15 @@ class AuraServices {
 
   /// Starts context sources and the hands-free loop.
   Future<void> start() async {
+    // Self-update: a look twice a day; Windows and Android download in the
+    // background, Windows swaps the files when Aura closes.
+    if (!kIsWeb) {
+      unawaited(_checkUpdates());
+      _updateTimer ??= Timer.periodic(
+        const Duration(hours: 1),
+        (_) => unawaited(_checkUpdates()),
+      );
+    }
     if (_desktop && !kIsWeb) {
       browserBridge ??= BrowserBridge(brain);
       unawaited(browserBridge!.start());
@@ -962,6 +993,8 @@ class AuraServices {
     }
 
     await step('estensione browser', () => browserBridge?.stop());
+    _updateTimer?.cancel();
+    await step('aggiornamento', () => Updater.instance.installOnExit());
     for (final s in _subs) {
       await step('sorgente', s.cancel);
     }

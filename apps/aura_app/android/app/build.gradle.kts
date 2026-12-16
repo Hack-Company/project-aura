@@ -63,4 +63,6 @@ flutter {
 dependencies {
     // Wear OS Data Layer bridge (MainActivity). Version pinned.
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
+    // FileProvider for installing a downloaded update (test builds only).
+    implementation("androidx.core:core:1.13.1")
 }
