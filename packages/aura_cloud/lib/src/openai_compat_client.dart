@@ -89,6 +89,14 @@ class CloudProvider {
       keyHint: 'console.groq.com',
     ),
     CloudProvider(
+      id: 'cerebras',
+      name: 'Cerebras',
+      baseUrl: 'https://api.cerebras.ai/v1',
+      modelFast: 'gpt-oss-120b',
+      modelSmart: 'gpt-oss-120b',
+      keyHint: 'cloud.cerebras.ai',
+    ),
+    CloudProvider(
       id: 'deepseek',
       name: 'DeepSeek',
       baseUrl: 'https://api.deepseek.com/v1',

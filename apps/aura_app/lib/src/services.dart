@@ -568,10 +568,12 @@ class AuraServices {
     // provider) is the real cloud until the gateway exists; without either,
     // the cloud is the demo stand-in.
     final conf = await ClaudeKey.config();
-    final sig = '${jsonEncode(conf.toJson())}|${await ClaudeKey.ready()}';
+    final sig =
+        '${jsonEncode(conf.toJson())}|${await ClaudeKey.ready()}|'
+        '${[for (final id in ClaudeKey.freeOrder) await ClaudeKey.keyFor(id) != null]}';
     if (sig != _onlineSig) {
       _onlineSig = sig;
-      _online = await ClaudeKey.client();
+      _online = await ClaudeKey.chain();
     }
     final claude = _online;
     final realCloud = _gateway.isNotEmpty || claude != null;

@@ -41,8 +41,13 @@ class _ClaudeKeyTileState extends State<ClaudeKeyTile> {
   Future<void> _load() async {
     final c = await ClaudeKey.config();
     final k = await ClaudeKey.read();
+    final free = {
+      for (final id in freeBrains.keys)
+        if (await ClaudeKey.keyFor(id) != null) id,
+    };
     if (!mounted) return;
     setState(() {
+      _freeKeys = free;
       _conf = c;
       _has = k != null;
       _url.text = c.baseUrl;
@@ -51,28 +56,41 @@ class _ClaudeKeyTileState extends State<ClaudeKeyTile> {
     });
   }
 
-  /// A free Google key, as AI Studio shows it.
-  static final geminiKey = RegExp(r'AIza[0-9A-Za-z_\-]{35}');
-  static const geminiKeyPage = 'https://aistudio.google.com/apikey';
+  /// Free online brains: where the key is made and what it looks like.
+  /// Groq first: free without a card, keeps no data by default.
+  static final freeBrains = <String, (String, RegExp)>{
+    'groq': (
+      'https://console.groq.com/keys',
+      RegExp(r'gsk_[0-9A-Za-z]{40,64}'),
+    ),
+    'cerebras': (
+      'https://cloud.cerebras.ai/platform/apikeys',
+      RegExp(r'csk-[0-9A-Za-z]{30,64}'),
+    ),
+    'gemini': (
+      'https://aistudio.google.com/apikey',
+      RegExp(r'AIza[0-9A-Za-z_\-]{35}'),
+    ),
+  };
   Timer? _watch;
+  Set<String> _freeKeys = const {};
 
-  /// "Attiva cervello gratuito": Gemini is chosen, the key page opens, and
-  /// the key is taken from the clipboard as soon as the user copies it.
-  /// The only thing left to the user is signing in and pressing Copy.
-  Future<void> _freeBrain() async {
-    await ClaudeKey.saveConfig(const CloudConfig(provider: 'gemini'));
+  /// "Attiva cervello gratuito": the service is chosen, its key page opens,
+  /// and the key is taken from the clipboard as soon as the user copies
+  /// it. The only thing left to the user is signing in and pressing Copy.
+  Future<void> _freeBrain(String provider) async {
+    final (page, pattern) = freeBrains[provider]!;
+    await ClaudeKey.saveConfig(CloudConfig(provider: provider));
     await _load();
     if (!kIsWeb && Platform.isWindows) {
-      await Process.start('rundll32', [
-        'url.dll,FileProtocolHandler',
-        geminiKeyPage,
-      ]);
+      await Process.start('rundll32', ['url.dll,FileProtocolHandler', page]);
     }
     if (!mounted) return;
+    final name = CloudProvider.byId(provider).name;
     setState(
       () => _status =
-          'Si è aperta la pagina di Google: accedi, premi "Create API key" '
-          '(o "Crea chiave API") e poi "Copia". Al resto penso io.',
+          'Si è aperta la pagina di $name: accedi (o registrati gratis), '
+          'crea una chiave API e premi "Copia". Al resto penso io.',
     );
     _watch?.cancel();
     var left = 600;
@@ -88,10 +106,15 @@ class _ClaudeKeyTileState extends State<ClaudeKeyTile> {
         return;
       }
       final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-      final m = text == null ? null : geminiKey.firstMatch(text);
+      final m = text == null ? null : pattern.firstMatch(text);
       if (m == null) return;
       t.cancel();
       await ClaudeKey.write(m.group(0));
+      // Groq stays the main brain: the others answer when it cannot.
+      if (provider != 'groq' && await ClaudeKey.keyFor('groq') != null) {
+        await ClaudeKey.saveConfig(const CloudConfig(provider: 'groq'));
+      }
+      await _load();
       // The key does not stay in the clipboard.
       await Clipboard.setData(const ClipboardData(text: ''));
       await widget.onChanged();
@@ -217,25 +240,53 @@ class _ClaudeKeyTileState extends State<ClaudeKeyTile> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!(has && p.id == 'gemini')) ...[
+        if (!_freeKeys.contains('groq'))
           FilledButton.icon(
             key: const Key('free-brain'),
-            onPressed: _busy ? null : _freeBrain,
+            onPressed: _busy ? null : () => _freeBrain('groq'),
             icon: const Icon(Icons.bolt),
-            label: const Text('Attiva cervello gratuito (Google Gemini)'),
+            label: const Text('Attiva cervello gratuito (Groq)'),
+          )
+        else
+          const Text(
+            'Cervello gratuito Groq attivo.',
+            key: Key('free-brain-on'),
+            style: TextStyle(color: Colors.greenAccent),
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(4, 4, 4, 12),
-            child: Text(
-              'Molto più sveglia del cervello sul PC, gratis con il tuo '
-              'account Google. Se il limite giornaliero gratuito finisce o '
-              'manca la rete, risponde il cervello del PC. Nel piano '
-              'gratuito Google può usare le conversazioni per migliorare i '
-              'suoi servizi.',
-              style: TextStyle(color: Colors.white60, fontSize: 12.5),
-            ),
+        if (!_freeKeys.contains('cerebras') || !_freeKeys.contains('gemini'))
+          Wrap(
+            spacing: 4,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 14),
+                child: Text('Riserva a scelta:'),
+              ),
+              if (!_freeKeys.contains('cerebras'))
+                TextButton(
+                  key: const Key('free-brain-cerebras'),
+                  onPressed: _busy ? null : () => _freeBrain('cerebras'),
+                  child: const Text('Cerebras'),
+                ),
+              if (!_freeKeys.contains('gemini'))
+                TextButton(
+                  key: const Key('free-brain-gemini'),
+                  onPressed: _busy ? null : () => _freeBrain('gemini'),
+                  child: const Text('Google Gemini'),
+                ),
+            ],
           ),
-        ],
+        const Padding(
+          padding: EdgeInsets.fromLTRB(4, 0, 4, 12),
+          child: Text(
+            'Molto più sveglia del cervello sul PC. Groq è gratis senza '
+            'carta e di default non conserva le conversazioni. Cerebras '
+            'dà 5 dollari di prova per 30 giorni (chiede una carta); nel '
+            'piano gratuito di Gemini Google può usare le conversazioni. '
+            'Se il limite del giorno finisce o manca la rete, risponde il '
+            'cervello del PC.',
+            style: TextStyle(color: Colors.white60, fontSize: 12.5),
+          ),
+        ),
         DropdownButtonFormField<String>(
           key: const Key('cloud-provider'),
           initialValue: p.id,
