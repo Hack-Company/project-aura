@@ -183,6 +183,7 @@ class AuraServices {
   final AuraWakeWord? wake;
 
   final EarbudButtonSource? _button;
+  StreamSubscription<void>? _doubleTapSub;
 
   MemoryStore get memory => brain.memory!;
   final AuraBrain brain;
@@ -914,6 +915,11 @@ class AuraServices {
     final button = _button;
     if (button != null && await AudioRecorder().hasPermission(request: false)) {
       await button.arm();
+      _doubleTapSub ??= button.doubleTaps.listen((_) async {
+        // Not while the user is talking: a double tap there is noise.
+        if (voice?.isListening ?? false) return;
+        await brain.silenceOrRepeat();
+      });
     }
     if (defaultTargetPlatform == TargetPlatform.android &&
         !kIsWeb &&

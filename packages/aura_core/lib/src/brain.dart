@@ -147,6 +147,33 @@ class AuraBrain {
     _setPhase(AuraPhase.idle);
   }
 
+  /// Earbud double tap: while Aura talks she goes quiet (without starting
+  /// to listen); otherwise she says her last answer again.
+  Future<void> silenceOrRepeat() async {
+    if (_current == AuraPhase.speaking || _current == AuraPhase.thinking) {
+      await interrupt();
+      return;
+    }
+    if (_current != AuraPhase.idle) return;
+    final last = _history.lastWhere(
+      (t) => t.role == TurnRole.aura && t.text.trim().isNotEmpty,
+      orElse: () => const Turn(TurnRole.aura, ''),
+    );
+    final gen = ++_generation;
+    if (last.text.isEmpty) {
+      await _speakSentence('Non ho ancora detto niente da ripetere.', gen);
+    } else {
+      // Spoken again sentence by sentence, so a new tap can cut it short.
+      for (final s in last.text.split(RegExp(r'(?<=[.!?])\s+'))) {
+        if (gen != _generation) break;
+        if (s.trim().isNotEmpty) await _speakSentence(s.trim(), gen);
+      }
+    }
+    if (gen == _generation && _current == AuraPhase.speaking) {
+      _setPhase(AuraPhase.idle);
+    }
+  }
+
   /// True when the last utterance was judged background audio (TV, other
   /// people) and left unanswered: the conversation should stop listening.
   bool lastIgnored = false;

@@ -4,6 +4,7 @@ import 'package:test/test.dart';
 void main() {
   guestTests();
   weekTests();
+  tapTests();
   test('urgent alerts tap the wrist hard, normal ones gently', () async {
     final brain = AuraBrain(llm: FakeLlm(), tts: RecordingTts());
     await brain.init();
@@ -97,5 +98,24 @@ void weekTests() {
     expect(asked, contains('domenica sera'));
     expect(asked, contains('chiuso il progetto'));
     expect(asked, contains('ristoranti'));
+  });
+}
+
+void tapTests() {
+  test('double tap: quiet while talking, repeats when idle', () async {
+    final tts = RecordingTts();
+    final brain = AuraBrain(
+      llm: FakeLlm(reply: (_) => 'Sono le dieci. Piove.'),
+      tts: tts,
+    );
+    await brain.init();
+    brain.estimator.set(brain.state.copyWith(earbudsConnected: true));
+    await brain.handleUtterance('raccontami qualcosa sul tempo di domani');
+    final before = tts.spoken.length;
+    await brain.silenceOrRepeat();
+    final again = tts.spoken.skip(before).map((s) => s.$1).join(' ');
+    expect(again, contains('Sono le dieci.'));
+    expect(again, contains('Piove.'));
+    expect(brain.phase, AuraPhase.idle);
   });
 }
