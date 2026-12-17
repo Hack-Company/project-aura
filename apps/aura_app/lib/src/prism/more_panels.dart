@@ -24,6 +24,7 @@ import '../adapters/pc_tools.dart';
 import '../adapters/screen_text.dart';
 import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
+import '../adapters/live_subtitles.dart';
 import '../adapters/thermal.dart';
 import '../adapters/weather.dart';
 import 'command_palette.dart';
@@ -100,6 +101,15 @@ List<PaletteEntry> morePanels(
       keywords: 'scrivi detta voce tastiera microfono',
       group: 'Pannelli',
       run: () => unawaited(openDictationPanel(context, d, p)),
+    ),
+  if (d.subtitles != null)
+    PaletteEntry(
+      title: 'Sottotitoli dal vivo',
+      subtitle: 'Traduce video e chiamate con i sottotitoli sopra lo schermo',
+      icon: Icons.closed_caption_outlined,
+      keywords: 'traduttore traduci video film chiamata inglese lingua',
+      group: 'Pannelli',
+      run: () => unawaited(openSubtitlesPanel(context, d, p)),
     ),
   if (d.pomodoro != null)
     PaletteEntry(
@@ -2776,6 +2786,216 @@ class _DictationPanelState extends State<DictationPanel> {
                 Expanded(child: right),
               ],
             ),
+    );
+  }
+}
+
+// ---- Live subtitles ----------------------------------------------------
+
+Future<void> openSubtitlesPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Sottotitoli dal vivo',
+      icon: Icons.closed_caption_outlined,
+      maxWidth: 760,
+      child: (_) => SubtitlesPanel(subtitles: d.subtitles!, palette: p),
+    );
+
+class SubtitlesPanel extends StatefulWidget {
+  const SubtitlesPanel({
+    super.key,
+    required this.subtitles,
+    required this.palette,
+  });
+  final LiveSubtitles subtitles;
+  final LookPalette palette;
+
+  @override
+  State<SubtitlesPanel> createState() => _SubtitlesPanelState();
+}
+
+class _SubtitlesPanelState extends State<SubtitlesPanel> {
+  final _scroll = ScrollController();
+  String? _note;
+
+  LiveSubtitles get _s => widget.subtitles;
+
+  @override
+  void initState() {
+    super.initState();
+    _s.lines.addListener(_follow);
+  }
+
+  @override
+  void dispose() {
+    _s.lines.removeListener(_follow);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _follow() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Future<void> _toggle() async {
+    if (_s.active.value) {
+      await _s.stop();
+      setState(() => _note = null);
+    } else {
+      setState(() => _note = 'Preparo l\'ascolto…');
+      final r = await _s.start();
+      if (mounted) {
+        setState(
+          () => _note = r.startsWith('sottotitoli attivi')
+              ? 'Fai partire un video: i sottotitoli compaiono in basso.'
+              : r,
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return ValueListenableBuilder<bool>(
+      valueListenable: _s.active,
+      builder: (context, on, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              FilledButton.icon(
+                key: const Key('subtitles-toggle'),
+                onPressed: _toggle,
+                icon: Icon(on ? Icons.stop : Icons.closed_caption, size: 18),
+                label: Text(on ? 'Ferma' : 'Avvia i sottotitoli'),
+              ),
+              const SizedBox(width: 12),
+              if (on)
+                Text('In ascolto', style: TextStyle(color: p.a))
+              else
+                Text('Spenti', style: _muted),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text('Scrivili in', style: _muted.copyWith(fontSize: 12)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final l in LiveSubtitles.languages)
+                ChoiceChip(
+                  key: Key('subtitles-lang-$l'),
+                  label: Text(l[0].toUpperCase() + l.substring(1)),
+                  selected: _s.into == l,
+                  onSelected: (_) => setState(() => _s.into = l),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 18,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Switch(
+                    value: _s.overlay,
+                    onChanged: (v) => setState(() => _s.overlay = v),
+                  ),
+                  const Text('Sopra tutte le finestre'),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Switch(
+                    value: _s.showOriginal,
+                    onChanged: (v) => setState(() => _s.showOriginal = v),
+                  ),
+                  const Text('Mostra anche l\'originale'),
+                ],
+              ),
+            ],
+          ),
+          if (_note case final n?)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(n, style: _muted),
+            ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: glassPlate(p),
+              child: ValueListenableBuilder<List<Subtitle>>(
+                valueListenable: _s.lines,
+                builder: (context, lines, _) => lines.isEmpty
+                    ? Center(
+                        child: Text(
+                          'Qui resta la trascrizione di quello che senti.\n'
+                          'L\'audio non esce dal PC: solo il testo va tradotto.',
+                          textAlign: TextAlign.center,
+                          style: _muted,
+                        ),
+                      )
+                    : ListView.builder(
+                        controller: _scroll,
+                        itemCount: lines.length,
+                        itemBuilder: (context, i) {
+                          final l = lines[i];
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (l.original != l.text)
+                                  Text(
+                                    l.original,
+                                    style: _muted.copyWith(fontSize: 12),
+                                  ),
+                                SelectableText(
+                                  l.text,
+                                  style: const TextStyle(fontSize: 16),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              TextButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: _s.transcript));
+                  if (mounted) setState(() => _note = 'Trascrizione copiata.');
+                },
+                icon: const Icon(Icons.copy, size: 16),
+                label: const Text('Copia tutto'),
+              ),
+              TextButton.icon(
+                onPressed: () => _s.lines.value = const [],
+                icon: const Icon(Icons.clear_all, size: 16),
+                label: const Text('Pulisci'),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

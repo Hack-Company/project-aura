@@ -50,6 +50,7 @@ import 'adapters/media_bridge.dart';
 import 'adapters/spotify.dart';
 import 'adapters/wifi.dart';
 import 'adapters/dictation_key.dart';
+import 'adapters/live_subtitles.dart';
 import 'adapters/traffic.dart';
 import 'adapters/travel_watch.dart';
 import 'adapters/voice_docs_files.dart';
@@ -1039,6 +1040,38 @@ class AuraServices {
       );
       dashboard.dictation = d;
       await d.start();
+    }
+    if (dashboard.media case final media?
+        when defaultTargetPlatform == TargetPlatform.windows && !kIsWeb) {
+      final subs = LiveSubtitles(
+        pcm: media.pcm,
+        stopPcm: media.stopPcm,
+        spawn: () async {
+          final m = models;
+          if (m == null || !await m.isReady(SpeechModel.offlineListening)) {
+            return null;
+          }
+          return (_offlineStt ?? OfflineSpeechToText(m)).spawnWorker();
+        },
+        translate: (text, into) => brain.llm
+            .stream(
+              LlmRequest(
+                system:
+                    'Traduci in $into il testo, parlato in un video o in '
+                    'una chiamata. Se è già in $into riscrivilo uguale. '
+                    'Rispondi SOLO con la traduzione, senza commenti.',
+                turns: [Turn(TurnRole.user, text, at: DateTime.now())],
+                maxTokens: 200,
+                toolsDisabled: true,
+              ),
+            )
+            .map((d) => d.text)
+            .join(),
+      );
+      dashboard.subtitles = subs;
+      if (!brain.tools.any((t) => t.name == 'sottotitoli')) {
+        brain.tools.addAll(subs.tools);
+      }
     }
     if (_desktop && !kIsWeb && (await HomeLinkNet.saved())?['on'] == 'true') {
       unawaited(

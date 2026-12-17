@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:aura_app/src/adapters/dictation_key.dart';
+import 'package:aura_app/src/adapters/live_subtitles.dart';
 import 'package:aura_app/src/adapters/screen_text.dart';
 import 'package:aura_app/src/adapters/sys_load_stub.dart'
     if (dart.library.ffi) 'package:aura_app/src/adapters/sys_load.dart';
@@ -288,5 +289,26 @@ void main() {
     await t.pumpAndSettle();
     expect(typed, ['Ciao, tutto bene? ']);
     expect(find.text('Ciao, tutto bene?'), findsOneWidget);
+  });
+
+  testWidgets('subtitles panel: says what is missing without the model', (
+    t,
+  ) async {
+    final subs = LiveSubtitles(
+      pcm: () async => null,
+      stopPcm: () async {},
+      spawn: () async => null,
+      translate: (s, _) async => s,
+    );
+    await _show(t, SubtitlesPanel(subtitles: subs, palette: _p));
+    expect(find.text('Avvia i sottotitoli'), findsOneWidget);
+    await t.tap(find.byKey(const Key('subtitles-lang-inglese')));
+    await t.pump();
+    expect(subs.into, 'inglese');
+    await t.tap(find.byKey(const Key('subtitles-toggle')));
+    await t.pump();
+    await t.pump();
+    expect(find.textContaining('manca il modello'), findsOneWidget);
+    expect(subs.active.value, isFalse);
   });
 }

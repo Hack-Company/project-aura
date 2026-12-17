@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 
 import '../adapters/connections.dart';
 import '../adapters/dictation_key.dart';
+import '../adapters/live_subtitles.dart';
 import '../adapters/ics_calendar.dart';
 import '../adapters/imap_mail.dart';
 import '../adapters/local_llm.dart';
@@ -66,6 +67,9 @@ class Dashboard extends ChangeNotifier {
 
   /// Hold a key to dictate in any program (Windows).
   DictationService? dictation;
+
+  /// Live subtitles of what the PC plays (Windows).
+  LiveSubtitles? subtitles;
 
   /// The index of the user's documents (PC), searched by content.
   DocIndex? Function()? docIndex;

@@ -57,6 +57,19 @@ class OfflineSpeechToText implements SpeechToText {
 
   Future<void> warmUp() async => _ensureWorker();
 
+  /// A second recognizer of its own, for live subtitles: it hears every
+  /// voice. Close it when done (it holds the model in memory).
+  Future<OfflineSttWorker> spawnWorker() async {
+    const m = SpeechModel.offlineListening;
+    return OfflineSttWorker.spawn([
+      await _store.path(m, 'silero_vad.onnx'),
+      await _store.path(m, 'encoder.int8.onnx'),
+      await _store.path(m, 'decoder.int8.onnx'),
+      await _store.path(m, 'joiner.int8.onnx'),
+      await _store.path(m, 'tokens.txt'),
+    ]);
+  }
+
   /// How much the last phrase sounded like the user (null: not checked).
   double? get lastSpeakerScore => _worker?.lastScore;
 

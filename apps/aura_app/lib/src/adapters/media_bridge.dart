@@ -170,6 +170,24 @@ class MediaBridge {
     }
   }
 
+  /// What the PC played since the last call, as 16 kHz mono (live
+  /// subtitles). Keep calling at least every 3 s, or it stops.
+  Future<Float32List?> pcm() async {
+    if (!supported) return null;
+    try {
+      return await _ch.invokeMethod<Float32List>('pcm');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> stopPcm() async {
+    if (!supported) return;
+    try {
+      await _ch.invokeMethod('stopPcm');
+    } catch (_) {}
+  }
+
   Future<void> stopLevels() async {
     if (!supported) return;
     try {
