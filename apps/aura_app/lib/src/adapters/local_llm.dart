@@ -722,6 +722,13 @@ const _toolHints = <String, List<String>>{
     'timer',
     'sveglia',
   ],
+  'conversazione_libera': [
+    'parliamo',
+    'chiacchier',
+    'compagnia',
+    'conversazione libera',
+  ],
+  'backup_memoria': ['backup', 'copia di sicurezza'],
   'cancella_promemoria': ['cancella', 'togli', 'elimina', 'annulla'],
   'briefing': [
     'briefing',

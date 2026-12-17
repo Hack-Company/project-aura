@@ -15,6 +15,7 @@ import 'prism/aura_stage.dart';
 import 'prism/home_widgets.dart';
 import 'game_mode.dart';
 import 'prism/aura_mood.dart';
+import 'prism/free_talk_pill.dart';
 import 'prism/guided_tour.dart';
 import 'prism/live_wallpaper.dart';
 import 'prism/look_palette.dart';
@@ -691,6 +692,18 @@ class _HomePageState extends State<HomePage>
         group: 'Chat',
         run: _clearChat,
       ),
+      if (services.voice case final v?)
+        PaletteEntry(
+          title: v.freeTalk
+              ? 'Chiudi la chiacchierata'
+              : 'Conversazione libera',
+          subtitle: v.freeTalk ? '' : 'Parliamo senza dire "Aura" ogni volta',
+          icon: Icons.forum_outlined,
+          keywords: 'parliamo chiacchiera compagnia conversazione libera',
+          group: 'Voce',
+          run: () =>
+              unawaited(v.freeTalk ? v.endFreeTalk() : v.startFreeTalk()),
+        ),
       if (services.voice != null)
         PaletteEntry(
           title: services.micMuted.value
@@ -775,9 +788,16 @@ class _HomePageState extends State<HomePage>
       const SingleActivator(LogicalKeyboardKey.space, control: true): () =>
           _openPalette(context),
     },
-    child: AnimatedBuilder(
-      animation: _hueCtl,
-      builder: (context, _) => _build(context),
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedBuilder(
+          animation: _hueCtl,
+          builder: (context, _) => _build(context),
+        ),
+        if (widget.services.voice case final v?)
+          FreeTalkPill(voice: v, palette: _palette),
+      ],
     ),
   );
 

@@ -834,6 +834,7 @@ class AuraBrain {
       if (memory != null) _noteTool,
       if (memory != null) _weekTool,
       _briefingTool,
+      _freeTalkTool,
       if (memory != null) ..._learnTools,
       ...?reminders?.tools,
       ...?life?.tools,
@@ -961,6 +962,37 @@ class AuraBrain {
     } catch (_) {}
     return parts.join('; ');
   }
+
+  /// Free conversation ("parliamo un po'"): set by the voice loop while
+  /// the microphone stays open; answers become a chat, not commands.
+  bool freeTalk = false;
+
+  /// Set by the app: starts or ends the free conversation.
+  Future<void> Function(bool on)? onFreeTalk;
+
+  late final AuraTool _freeTalkTool = FunctionTool(
+    name: 'conversazione_libera',
+    description: 'Avvia o chiude una chiacchierata libera: il microfono resta '
+        'aperto e si parla senza dire "Aura" ogni volta ("parliamo un po\'", '
+        '"fammi compagnia", "chiacchieriamo"; "basta chiacchierare").',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'attiva': {'type': 'boolean'},
+      },
+      'required': ['attiva'],
+    },
+    run: (i) async {
+      final on = i['attiva'] != false;
+      final f = onFreeTalk;
+      if (f == null) return 'qui non posso tenere il microfono aperto';
+      _afterAnswer(() => f(on));
+      return on
+          ? 'fatto: dopo questa frase resto in ascolto, parliamo. Dillo in '
+              'mezza frase e fai tu una domanda per cominciare'
+          : 'fatto: chiacchierata chiusa. Salutalo in mezza frase';
+    },
+  );
 
   late final AuraTool _briefingTool = FunctionTool(
     name: 'briefing',
@@ -2147,6 +2179,12 @@ class AuraBrain {
         'soltanto [silenzio]; non chiedere mai di riformulare una frase '
         'senza senso arrivata così',
       );
+    }
+    if (freeTalk) {
+      parts.add('chiacchierata libera: rispondi come in una conversazione '
+          'tra amici, col tuo carattere, 1-3 frasi; ogni tanto fai tu una '
+          'domanda o un collegamento, ricordati di cosa ha detto prima; '
+          'niente elenchi, niente proposte di servizi');
     }
     if (_pendingLine case final p?) {
       parts.add('promemoria, timer e sveglie in attesa adesso (questi e '

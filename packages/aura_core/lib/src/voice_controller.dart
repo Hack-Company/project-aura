@@ -24,6 +24,7 @@ class VoiceController {
   final SpeechToText stt;
   final WakeWordEngine? wakeWord;
   final List<MediaButtonSource> buttons;
+
   /// Recognizer locale; follows the language chosen in settings.
   String locale;
 
@@ -44,6 +45,7 @@ class VoiceController {
   Future<void> start() async {
     if (_running) return;
     _running = true;
+    brain.onFreeTalk = (on) => on ? startFreeTalk() : endFreeTalk();
     final ww = wakeWord;
     if (ww != null) {
       _subs.add(ww.activations.listen(activate));
@@ -77,22 +79,44 @@ class VoiceController {
     }
     voiceTrace.start('attivazione (${source.name})');
     var followUp = false;
+    var lastHeard = DateTime.now();
+    _loop = id;
     while (id == _conversation) {
-      final text = await _listenOnce(source, followUp);
-      if (text == null || id != _conversation) break;
+      final text = await _listenOnce(source, followUp || freeTalk);
+      if (id != _conversation) break;
+      if (text == null) {
+        // Free conversation: pauses are part of talking, until a long
+        // silence ends it.
+        if (freeTalk && DateTime.now().difference(lastHeard) < freeTalkIdle) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          continue;
+        }
+        if (freeTalk) {
+          _setFreeTalk(false);
+          brain.notice('Chiacchierata finita: non ti sento da un po\'.');
+        }
+        break;
+      }
+      lastHeard = DateTime.now();
       _heard.add(text);
       // Barge-in: "Aura" or the button interrupt her while she answers.
       if (_running) await wakeWord?.start();
-      await brain.handleUtterance(text, overheard: followUp);
+      // In a free conversation the user talks to Aura on purpose.
+      await brain.handleUtterance(text, overheard: followUp && !freeTalk);
       // A new activation took over (barge-in): it owns the loop now.
       if (id != _conversation) return;
       voiceTrace.mark('risposta finita');
-      // Background audio (TV, other people): stop listening.
-      if (brain.lastIgnored) break;
-      if (_goodbye.hasMatch(text.trim())) break;
+      if (_goodbye.hasMatch(text.trim())) {
+        if (freeTalk) _setFreeTalk(false);
+        break;
+      }
+      // Background audio (TV, other people): stop listening, unless the
+      // user asked for a free conversation.
+      if (brain.lastIgnored && !freeTalk) break;
       followUp = true;
       voiceTrace.start('continuo ad ascoltare');
     }
+    if (_loop == id) _loop = -1;
     if (id != _conversation) return;
     voiceTrace.mark('conversazione finita');
     if (_running) await wakeWord?.start();
@@ -132,6 +156,42 @@ class VoiceController {
 
   bool _transcribing = false;
   bool get isTranscribing => _transcribing;
+
+  // --- Free conversation ---------------------------------------------------
+
+  /// "Parliamo un po'": the microphone stays open between turns, no "Aura"
+  /// needed, until a goodbye, [freeTalkIdle] of silence or [endFreeTalk].
+  bool freeTalk = false;
+  Duration freeTalkIdle = const Duration(minutes: 2);
+  final _freeTalkChanges = StreamController<bool>.broadcast();
+  Stream<bool> get freeTalkChanges => _freeTalkChanges.stream;
+
+  void _setFreeTalk(bool on) {
+    freeTalk = on;
+    brain.freeTalk = on;
+    _freeTalkChanges.add(on);
+  }
+
+  /// Starts it; waits for Aura to finish what she is saying first.
+  Future<void> startFreeTalk() async {
+    _setFreeTalk(true);
+    while (brain.phase == AuraPhase.speaking ||
+        brain.phase == AuraPhase.thinking) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    // Said by voice: the conversation already going on just carries on.
+    if (_loop == _conversation) return;
+    unawaited(activate());
+  }
+
+  /// The conversation whose listening loop is running.
+  int _loop = -1;
+
+  Future<void> endFreeTalk() async {
+    if (!freeTalk) return;
+    _setFreeTalk(false);
+    await endConversation();
+  }
 
   /// The user typed instead: the voice conversation is over, so that no
   /// sound picked up meanwhile interrupts the typed question's answer.
