@@ -394,6 +394,7 @@ class AuraServices {
             return 'Per prepararti, ricordo: ${r.split(' | ').take(2).join('; ')}.';
           },
         );
+        calendar.memory = brain.memory;
         mail = ImapMail();
         // Good morning with real data: weather, today's agenda, new email.
         brain.briefingFacts = () async {

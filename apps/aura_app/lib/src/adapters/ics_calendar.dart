@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
@@ -18,8 +19,47 @@ class CalendarEvent {
     this.end, {
     this.allDay = false,
     this.location,
+    this.notes,
+    this.uid = '',
+    this.local = false,
+    this.ref,
   });
+
+  /// The id this event had before Aura changed it.
+  final String? ref;
   final String title;
+
+  /// The description written in the calendar, if any.
+  final String? notes;
+
+  /// The calendar's id of the event (shared by every repeat).
+  final String uid;
+
+  /// Made or changed in Aura: the online calendar does not have it so.
+  final bool local;
+
+  /// Names this one occurrence, also of a repeating event.
+  String get id => ref ?? '$uid@${start.toIso8601String()}';
+
+  CalendarEvent copyWith({
+    String? title,
+    DateTime? start,
+    DateTime? end,
+    bool? allDay,
+    String? location,
+    String? notes,
+    bool? local,
+  }) => CalendarEvent(
+    title ?? this.title,
+    start ?? this.start,
+    end ?? this.end,
+    allDay: allDay ?? this.allDay,
+    location: location ?? this.location,
+    notes: notes ?? this.notes,
+    uid: uid,
+    local: local ?? this.local,
+    ref: id,
+  );
 
   /// Where it is ("Via Roma 1, Rimini"), when the calendar says.
   final String? location;
@@ -93,13 +133,175 @@ class IcsCalendar implements ContextSource {
     return Uri.tryParse(raw.replaceFirst(RegExp('^webcal://'), 'https://'));
   }
 
+  // ---- Changes made in Aura ------------------------------------------
+  //
+  // The private iCal address can only be read, so what the user changes,
+  // adds or removes here is kept in Aura's memory and laid over it.
+
+  /// Where the changes are kept (set by the app).
+  MemoryStore? memory;
+  static const editsKey = 'calendar:edits';
+
+  Future<Map<String, dynamic>> _readEdits() async {
+    try {
+      final raw = await memory?.recall(editsKey);
+      if (raw != null) return (jsonDecode(raw) as Map).cast<String, dynamic>();
+    } catch (_) {}
+    return {'changed': {}, 'deleted': [], 'added': []};
+  }
+
+  Future<void> _writeEdits(Map<String, dynamic> e) async =>
+      memory?.remember(editsKey, jsonEncode(e));
+
+  static Map<String, Object?> _toJson(CalendarEvent e) => {
+    'u': e.uid,
+    't': e.title,
+    's': e.start.toIso8601String(),
+    'e': e.end.toIso8601String(),
+    'a': e.allDay,
+    'l': e.location,
+    'n': e.notes,
+  };
+
+  static CalendarEvent _fromJson(Map<String, dynamic> j, {String? ref}) =>
+      CalendarEvent(
+        '${j['t']}',
+        DateTime.parse('${j['s']}'),
+        DateTime.parse('${j['e']}'),
+        allDay: j['a'] == true,
+        location: j['l'] as String?,
+        notes: j['n'] as String?,
+        uid: '${j['u']}',
+        local: true,
+        ref: ref,
+      );
+
+  static String _fold(String s) => s.toLowerCase().trim();
+
+  /// [online] with the user's changes, removals and additions.
+  static List<CalendarEvent> applyEdits(
+    List<CalendarEvent> online,
+    Map<String, dynamic> edits,
+  ) {
+    final changed = (edits['changed'] as Map? ?? {}).cast<String, dynamic>();
+    final deleted = {...(edits['deleted'] as List? ?? []).cast<String>()};
+    final out = <CalendarEvent>[];
+    for (final e in online) {
+      if (deleted.contains(e.id)) continue;
+      final c = changed[e.id];
+      out.add(c is Map ? _fromJson(c.cast(), ref: e.id) : e);
+    }
+    for (final a in (edits['added'] as List? ?? []).cast<Map>()) {
+      final e = _fromJson(a.cast(), ref: '${a['u']}');
+      // Already saved in the online calendar too: show it once.
+      final twin = online.any(
+        (o) =>
+            _fold(o.title) == _fold(e.title) &&
+            o.start.isAtSameMomentAs(e.start),
+      );
+      if (!twin) out.add(e);
+    }
+    return out;
+  }
+
+  /// Changes [original] into [changed] (kept in Aura).
+  Future<void> change(CalendarEvent original, CalendarEvent changed) async {
+    final e = await _readEdits();
+    final added = (e['added'] as List).cast<Map>();
+    final i = added.indexWhere((a) => '${a['u']}' == original.id);
+    if (i >= 0) {
+      added[i] = _toJson(changed);
+    } else {
+      (e['changed'] as Map)[original.id] = _toJson(changed);
+    }
+    await _writeEdits(e);
+  }
+
+  /// Removes [event] from what Aura shows (the online calendar keeps it).
+  Future<void> delete(CalendarEvent event) async {
+    final e = await _readEdits();
+    final added = (e['added'] as List).cast<Map>();
+    final before = added.length;
+    added.removeWhere((a) => '${a['u']}' == event.id);
+    if (added.length == before) {
+      (e['changed'] as Map).remove(event.id);
+      (e['deleted'] as List).add(event.id);
+    }
+    await _writeEdits(e);
+  }
+
+  /// A new event, shown at once in Aura.
+  Future<CalendarEvent> create(
+    String title,
+    DateTime start,
+    DateTime end, {
+    bool allDay = false,
+    String? location,
+    String? notes,
+  }) async {
+    final ev = CalendarEvent(
+      title,
+      start,
+      end,
+      allDay: allDay,
+      location: location,
+      notes: notes,
+      uid: 'aura-${DateTime.now().microsecondsSinceEpoch}',
+      local: true,
+    );
+    final e = await _readEdits();
+    (e['added'] as List).add(_toJson(ev));
+    await _writeEdits(e);
+    return _fromJson(_toJson(ev).cast(), ref: ev.uid);
+  }
+
+  /// Back to how the online calendar has it.
+  Future<void> restore(CalendarEvent event) async {
+    final e = await _readEdits();
+    (e['changed'] as Map).remove(event.id);
+    (e['deleted'] as List).remove(event.id);
+    await _writeEdits(e);
+  }
+
+  /// The events whose title contains [text], on [day] if given, else from
+  /// yesterday to two months ahead; the nearest first.
+  Future<List<CalendarEvent>> find(String text, {DateTime? day}) async {
+    final now = DateTime.now();
+    final from = day ?? now.subtract(const Duration(days: 1));
+    final to =
+        day?.add(const Duration(days: 1)) ?? now.add(const Duration(days: 60));
+    final q = _fold(text);
+    final all = await events(from, to);
+    return [
+      for (final e in all)
+        if (q.isEmpty || _fold(e.title).contains(q)) e,
+    ]..sort(
+      (a, b) => a.start
+          .difference(now)
+          .abs()
+          .compareTo(b.start.difference(now).abs()),
+    );
+  }
+
   List<CalendarEvent>? _cache;
   DateTime? _cachedAt;
 
   /// Events overlapping [from]..[to], from a copy at most 10 minutes old.
   Future<List<CalendarEvent>> events(DateTime from, DateTime to) async {
+    final list = applyEdits(await _online(from, to), await _readEdits());
+    return [
+      for (final e in list)
+        if (e.start.isBefore(to) && e.end.isAfter(from)) e,
+    ]..sort((a, b) => a.start.compareTo(b.start));
+  }
+
+  // Wider than asked, so an event moved into the range still shows.
+  Future<List<CalendarEvent>> _online(DateTime from, DateTime to) async {
+    from = from.subtract(const Duration(days: 62));
+    to = to.add(const Duration(days: 62));
     final url = await _url();
     if (url == null) {
+      if (memory != null) return const [];
       throw StateError(
         'calendario non collegato (Impostazioni › Collegamenti)',
       );
@@ -201,6 +403,14 @@ class IcsCalendar implements ContextSource {
     final title = _unescape(ev['SUMMARY'] ?? 'Impegno');
     final place = _unescape(ev['LOCATION'] ?? '').trim();
     final location = place.isEmpty ? null : place;
+    final desc = (ev['DESCRIPTION'] ?? '')
+        .replaceAll(r'\n', '\n')
+        .replaceAll(r'\N', '\n')
+        .replaceAll(r'\,', ',')
+        .replaceAll(r'\;', ';')
+        .trim();
+    final notes = desc.isEmpty ? null : desc;
+    final uid = ev['UID'] ?? '$title@${start.toIso8601String()}';
     final rule = ev['RRULE'];
     if (rule == null) {
       yield CalendarEvent(
@@ -209,6 +419,8 @@ class IcsCalendar implements ContextSource {
         end,
         allDay: allDay,
         location: location,
+        notes: notes,
+        uid: uid,
       );
       return;
     }
@@ -249,6 +461,8 @@ class IcsCalendar implements ContextSource {
             c.add(length),
             allDay: allDay,
             location: location,
+            notes: notes,
+            uid: uid,
           );
         }
       }
@@ -424,6 +638,31 @@ class IcsCalendar implements ContextSource {
     return c.stream;
   }
 
+  /// The one event a voice request means, or what to tell the user.
+  Future<Object> _pick(Map<String, Object?> i) async {
+    final d = DateTime.tryParse('${i['giorno'] ?? ''}');
+    final List<CalendarEvent> found;
+    try {
+      found = await find(
+        '${i['cerca'] ?? ''}',
+        day: d == null ? null : DateTime(d.year, d.month, d.day),
+      );
+    } catch (e) {
+      return 'calendario non disponibile: ${'$e'.split('\n').first}';
+    }
+    if (found.isEmpty) return 'non trovo un impegno "${i['cerca']}"';
+    final sameName = found
+        .where((e) => _fold(e.title) == _fold(found.first.title))
+        .length;
+    // Several different ones match: let the user say which.
+    if (found.length > 1 && sameName < found.length && d == null) {
+      return 'ne trovo più di uno: '
+          '${found.take(4).map((e) => '${dayLabel(e.start)} ${e.spoken}').join('; ')}. '
+          'Chiedi quale.';
+    }
+    return found.first;
+  }
+
   List<AuraTool> get tools => [
     FunctionTool(
       name: 'agenda',
@@ -466,11 +705,89 @@ class IcsCalendar implements ContextSource {
       run: (i) async {
         final start = DateTime.tryParse('${i['inizio']}');
         if (start == null) return 'data non valida';
-        return add(
-          '${i['titolo'] ?? 'Impegno'}',
-          start,
-          Duration(minutes: int.tryParse('${i['durata_minuti']}') ?? 60),
+        final title = '${i['titolo'] ?? 'Impegno'}';
+        final length = Duration(
+          minutes: int.tryParse('${i['durata_minuti']}') ?? 60,
         );
+        if (memory != null) {
+          await create(title, start, start.add(length));
+          if (await _url() == null) return 'fatto: impegno salvato in Aura';
+        }
+        return add(title, start, length);
+      },
+    ),
+    FunctionTool(
+      name: 'modifica_evento',
+      description:
+          "Cambia un impegno del calendario: titolo, giorno e ora, durata, "
+          "luogo o note. Usalo per \"sposta la riunione alle 16\", \"la cena "
+          "di venerdì è in via Roma\", \"aggiungi una nota al dentista\".",
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'cerca': {
+            'type': 'string',
+            'description': "parole del titolo dell'impegno da cambiare",
+          },
+          'giorno': {
+            'type': 'string',
+            'description': 'giorno attuale dell\'impegno, 2026-12-24, se noto',
+          },
+          'titolo': {'type': 'string'},
+          'inizio': {
+            'type': 'string',
+            'description': 'nuova data e ora locali, formato 2026-12-24T18:30',
+          },
+          'durata_minuti': {'type': 'integer'},
+          'luogo': {'type': 'string'},
+          'note': {'type': 'string'},
+        },
+        'required': ['cerca'],
+      },
+      run: (i) async {
+        final e = await _pick(i);
+        if (e is String) return e;
+        final ev = e as CalendarEvent;
+        final start = DateTime.tryParse('${i['inizio'] ?? ''}') ?? ev.start;
+        final mins = int.tryParse('${i['durata_minuti'] ?? ''}');
+        final end = mins != null
+            ? start.add(Duration(minutes: mins))
+            : start.add(ev.end.difference(ev.start));
+        String? text(String k) => i[k] == null ? null : '${i[k]}'.trim();
+        final changed = ev.copyWith(
+          title: text('titolo'),
+          start: start,
+          end: end,
+          location: text('luogo'),
+          notes: text('note'),
+          local: true,
+        );
+        await change(ev, changed);
+        return 'fatto: ${dayLabel(changed.start)} ${changed.spoken}'
+            '${changed.location == null ? '' : ', ${changed.location}'}. '
+            'La modifica vale in Aura; il calendario online resta com\'era '
+            'finché non la salvi anche lì dal pannello Impegni.';
+      },
+    ),
+    FunctionTool(
+      name: 'elimina_evento',
+      description:
+          "Toglie un impegno dal calendario di Aura. Chiedi prima conferma "
+          "all'utente, nominando l'impegno.",
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'cerca': {'type': 'string'},
+          'giorno': {'type': 'string', 'description': 'formato 2026-12-24'},
+        },
+        'required': ['cerca'],
+      },
+      run: (i) async {
+        final e = await _pick(i);
+        if (e is String) return e;
+        final ev = e as CalendarEvent;
+        await delete(ev);
+        return 'tolto: ${dayLabel(ev.start)} ${ev.spoken}';
       },
     ),
   ];

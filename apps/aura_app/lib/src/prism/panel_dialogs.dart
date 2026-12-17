@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../adapters/ics_calendar.dart';
 import '../adapters/weather.dart';
 import 'dashboard.dart';
+import 'event_sheet.dart';
 import 'glass.dart';
 import 'home_widgets.dart' show askTown;
 import 'look_palette.dart';
@@ -266,6 +267,19 @@ class _CalendarPanelState extends State<CalendarPanel> {
 
   List<CalendarEvent> _on(DateTime day) => eventsOn(_events, day);
 
+  Future<void> _open(CalendarEvent? e, {DateTime? day}) async {
+    final cal = widget.calendar;
+    if (cal == null) return;
+    final changed = await openEventSheet(
+      context,
+      palette: widget.palette,
+      calendar: cal,
+      event: e,
+      day: day,
+    );
+    if (changed && mounted) _load();
+  }
+
   String get _heading {
     final f = _focus;
     return switch (_view) {
@@ -325,6 +339,15 @@ class _CalendarPanelState extends State<CalendarPanel> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
               ),
+            IconButton(
+              key: const Key('calendar-new'),
+              tooltip: 'Nuovo impegno',
+              onPressed: widget.calendar == null
+                  ? null
+                  : () => _open(null, day: _focus),
+              icon: const Icon(Icons.add),
+            ),
+            const SizedBox(width: 4),
             SegmentedButton<CalendarView>(
               key: const Key('calendar-view'),
               showSelectedIcon: false,
@@ -362,6 +385,7 @@ class _CalendarPanelState extends State<CalendarPanel> {
                 events: _events,
                 today: _today,
                 palette: p,
+                onEvent: _open,
                 onDay: (d) {
                   setState(() {
                     _focus = d;
@@ -375,6 +399,7 @@ class _CalendarPanelState extends State<CalendarPanel> {
                 events: _events,
                 today: _today,
                 palette: p,
+                onEvent: _open,
               ),
             },
           ),
@@ -463,11 +488,14 @@ class _CalendarPanelState extends State<CalendarPanel> {
                         for (final e in events.take(
                           events.length > fit ? (fit - 1).clamp(0, 4) : fit,
                         ))
-                          Text(
-                            e.allDay ? e.title : '${_hm(e.start)} ${e.title}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 10.5, color: p.a),
+                          GestureDetector(
+                            onTap: () => _open(e),
+                            child: Text(
+                              e.allDay ? e.title : '${_hm(e.start)} ${e.title}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10.5, color: p.a),
+                            ),
                           ),
                         if (events.length > fit && fit > 0)
                           Text(
@@ -520,8 +548,12 @@ class TimeGrid extends StatefulWidget {
     required this.today,
     required this.palette,
     this.onDay,
+    this.onEvent,
   });
   final List<DateTime> days;
+
+  /// Touching an event opens it.
+  final ValueChanged<CalendarEvent>? onEvent;
   final List<CalendarEvent> events;
   final DateTime today;
   final LookPalette palette;
@@ -614,6 +646,7 @@ class _TimeGridState extends State<TimeGrid> {
                           _Block(
                             event: e,
                             palette: p,
+                            onTap: widget.onEvent,
                             compact: true,
                             wide: single,
                           ),
@@ -703,6 +736,7 @@ class _TimeGridState extends State<TimeGrid> {
                                       child: _Block(
                                         event: e,
                                         palette: p,
+                                        onTap: widget.onEvent,
                                         wide: single,
                                       ),
                                     ),
@@ -766,54 +800,65 @@ class _Block extends StatelessWidget {
   const _Block({
     required this.event,
     required this.palette,
+    this.onTap,
     this.compact = false,
     this.wide = false,
   });
   final CalendarEvent event;
   final LookPalette palette;
   final bool compact, wide;
+  final ValueChanged<CalendarEvent>? onTap;
 
   @override
   Widget build(BuildContext context) {
     final e = event;
     final p = palette;
-    return Container(
-      margin: const EdgeInsets.all(2),
-      padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [p.a.withValues(alpha: 0.30), p.b.withValues(alpha: 0.16)],
-        ),
-        borderRadius: BorderRadius.circular(8),
-        border: Border(left: BorderSide(color: p.a, width: 3)),
-      ),
-      // A short event shows what fits, cut at the bottom.
-      child: ClipRect(
-        child: OverflowBox(
-          alignment: Alignment.topLeft,
-          minHeight: 0,
-          maxHeight: double.infinity,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                e.allDay || compact
-                    ? e.title
-                    : '${_hm(e.start)} – ${_hm(e.end)}  ${e.title}',
-                maxLines: wide ? 2 : 3,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, height: 1.25),
-              ),
-              if (wide && !compact)
-                if (e.location case final l? when l.isNotEmpty)
+    return MouseRegion(
+      cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap == null ? null : () => onTap!(e),
+        child: Container(
+          margin: const EdgeInsets.all(2),
+          padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                p.a.withValues(alpha: 0.30),
+                p.b.withValues(alpha: 0.16),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(8),
+            border: Border(left: BorderSide(color: p.a, width: 3)),
+          ),
+          // A short event shows what fits, cut at the bottom.
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: Alignment.topLeft,
+              minHeight: 0,
+              maxHeight: double.infinity,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    l,
-                    maxLines: 1,
+                    e.allDay || compact
+                        ? e.title
+                        : '${_hm(e.start)} – ${_hm(e.end)}  ${e.title}',
+                    maxLines: wide ? 2 : 3,
                     overflow: TextOverflow.ellipsis,
-                    style: _muted.copyWith(fontSize: 11.5),
+                    style: const TextStyle(fontSize: 12, height: 1.25),
                   ),
-            ],
+                  if (wide && !compact)
+                    if (e.location case final l? when l.isNotEmpty)
+                      Text(
+                        l,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _muted.copyWith(fontSize: 11.5),
+                      ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
