@@ -97,7 +97,15 @@ struct MediaBridge::Impl {
   std::atomic<int64_t> levels_asked{0};
   std::thread levels_thread;
 
-  bool LevelsWanted() const { return NowMs() - levels_asked.load() < 3000; }
+  // What the PC plays as 16 kHz mono, for live subtitles ("pcm").
+  std::mutex pcm_mu;
+  std::vector<float> pcm;
+  std::atomic<int64_t> pcm_asked{0};
+
+  bool PcmWanted() const { return NowMs() - pcm_asked.load() < 3000; }
+  bool LevelsWanted() const {
+    return NowMs() - levels_asked.load() < 3000 || PcmWanted();
+  }
 
   // ---- Media sessions (all players) ------------------------------------
 
@@ -297,11 +305,26 @@ struct MediaBridge::Impl {
     if (FAILED(client->GetService(IID_PPV_ARGS(&capture)))) return false;
     if (FAILED(client->Start())) return false;
 
+    // Box-filter down to 16 kHz for the recognizer.
+    const float step = 16000.0f / rate;
+    float acc_pos = 0, acc_sum = 0;
+    int acc_n = 0;
+    std::vector<float> pcm_out;
     std::vector<float> ring(kFft, 0.0f);
     size_t head = 0;
     auto push = [&](float v) {
       ring[head] = v;
       head = (head + 1) % kFft;
+      if (!PcmWanted()) return;
+      acc_sum += v;
+      acc_n++;
+      acc_pos += step;
+      if (acc_pos >= 1.0f) {
+        acc_pos -= 1.0f;
+        pcm_out.push_back(acc_sum / static_cast<float>(acc_n));
+        acc_sum = 0;
+        acc_n = 0;
+      }
     };
     auto last_packet = std::chrono::steady_clock::now();
     auto last_draw = last_packet;
@@ -348,6 +371,15 @@ struct MediaBridge::Impl {
       // Nothing playing: Windows sends no packets, so feed silence.
       if (now - last_packet > std::chrono::milliseconds(60)) {
         for (int i = 0; i < 256; i++) push(0);
+      }
+      if (!pcm_out.empty()) {
+        std::lock_guard<std::mutex> lock(pcm_mu);
+        pcm.insert(pcm.end(), pcm_out.begin(), pcm_out.end());
+        // At most 30 seconds waiting: older sound is dropped.
+        if (pcm.size() > 16000 * 30) {
+          pcm.erase(pcm.begin(), pcm.end() - 16000 * 30);
+        }
+        pcm_out.clear();
       }
       if (now - last_draw >= std::chrono::milliseconds(30)) {
         last_draw = now;
@@ -445,6 +477,19 @@ struct MediaBridge::Impl {
         out.assign(levels.begin(), levels.end());
       }
       result->Success(EncodableValue(out));
+    } else if (m == "pcm") {
+      pcm_asked = NowMs();
+      std::vector<float> out;
+      {
+        std::lock_guard<std::mutex> lock(pcm_mu);
+        out.swap(pcm);
+      }
+      result->Success(EncodableValue(out));
+    } else if (m == "stopPcm") {
+      pcm_asked = 0;
+      std::lock_guard<std::mutex> lock(pcm_mu);
+      pcm.clear();
+      result->Success();
     } else if (m == "stopLevels") {
       levels_asked = 0;
       result->Success();

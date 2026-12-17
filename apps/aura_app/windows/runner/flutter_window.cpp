@@ -49,6 +49,8 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), GetHandle());
   dictation_ = std::make_unique<DictationKey>(
       flutter_controller_->engine()->messenger());
+  subtitles_ = std::make_unique<SubtitleOverlay>(
+      flutter_controller_->engine()->messenger());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -124,6 +126,7 @@ void FlutterWindow::OnDestroy() {
   media_ = nullptr;
   ocr_ = nullptr;
   dictation_ = nullptr;
+  subtitles_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
