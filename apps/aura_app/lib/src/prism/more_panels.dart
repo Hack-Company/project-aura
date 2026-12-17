@@ -19,6 +19,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../adapters/ics_calendar.dart';
+import '../adapters/dictation_key.dart';
 import '../adapters/pc_tools.dart';
 import '../adapters/screen_text.dart';
 import '../adapters/thermal.dart';
@@ -88,6 +89,15 @@ List<PaletteEntry> morePanels(
       keywords: 'ocr leggi testo schermata cosa scritto',
       group: 'Pannelli',
       run: () => unawaited(openScreenPanel(context, d, p)),
+    ),
+  if (d.dictation != null)
+    PaletteEntry(
+      title: 'Dettatura ovunque',
+      subtitle: 'Tieni premuto un tasto e detta in qualsiasi programma',
+      icon: Icons.keyboard_voice_outlined,
+      keywords: 'scrivi detta voce tastiera microfono',
+      group: 'Pannelli',
+      run: () => unawaited(openDictationPanel(context, d, p)),
     ),
   if (d.pomodoro != null)
     PaletteEntry(
@@ -2372,6 +2382,206 @@ class _ScreenPanelState extends State<ScreenPanel> {
           ),
         ],
       ],
+    );
+  }
+}
+
+// ---- Dictation anywhere ----------------------------------------------------------
+
+Future<void> openDictationPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Dettatura ovunque',
+      icon: Icons.keyboard_voice_outlined,
+      maxWidth: 860,
+      maxHeight: 640,
+      child: (_) => DictationPanel(service: d.dictation!, palette: p),
+    );
+
+class DictationPanel extends StatefulWidget {
+  const DictationPanel({
+    super.key,
+    required this.service,
+    required this.palette,
+  });
+  final DictationService service;
+  final LookPalette palette;
+
+  @override
+  State<DictationPanel> createState() => _DictationPanelState();
+}
+
+class _DictationPanelState extends State<DictationPanel> {
+  bool _on = false;
+  String _key = 'rctrl';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final on = await widget.service.enabled, key = await widget.service.key;
+    if (mounted) {
+      setState(() {
+        _on = on;
+        _key = key;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final s = widget.service;
+    final label = DictationService.keys[_key] ?? _key;
+    final left = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          key: const Key('dictation-on'),
+          contentPadding: EdgeInsets.zero,
+          value: _on,
+          onChanged: (v) async {
+            await s.configure(on: v);
+            await _load();
+          },
+          title: const Text('Attiva la dettatura'),
+          subtitle: Text(
+            'Tieni premuto $label in qualsiasi programma, parla, lascia: scrivo io.',
+            style: _muted,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'TASTO DA TENERE PREMUTO',
+          style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2.2),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final e in DictationService.keys.entries)
+              ChoiceChip(
+                key: Key('dictation-key-${e.key}'),
+                label: Text(e.value),
+                selected: _key == e.key,
+                onSelected: (_) async {
+                  await s.configure(key: e.key);
+                  await _load();
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        ValueListenableBuilder<bool>(
+          valueListenable: s.active,
+          builder: (context, on, _) => AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.all(14),
+            decoration: glassPlate(p, on: on),
+            child: Row(
+              children: [
+                Icon(
+                  on ? Icons.mic : Icons.mic_none,
+                  color: on ? p.a : Colors.white54,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    on
+                        ? 'Ti ascolto… lascia il tasto quando hai finito.'
+                        : 'In attesa del tasto.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+    final right = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: glassPlate(p),
+          child: const Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Punteggiatura a voce',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              SizedBox(height: 6),
+              Text(
+                '"virgola"  ,     "punto"  .     "punto interrogativo"  ?\n'
+                '"punto esclamativo"  !     "due punti"  :\n'
+                '"a capo"  nuova riga     "nuovo paragrafo"\n'
+                '"apri/chiudi parentesi"  ( )',
+                style: _muted,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'ULTIME DETTATURE',
+          style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2.2),
+        ),
+        Expanded(
+          child: ValueListenableBuilder<List<String>>(
+            valueListenable: s.written,
+            builder: (context, list, _) => list.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text('Ancora nessuna.', style: _muted),
+                  )
+                : ListView(
+                    children: [
+                      for (final t in list)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            t,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: IconButton(
+                            tooltip: 'Copia',
+                            iconSize: 18,
+                            onPressed: () =>
+                                Clipboard.setData(ClipboardData(text: t)),
+                            icon: const Icon(Icons.copy),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, box) => box.maxWidth >= 640
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: SingleChildScrollView(child: left)),
+                const SizedBox(width: 18),
+                Expanded(child: right),
+              ],
+            )
+          : Column(
+              children: [
+                left,
+                const SizedBox(height: 10),
+                Expanded(child: right),
+              ],
+            ),
     );
   }
 }

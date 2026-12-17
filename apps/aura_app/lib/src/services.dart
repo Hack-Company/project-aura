@@ -49,6 +49,7 @@ import 'adapters/self_help.dart';
 import 'adapters/media_bridge.dart';
 import 'adapters/spotify.dart';
 import 'adapters/wifi.dart';
+import 'adapters/dictation_key.dart';
 import 'adapters/traffic.dart';
 import 'adapters/travel_watch.dart';
 import 'adapters/voice_docs_files.dart';
@@ -1028,6 +1029,16 @@ class AuraServices {
     dashboard.start();
     if (_desktop && autoInstall) await _startImprover();
     await features?.start();
+    if (dashboard.pc case final pc?
+        when defaultTargetPlatform == TargetPlatform.windows && !kIsWeb) {
+      final d = DictationService(
+        memory: memory,
+        voice: () => voice,
+        type: pc.typeText,
+      );
+      dashboard.dictation = d;
+      await d.start();
+    }
     if (_desktop && !kIsWeb && (await HomeLinkNet.saved())?['on'] == 'true') {
       unawaited(
         _setHomeServer(true).then(

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:aura_app/src/adapters/dictation_key.dart';
 import 'package:aura_app/src/adapters/screen_text.dart';
 import 'package:aura_app/src/adapters/sys_load_stub.dart'
     if (dart.library.ffi) 'package:aura_app/src/adapters/sys_load.dart';
@@ -259,5 +260,33 @@ void main() {
         });
     final r = await Ocr(channel: ch).read(Uint8List(4));
     expect((r!.text, r.language, polls), ('Ciao', 'it', 2));
+  });
+  testWidgets('dictation: switch on, pick a key, text typed', (t) async {
+    final calls = <MethodCall>[];
+    const ch = MethodChannel('aura/dictation-test');
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, (c) async {
+      calls.add(c);
+      return true;
+    });
+    final typed = <String>[];
+    final s = DictationService(
+      memory: InMemoryStore(),
+      voice: () => null,
+      type: (x) async {
+        typed.add(x);
+        return 'scritto';
+      },
+      channel: ch,
+    );
+    await _show(t, DictationPanel(service: s, palette: _p));
+    await t.tap(find.byKey(const Key('dictation-on')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('dictation-key-f9')));
+    await t.pumpAndSettle();
+    expect(calls.last.arguments, {'on': true, 'key': 'f9'});
+    await s.simulate(['ciao virgola tutto bene punto interrogativo']);
+    await t.pumpAndSettle();
+    expect(typed, ['Ciao, tutto bene? ']);
+    expect(find.text('Ciao, tutto bene?'), findsOneWidget);
   });
 }

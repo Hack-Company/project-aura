@@ -47,6 +47,8 @@ bool FlutterWindow::OnCreate() {
   // Offline text recognition for "cosa c'è scritto qui?".
   ocr_ = std::make_unique<OcrBridge>(
       flutter_controller_->engine()->messenger(), GetHandle());
+  dictation_ = std::make_unique<DictationKey>(
+      flutter_controller_->engine()->messenger());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -121,6 +123,7 @@ void FlutterWindow::OnDestroy() {
   hotkey_channel_ = nullptr;
   media_ = nullptr;
   ocr_ = nullptr;
+  dictation_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

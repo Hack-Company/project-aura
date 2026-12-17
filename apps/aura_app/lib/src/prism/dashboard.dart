@@ -12,6 +12,7 @@ import 'package:aura_core/aura_core.dart'
 import 'package:flutter/foundation.dart';
 
 import '../adapters/connections.dart';
+import '../adapters/dictation_key.dart';
 import '../adapters/ics_calendar.dart';
 import '../adapters/imap_mail.dart';
 import '../adapters/local_llm.dart';
@@ -62,6 +63,9 @@ class Dashboard extends ChangeNotifier {
 
   /// What the user copied (PC), for its panel.
   ClipboardHistory? clipboard;
+
+  /// Hold a key to dictate in any program (Windows).
+  DictationService? dictation;
 
   /// The index of the user's documents (PC), searched by content.
   DocIndex? Function()? docIndex;
