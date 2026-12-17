@@ -13,6 +13,7 @@ import '../adapters/media_bridge.dart';
 import 'dashboard.dart';
 import 'look_palette.dart';
 import 'panel_dialogs.dart';
+import 'more_panels.dart' show openPcPanel;
 import 'player_panel.dart';
 import 'panels.dart';
 import 'weather_scene.dart';
@@ -387,6 +388,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
       description: 'Processore, memoria e dove gira il cervello.',
       icon: Icons.memory,
       side: WidgetSide.right,
+      open: openPcPanel,
       desktopOnly: true,
       build: (c, d, p) {
         final s = d.sys;

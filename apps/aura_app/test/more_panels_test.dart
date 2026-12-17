@@ -1,3 +1,5 @@
+import 'package:aura_app/src/adapters/sys_load.dart';
+import 'package:aura_app/src/adapters/thermal.dart';
 import 'package:aura_app/src/adapters/wifi.dart';
 import 'package:aura_app/src/prism/dashboard.dart';
 import 'package:aura_app/src/prism/look_palette.dart';
@@ -120,5 +122,40 @@ void main() {
     await t.tap(find.byKey(const Key('evening-diary-save')));
     await t.pumpAndSettle();
     expect(await Diary(m).read(now), contains('Giornata piena'));
+  });
+  test('thermal: zones in tenths of kelvin, fans, throttling', () {
+    final r = ThermalReading.parse(
+      'Z|\_TZ.THRM|3652|100\r\nZ|\_TZ.BAD|0|100\nF|Ventola|OK|\nF|Ventola 2|OK|2400\n',
+    );
+    expect(r.zones.single.name, 'THRM');
+    expect(r.hottest!.round(), 92);
+    expect(r.throttling, isFalse);
+    expect(r.fans.map((f) => f.rpm), [null, 2400]);
+    expect(ThermalReading.parse('Z|\_TZ.X|3400|80').throttling, isTrue);
+  });
+
+  testWidgets('pc monitor: gauges, heat and battery', (t) async {
+    final d = Dashboard()
+      ..sys = const SysSample(
+        cpu: 42,
+        ramUsedGb: 8,
+        ramTotalGb: 16,
+        idleSeconds: 0,
+        onAc: false,
+        battery: 64,
+      );
+    await _show(
+      t,
+      PcPanel(
+        dashboard: d,
+        palette: _p,
+        readHeat: () async => ThermalReading.parse('Z|\_TZ.THRM|3332|100'),
+      ),
+    );
+    expect(find.text('42%'), findsOneWidget);
+    expect(find.text('64%'), findsOneWidget);
+    expect(find.text('60°'), findsOneWidget);
+    expect(find.textContaining('Nessun rallentamento'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
   });
 }

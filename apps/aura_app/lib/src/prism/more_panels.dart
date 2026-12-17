@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../adapters/ics_calendar.dart';
+import '../adapters/thermal.dart';
 import '../adapters/weather.dart';
 import 'command_palette.dart';
 import 'dashboard.dart';
@@ -43,6 +44,15 @@ List<PaletteEntry> morePanels(
     group: 'Pannelli',
     run: () => unawaited(openEveningPanel(context, d, p)),
   ),
+  if (d.pc != null)
+    PaletteEntry(
+      title: 'Monitor del PC',
+      subtitle: 'Processore, memoria, scheda video, temperature, batteria',
+      icon: Icons.memory,
+      keywords: 'temperatura ventole calore cpu gpu ram batteria computer',
+      group: 'Pannelli',
+      run: () => unawaited(openPcPanel(context, d, p)),
+    ),
   if (d.pomodoro != null)
     PaletteEntry(
       title: 'Focus',
@@ -1260,4 +1270,343 @@ class _EveningPanelState extends State<EveningPanel> {
       ],
     );
   }
+}
+
+// ---- PC monitor ---------------------------------------------------------------
+
+Future<void> openPcPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Monitor del PC',
+      icon: Icons.memory,
+      maxWidth: 980,
+      maxHeight: 680,
+      child: (_) => PcPanel(dashboard: d, palette: p),
+    );
+
+class PcPanel extends StatefulWidget {
+  const PcPanel({
+    super.key,
+    required this.dashboard,
+    required this.palette,
+    this.readHeat = ThermalReading.read,
+  });
+  final Dashboard dashboard;
+  final LookPalette palette;
+  final Future<ThermalReading?> Function() readHeat;
+
+  @override
+  State<PcPanel> createState() => _PcPanelState();
+}
+
+class _PcPanelState extends State<PcPanel> {
+  final _cpu = <double>[], _ram = <double>[];
+  ThermalReading? _heat;
+  Timer? _tick;
+  String? _check;
+  bool _checking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.dashboard.addListener(_sample);
+    _sample();
+    unawaited(_readHeat());
+    _tick = Timer.periodic(const Duration(seconds: 60), (_) => _readHeat());
+  }
+
+  @override
+  void dispose() {
+    widget.dashboard.removeListener(_sample);
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  void _sample() {
+    final s = widget.dashboard.sys;
+    if (s == null) return;
+    if (_cpu.isEmpty || _cpu.length < 2 || _cpu.last != s.cpu) {
+      _cpu.add(s.cpu);
+      _ram.add(s.ramPercent);
+      if (_cpu.length > 60) {
+        _cpu.removeAt(0);
+        _ram.removeAt(0);
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _readHeat() async {
+    final h = await widget.readHeat();
+    if (mounted) setState(() => _heat = h ?? widget.dashboard.thermal);
+  }
+
+  Future<void> _runCheck() async {
+    final pc = widget.dashboard.pc;
+    if (pc == null) return;
+    setState(() => _checking = true);
+    try {
+      final s = await pc.status();
+      if (mounted) setState(() => _check = s.text);
+    } catch (e) {
+      if (mounted) setState(() => _check = 'Controllo non riuscito: $e');
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Color _heatColor(double c) => c >= 90
+      ? const Color(0xFFFF6B6B)
+      : c >= 75
+      ? const Color(0xFFFFB454)
+      : widget.palette.a;
+
+  Widget _gauge(
+    String label,
+    double value,
+    String big,
+    String small,
+    Color color, {
+    Key? key,
+  }) => Container(
+    key: key,
+    padding: const EdgeInsets.all(12),
+    decoration: glassPlate(widget.palette),
+    child: Column(
+      children: [
+        Text(
+          label.toUpperCase(),
+          style: const TextStyle(
+            fontSize: 10.5,
+            letterSpacing: 2.2,
+            color: Colors.white70,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Expanded(
+          child: AspectRatio(
+            aspectRatio: 1,
+            child: CustomPaint(
+              painter: _RingPainter(value / 100, color),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      big,
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w300,
+                      ),
+                    ),
+                    Text(
+                      small,
+                      style: _muted.copyWith(fontSize: 11),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final d = widget.dashboard;
+    final s = d.sys;
+    final h = _heat;
+    final tiles = <Widget>[
+      if (s != null) ...[
+        _gauge(
+          'Processore',
+          s.cpu,
+          '${s.cpu.round()}%',
+          h?.hottest == null ? 'in uso' : '${h!.hottest!.round()}°',
+          h?.hottest == null ? p.a : _heatColor(h!.hottest!),
+          key: const Key('pc-cpu'),
+        ),
+        _gauge(
+          'Memoria',
+          s.ramPercent,
+          '${s.ramPercent.round()}%',
+          '${s.ramUsedGb.toStringAsFixed(1)} di ${s.ramTotalGb.toStringAsFixed(0)} GB',
+          p.b,
+        ),
+      ],
+      for (final g in d.gpus.take(2))
+        _gauge(
+          g.dedicated ? 'Scheda video' : 'Grafica integrata',
+          g.load,
+          '${g.load.round()}%',
+          [g.shortName, if (g.tempC != null) '${g.tempC}°'].join(' · '),
+          g.tempC == null ? p.a : _heatColor(g.tempC!.toDouble()),
+        ),
+      if (s?.battery case final b?)
+        _gauge(
+          'Batteria',
+          b.toDouble(),
+          '$b%',
+          s!.onAc ? 'in carica' : 'a batteria',
+          b <= 20 && !s.onAc
+              ? const Color(0xFFFF6B6B)
+              : const Color(0xFF7CFFB2),
+        ),
+    ];
+    final cpuLine = _cpu.length < 2
+        ? const SizedBox.shrink()
+        : Container(
+            height: 110,
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            decoration: glassPlate(p),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'ULTIMI MINUTI',
+                      style: _muted.copyWith(
+                        fontSize: 10.5,
+                        letterSpacing: 2.2,
+                      ),
+                    ),
+                    const Spacer(),
+                    Icon(Icons.circle, size: 8, color: p.a),
+                    const Text(' processore  ', style: TextStyle(fontSize: 11)),
+                    Icon(Icons.circle, size: 8, color: p.b),
+                    const Text(' memoria', style: TextStyle(fontSize: 11)),
+                  ],
+                ),
+                Expanded(
+                  child: CustomPaint(
+                    painter: _LinesPainter([_cpu, _ram], [p.a, p.b]),
+                    size: Size.infinite,
+                  ),
+                ),
+              ],
+            ),
+          );
+    final heatLines = <String>[
+      if (h != null)
+        for (final z in h.zones)
+          'Sensore ${z.name}: ${z.celsius.round()}°${z.passiveLimit < 100 ? ' · rallentato al ${z.passiveLimit}%' : ''}',
+      if (h != null && h.fans.isNotEmpty)
+        'Ventole: ${h.fans.length} (${h.fans.map((f) => f.rpm != null
+            ? '${f.rpm} giri'
+            : f.status == 'OK'
+            ? 'attive'
+            : f.status).join(', ')})',
+      if (h != null && h.zones.isNotEmpty)
+        h.throttling
+            ? 'Windows sta rallentando il processore per il calore.'
+            : 'Nessun rallentamento per il calore.',
+      if (h == null) 'Lettura delle temperature in corso…',
+    ];
+    return LayoutBuilder(
+      builder: (context, box) {
+        final cols = (box.maxWidth / 220).floor().clamp(2, 4);
+        return ListView(
+          children: [
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: cols,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 0.95,
+              children: tiles,
+            ),
+            const SizedBox(height: 10),
+            cpuLine,
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: glassPlate(p),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'CALORE E VENTOLE',
+                    style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2.2),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final l in heatLines)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(l),
+                    ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Se scalda troppo te lo dico io.',
+                    style: _muted.copyWith(fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            if (d.pc != null) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _checking ? null : _runCheck,
+                    icon: _checking
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(
+                            Icons.health_and_safety_outlined,
+                            size: 18,
+                          ),
+                    label: const Text('Controlla dischi e programmi bloccati'),
+                  ),
+                ],
+              ),
+              if (_check case final c?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(c, style: _muted),
+                ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _LinesPainter extends CustomPainter {
+  _LinesPainter(this.series, this.colors);
+  final List<List<double>> series;
+  final List<Color> colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (var k = 0; k < series.length; k++) {
+      final s = series[k];
+      if (s.length < 2) continue;
+      final path = Path();
+      for (var i = 0; i < s.length; i++) {
+        final x = size.width * i / 59;
+        final y = size.height * (1 - s[i].clamp(0, 100) / 100);
+        i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = colors[k],
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LinesPainter old) => true;
 }

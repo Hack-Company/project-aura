@@ -15,6 +15,7 @@ import '../adapters/gpu_load_stub.dart'
     if (dart.library.ffi) '../adapters/gpu_load.dart';
 import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
+import '../adapters/thermal.dart';
 import '../adapters/weather.dart';
 
 /// Live data for the home panels: weather, today's agenda, unread mail,
@@ -79,6 +80,31 @@ class Dashboard extends ChangeNotifier {
   MediaSession? session;
   Spotify? spotify;
 
+  /// Heat of the PC (zones, fans), read every 5 minutes on the PC.
+  ThermalReading? thermal;
+  DateTime _heatSaid = DateTime(2000);
+
+  /// Too hot: Aura says so, at most every 30 minutes.
+  Future<void> _heat() async {
+    thermal = await ThermalReading.read();
+    final t = thermal;
+    final gpuHot = gpus.where((g) => (g.tempC ?? 0) >= 87).firstOrNull;
+    final cpuHot = t != null && ((t.hottest ?? 0) >= 98 || t.throttling);
+    if (!cpuHot && gpuHot == null) return;
+    final now = DateTime.now();
+    if (now.difference(_heatSaid).inMinutes < 30) return;
+    _heatSaid = now;
+    final what = gpuHot != null
+        ? 'la scheda video è a ${gpuHot.tempC} gradi'
+        : t!.throttling
+        ? 'il processore scalda e Windows lo sta rallentando'
+        : 'il processore è a ${t.hottest!.round()} gradi';
+    await reminders?.add(
+      now,
+      "Occhio: $what. Libera le prese d'aria o chiudi qualcosa di pesante.",
+    );
+  }
+
   /// Lines of "Mentre riposavo" (label, value), from the self-improvement.
   List<(String, String)> rested = const [];
 
@@ -100,6 +126,7 @@ class Dashboard extends ChangeNotifier {
     if (calendar != null) _every(const Duration(minutes: 10), _agenda);
     if (mail != null) _every(const Duration(minutes: 5), _mail);
     if (pc != null) _every(const Duration(seconds: 5), _playing);
+    if (pc != null) _every(const Duration(minutes: 5), _heat);
   }
 
   /// Right click › Aggiorna: reads that panel's data again now.
