@@ -164,4 +164,24 @@ void main() {
     expect(find.textContaining('Nessun rallentamento'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
+  testWidgets('clipboard: copy again, pin, search', (t) async {
+    final copied = <String>[];
+    final h = ClipboardHistory(
+      InMemoryStore(),
+      copy: (s) async => copied.add(s),
+    );
+    await h.add('https://esempio.it');
+    await h.add('Indirizzo: via Roma 1');
+    await _show(t, ClipboardPanel(history: h, palette: _p));
+    await t.tap(find.byKey(const Key('clip-item-1')));
+    await t.pumpAndSettle();
+    expect(copied, ['https://esempio.it']);
+    await t.tap(find.byTooltip('Fissa').first);
+    await t.pumpAndSettle();
+    expect(await h.pinned(), ['Indirizzo: via Roma 1']);
+    expect(find.text('FISSATE'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('clip-find')), 'esempio');
+    await t.pumpAndSettle();
+    expect(find.text('Indirizzo: via Roma 1'), findsNothing);
+  });
 }

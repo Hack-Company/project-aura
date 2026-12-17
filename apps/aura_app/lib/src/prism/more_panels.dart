@@ -7,7 +7,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:aura_core/aura_core.dart'
-    show LifeKit, Pomodoro, QuickNote, QuickNotes;
+    show ClipboardHistory, LifeKit, Pomodoro, QuickNote, QuickNotes;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -52,6 +52,15 @@ List<PaletteEntry> morePanels(
       keywords: 'temperatura ventole calore cpu gpu ram batteria computer',
       group: 'Pannelli',
       run: () => unawaited(openPcPanel(context, d, p)),
+    ),
+  if (d.clipboard != null)
+    PaletteEntry(
+      title: 'Appunti copiati',
+      subtitle: 'Cronologia di ciò che hai copiato, con ricerca e voci fissate',
+      icon: Icons.content_paste,
+      keywords: 'clipboard copia incolla ctrl+c cronologia',
+      group: 'Pannelli',
+      run: () => unawaited(openClipboardPanel(context, d, p)),
     ),
   if (d.pomodoro != null)
     PaletteEntry(
@@ -1609,4 +1618,213 @@ class _LinesPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LinesPainter old) => true;
+}
+
+// ---- Clipboard history --------------------------------------------------------
+
+Future<void> openClipboardPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Appunti copiati',
+      icon: Icons.content_paste,
+      maxWidth: 820,
+      maxHeight: 680,
+      child: (_) => ClipboardPanel(history: d.clipboard!, palette: p),
+    );
+
+class ClipboardPanel extends StatefulWidget {
+  const ClipboardPanel({
+    super.key,
+    required this.history,
+    required this.palette,
+  });
+  final ClipboardHistory history;
+  final LookPalette palette;
+
+  @override
+  State<ClipboardPanel> createState() => _ClipboardPanelState();
+}
+
+class _ClipboardPanelState extends State<ClipboardPanel> {
+  List<String> _items = const [], _pinned = const [];
+  bool _on = true;
+  final _find = TextEditingController();
+  String? _copied;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _find.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final h = widget.history;
+    final items = await h.items(),
+        pinned = await h.pinned(),
+        on = await h.enabled;
+    if (!mounted) return;
+    setState(() {
+      _pinned = pinned;
+      _items = [
+        for (final i in items)
+          if (!pinned.contains(i)) i,
+      ];
+      _on = on;
+    });
+  }
+
+  Future<void> _copy(String t) async {
+    await widget.history.copy(t);
+    if (mounted) setState(() => _copied = t);
+  }
+
+  Widget _row(String t, bool pinned, int i) {
+    final p = widget.palette;
+    final done = _copied == t;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Ink(
+          decoration: glassPlate(p, on: pinned),
+          child: InkWell(
+            key: Key('clip-${pinned ? 'pin' : 'item'}-$i'),
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => _copy(t),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+              child: Row(
+                children: [
+                  Icon(
+                    done
+                        ? Icons.check
+                        : (t.contains('://') ? Icons.link : Icons.notes),
+                    size: 18,
+                    color: done ? p.a : Colors.white54,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      t,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: pinned ? 'Sblocca' : 'Fissa',
+                    iconSize: 18,
+                    visualDensity: VisualDensity.compact,
+                    color: pinned ? p.a : null,
+                    onPressed: () async {
+                      await widget.history.pin(t, on: !pinned);
+                      await _load();
+                    },
+                    icon: Icon(
+                      pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Elimina',
+                    iconSize: 18,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () async {
+                      await widget.history.remove(t);
+                      await _load();
+                    },
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _find.text.trim().toLowerCase();
+    bool hit(String t) => q.isEmpty || t.toLowerCase().contains(q);
+    final pins = _pinned.where(hit).toList();
+    final items = _items.where(hit).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const Key('clip-find'),
+                controller: _find,
+                decoration: glassField(
+                  'Cerca in quello che hai copiato',
+                  icon: Icons.search,
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Text('Ricorda'),
+            Switch(
+              key: const Key('clip-on'),
+              value: _on,
+              onChanged: (v) async {
+                await widget.history.setEnabled(v);
+                await _load();
+              },
+            ),
+            IconButton(
+              tooltip: 'Svuota la cronologia',
+              onPressed: () async {
+                for (final t in _items) {
+                  await widget.history.remove(t);
+                }
+                await _load();
+              },
+              icon: const Icon(Icons.delete_sweep_outlined),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          _on
+              ? 'Clic su una voce per ricopiarla. Password e chiavi non vengono mai salvate.'
+              : 'La cronologia è spenta: non salvo niente di quello che copi.',
+          style: _muted.copyWith(fontSize: 12),
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: ListView(
+            children: [
+              if (pins.isNotEmpty) ...[
+                Text(
+                  'FISSATE',
+                  style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2.2),
+                ),
+                const SizedBox(height: 4),
+                for (final (i, t) in pins.indexed) _row(t, true, i),
+                const SizedBox(height: 8),
+              ],
+              if (items.isEmpty && pins.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 30),
+                  child: Center(
+                    child: Text('Niente da mostrare.', style: _muted),
+                  ),
+                ),
+              for (final (i, t) in items.indexed) _row(t, false, i),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }

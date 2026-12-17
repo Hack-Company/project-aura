@@ -13,6 +13,42 @@ class ClipboardHistory {
   final int max;
   static const key = 'clip:history';
   static const offKey = 'clip:off';
+  static const pinKey = 'clip:pinned';
+
+  /// Kept apart from the rolling history: never pushed out.
+  Future<List<String>> pinned() async {
+    final raw = await store.recall(pinKey);
+    if (raw == null) return [];
+    try {
+      return (jsonDecode(raw) as List).map((e) => '$e').toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> pin(String text, {bool on = true}) async {
+    final p = await pinned()
+      ..remove(text);
+    if (on) p.insert(0, text);
+    await store.remember(pinKey, jsonEncode(p));
+  }
+
+  /// Forgets one text (history and pins).
+  Future<void> remove(String text) async {
+    final l = await items()
+      ..remove(text);
+    await store.remember(key, jsonEncode(l));
+    await pin(text, on: false);
+  }
+
+  Future<void> setEnabled(bool on) async {
+    if (on) {
+      await store.forget(offKey);
+    } else {
+      await store.remember(offKey, 'true');
+      await store.forget(key);
+    }
+  }
 
   Future<List<String>> items() async {
     final raw = await store.recall(key);

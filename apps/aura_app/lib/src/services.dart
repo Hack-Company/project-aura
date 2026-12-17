@@ -1009,6 +1009,7 @@ class AuraServices {
     dashboard.diary = brain.diary;
     if (features case final f?) {
       dashboard
+        ..clipboard = f.clipboard
         ..setFocus = f.focus
         ..focusUntil = (() => f.focusUntil);
     }
