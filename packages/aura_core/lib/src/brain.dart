@@ -103,6 +103,8 @@ class AuraBrain {
   /// go on here ("e poi?").
   void absorb(String question, String answer) {
     if (_mentionsAvoided(question) || _mentionsAvoided(answer)) return;
+    // Background audio the phone chose to ignore is not a conversation.
+    if (isFiller(question) || _silence.hasMatch(answer.trim())) return;
     final now = clock.now();
     _history
       ..add(Turn(TurnRole.user, question, at: now))
@@ -305,7 +307,9 @@ class AuraBrain {
     // Aura speaks Italian) are not questions: nothing is said, and the
     // conversation stops listening.
     if (isFiller(input) ||
-        (overheard && looksForeign(input, persona.language))) {
+        (overheard && looksForeign(input, persona.language)) ||
+        // A monologue right after an answer is the TV, not a reply.
+        (overheard && input.split(RegExp(r'\s+')).length > 30)) {
       lastIgnored = true;
       if (_current != AuraPhase.speaking) _setPhase(AuraPhase.idle);
       return;
@@ -338,6 +342,15 @@ class AuraBrain {
                 prevAnswer: prevAnswer?.text,
                 cutOff: cutOff) ??
             const [];
+      } catch (_) {}
+    }
+
+    // Asked about reminders: the real list goes in, so the answer cannot
+    // say "nessuno" and then "due".
+    _pendingLine = null;
+    if (_aboutReminders.hasMatch(input.toLowerCase())) {
+      try {
+        _pendingLine = await pendingSpoken();
       } catch (_) {}
     }
 
@@ -820,6 +833,7 @@ class AuraBrain {
       if (memory != null) _rememberTool,
       if (memory != null) _noteTool,
       if (memory != null) _weekTool,
+      _briefingTool,
       if (memory != null) ..._learnTools,
       ...?reminders?.tools,
       ...?life?.tools,
@@ -917,17 +931,51 @@ class AuraBrain {
   Future<String> Function()? briefingFacts;
 
   Future<String> _withFacts(String task) async {
-    final f = briefingFacts;
-    if (f == null) return task;
-    try {
-      final facts = (await f()).trim();
-      return facts.isEmpty
-          ? task
-          : '$task\nDati aggiornati da usare (non inventare altro): $facts';
-    } catch (_) {
-      return task;
-    }
+    final facts = await todayFacts();
+    return facts.isEmpty
+        ? '$task\nNon hai dati su impegni o promemoria di oggi: non '
+            'inventarne.'
+        : '$task\nDati aggiornati da usare (non inventare altro, orari '
+            'esatti come scritti): $facts';
   }
+
+  /// Weather, today's agenda, unread email and today's reminders, fetched
+  /// now: the material of a briefing.
+  Future<String> todayFacts() async {
+    final parts = <String>[];
+    try {
+      final f = (await briefingFacts?.call())?.trim() ?? '';
+      if (f.isNotEmpty) parts.add(f);
+    } catch (_) {}
+    try {
+      final now = clock.now();
+      final end = DateTime(now.year, now.month, now.day + 1);
+      final today = [
+        for (final r in await reminders?.pending() ??
+            const <({String key, DateTime at, String text, bool timer})>[])
+          if (r.at.isBefore(end))
+            '${Reminders.when(r.at, now)} ${r.timer ? 'timer' : 'promemoria'}: '
+                '${r.text}',
+      ];
+      if (today.isNotEmpty) parts.add('promemoria di oggi: ${today.join('; ')}');
+    } catch (_) {}
+    return parts.join('; ');
+  }
+
+  late final AuraTool _briefingTool = FunctionTool(
+    name: 'briefing',
+    description: 'I dati veri per il briefing o il riepilogo di oggi (meteo, '
+        'agenda, email, promemoria): "fammi il briefing", "vai avanti col '
+        'briefing", "cosa mi aspetta oggi?". Riferisci solo questi.',
+    inputSchema: const {'type': 'object', 'properties': {}},
+    run: (_) async {
+      final f = await todayFacts();
+      return f.isEmpty
+          ? 'nessun dato: né agenda né promemoria per oggi (dillo, non '
+              'inventare)'
+          : '$f. Riferisci tutto con gli orari esatti, in poche frasi.';
+    },
+  );
 
   /// The evening summary with what is really pending: reminders still to
   /// come, the notes, tomorrow's calendar.
@@ -2020,6 +2068,25 @@ class AuraBrain {
   static final _silence =
       RegExp(r'^\W*\[?\s*silenzio\s*\]?\W*$', caseSensitive: false);
 
+  String? _pendingLine;
+  static final _aboutReminders =
+      RegExp(r'promemori|ricordar|ricordami|sveglia|sveglie|timer|nota');
+  static final _aboutAgenda = RegExp(
+      r'briefing|agenda|impegn|riunion|appuntament|colloqui|programma|'
+      r'cosa (mi aspetta|ho oggi|devo fare)');
+
+  /// Pending timers, alarms and reminders as said aloud ("oggi alle 07:00
+  /// promemoria: ..."), "nessuno" when there are none.
+  Future<String> pendingSpoken() async {
+    final p = await reminders?.pending() ?? const [];
+    if (p.isEmpty) return 'nessuno';
+    final now = clock.now();
+    return [
+      for (final r in p) '${Reminders.when(r.at, now)} '
+          '${r.timer ? 'timer' : 'promemoria'}: ${r.text}',
+    ].join('; ');
+  }
+
   String _notes() {
     final q = _history.isEmpty ? '' : _history.last.text.toLowerCase();
     final now = clock.now();
@@ -2077,8 +2144,18 @@ class AuraBrain {
         'questa frase è arrivata dal microfono rimasto aperto dopo la tua '
         'risposta: se sembra audio di sottofondo (TV, radio, altre persone, '
         'frasi spezzate o senza senso) e non è rivolta a te, rispondi '
-        'soltanto [silenzio]',
+        'soltanto [silenzio]; non chiedere mai di riformulare una frase '
+        'senza senso arrivata così',
       );
+    }
+    if (_pendingLine case final p?) {
+      parts.add('promemoria, timer e sveglie in attesa adesso (questi e '
+          'soltanto questi, con questi orari): $p');
+    }
+    if (_aboutAgenda.hasMatch(q)) {
+      parts.add('non inventare mai impegni, riunioni, luoghi o orari: dilli '
+          'solo se li hai da agenda, promemoria o strumento briefing, con '
+          "l'orario esatto (11:30 resta 11:30)");
     }
     if (RegExp(r'oggi|domani|ieri|ora|orari|giorno|data|quando|settimana|stasera|stamattina|programma|impegn|devo')
         .hasMatch(q)) {

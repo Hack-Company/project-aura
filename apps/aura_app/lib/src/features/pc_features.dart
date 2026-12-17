@@ -21,6 +21,7 @@ import '../adapters/pc_monitor.dart';
 import '../adapters/pc_tools.dart';
 import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
+import '../adapters/crash_guard.dart' show AuraLog;
 import 'doc_index_job.dart';
 import 'doc_reader.dart';
 import 'pc_guard.dart';
@@ -442,10 +443,23 @@ class PcFeatures {
                 r"Select-Object -First 1 | ForEach-Object { $_.ProcessName + "
                 r"'|' + [math]::Round($_.WorkingSet64/1GB,1) }",
               )).trim().split('|');
-              _tell(
-                'La memoria è quasi piena (${s.ramPercent.round()}%)'
-                '${top.length == 2 ? ': ${top[0]} usa ${top[1].replaceAll('.', ',')} GB' : ''}.',
-              );
+              if (top.first.toLowerCase().startsWith('aura')) {
+                // Aura herself: she frees what she holds (the brain reloads
+                // at the next question) instead of complaining in the chat.
+                AuraLog.write(
+                  'memoria piena (${s.ramPercent.round()}%): '
+                  'Aura libera i modelli',
+                );
+                await onSelfHeavy?.call();
+              } else if (brain.phase == AuraPhase.idle) {
+                _tell(
+                  'La memoria è quasi piena (${s.ramPercent.round()}%)'
+                  '${top.length == 2 ? ': ${top[0]} usa ${top[1].replaceAll('.', ',')} GB' : ''}.',
+                );
+              } else {
+                // Mid-conversation: said at the next check instead.
+                episode = false;
+              }
             }
           }
           // Screen break: 90 minutes in front of the PC without 5 away.
@@ -723,6 +737,10 @@ class PcFeatures {
     tell: _tell,
     busy: () => gameMode.value || focusUntil != null || meeting.running,
   );
+
+  /// Set by the app: Aura is the program filling the memory; frees what
+  /// it can (models that reload on demand).
+  Future<void> Function()? onSelfHeavy;
 
   void _tell(String text) {
     if (brain.state.focusMode) {

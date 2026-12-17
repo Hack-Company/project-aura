@@ -237,9 +237,11 @@ class _HomePageState extends State<HomePage>
           setState(() {
             _log
               ..add(
-                AuraOutput('› (dal telefono) ${qa.$1}', OutputChannel.silent),
+                stamped(
+                  AuraOutput('› (dal telefono) ${qa.$1}', OutputChannel.silent),
+                ),
               )
-              ..add(AuraOutput(qa.$2, OutputChannel.silent));
+              ..add(stamped(AuraOutput(qa.$2, OutputChannel.silent)));
           });
           _chatChanged();
           _followChat();
@@ -316,15 +318,24 @@ class _HomePageState extends State<HomePage>
     if (raw == null || !mounted) return;
     try {
       // Older saves are plain texts; newer ones also keep the time.
-      final old = [
-        for (final e in jsonDecode(raw) as List)
-          e is Map
-              ? stamped(
-                  AuraOutput('${e['t']}', OutputChannel.silent),
-                  at: DateTime.tryParse('${e['at']}'),
-                )
-              : AuraOutput('$e', OutputChannel.silent),
-      ];
+      // A line saved without its time takes the one before it, so the
+      // order of the times stays the order of the chat.
+      DateTime? last;
+      final old = <AuraOutput>[];
+      for (final e in jsonDecode(raw) as List) {
+        if (e is! Map) {
+          old.add(AuraOutput('$e', OutputChannel.silent));
+          continue;
+        }
+        final at = DateTime.tryParse('${e['at']}') ?? last;
+        if (at != null) last = at;
+        final o = AuraOutput(
+          '${e['t']}',
+          OutputChannel.silent,
+          proactive: e['p'] == true,
+        );
+        old.add(at == null ? o : stamped(o, at: at));
+      }
       setState(() => _log.insertAll(0, old));
       _followChat();
     } catch (_) {}
@@ -351,7 +362,11 @@ class _HomePageState extends State<HomePage>
           _chatKey,
           jsonEncode([
             for (final o in keep)
-              {'t': o.text, 'at': chatTime[o]?.toIso8601String()},
+              {
+                't': o.text,
+                'at': chatTime[o]?.toIso8601String(),
+                if (o.proactive) 'p': true,
+              },
           ]),
         ),
       );

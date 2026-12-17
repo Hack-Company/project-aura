@@ -14,6 +14,7 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
+import 'adapters/speaker_id.dart';
 import 'adapters/audio_devices.dart';
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
@@ -220,9 +221,36 @@ class AuraServices {
       if ((await HomeLinkNet.saved())?['code'] == null) return;
       final turns = await _homeClient.recent();
       brain.absorbTurns(turns);
+      // The voice print travels too: recorded on the PC, the phone also
+      // ignores the TV.
+      await SpeakerId.share(memory);
       final merged = await _homeClient.sync(await SharedSync.mine(memory));
       await SharedSync.merge(memory, merged);
+      if (await SpeakerId.adopt(memory)) unawaited(_voicePrintArrived());
     } catch (_) {}
+  }
+
+  /// The user's voice print came from the PC: the phone needs the model
+  /// that compares voices, and the offline recognizer that uses it.
+  Future<void> _voicePrintArrived() async {
+    final m = models;
+    if (m == null) return;
+    try {
+      if (!await m.isReady(SpeechModel.speakerId)) {
+        await m.install(SpeechModel.speakerId).drain<void>();
+      }
+    } catch (_) {
+      return;
+    }
+    final s = await AuraSettings.load(memory);
+    if (s.listen == ListenEngine.offline) {
+      // Already in use: it reads the new print at the next phrase.
+      return;
+    }
+    brain.notice(
+      'Ho la tua impronta vocale dal PC. Per ignorare la TV anche qui, in '
+      "Impostazioni scegli l'ascolto senza internet.",
+    );
   }
 
   Future<String?> _setHomeServer(bool on) async {
@@ -244,7 +272,12 @@ class AuraServices {
         // What is said on the phone goes on here, and lists are shared.
         onPhoneTurn: this.brain.absorb,
         recent: () => this.brain.history,
-        syncShared: (phone) => SharedSync.merge(memory, phone),
+        syncShared: (phone) async {
+          await SpeakerId.share(memory);
+          final out = await SharedSync.merge(memory, phone);
+          await SpeakerId.adopt(memory);
+          return out;
+        },
         addresses: HomeLinkNet.addresses,
       ),
       gateway: _gateway,
@@ -433,6 +466,12 @@ class AuraServices {
               ..spotify = Spotify()
               ..routines = routines;
         features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef)
+          ..onSelfHeavy = () async {
+            final me = selfRef;
+            if (me == null || brain.phase != AuraPhase.idle) return;
+            // Unloads the engine; it loads again at the next question.
+            await me._localLlm?.dispose();
+          }
           ..onGameMode = (on) async {
             glassBlur.value = !on;
             // The brain reloads at the next question: on the processor
@@ -857,6 +896,23 @@ class AuraServices {
           'Sono passata al cervello 4B: sta tutto sulla scheda video e '
           'risponde molto più in fretta. Il 9B resta in Impostazioni › '
           'Cervello.',
+        );
+      }
+    }
+    // 0.9.5: a 9B half on the processor fills the RAM (5-6 GB for Aura
+    // alone) and answers slowly: back to the 4B that fits on the card.
+    const fit = 'migr:095-fit';
+    if (_desktop && await memory.recall(fit) == null) {
+      await memory.remember(fit, 'true');
+      final hw = await PcHardware.detect();
+      if (hw.usableGpu &&
+          hw.vramGb < 7.5 &&
+          await memory.recall(smartBrainKey) != null) {
+        await memory.forget(smartBrainKey);
+        brain.notice(
+          'Il cervello 9B non stava nella scheda video e occupava troppa '
+          'memoria: sono tornata al 4B, più veloce e leggero. Il 9B resta '
+          'in Impostazioni › Cervello.',
         );
       }
     }

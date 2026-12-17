@@ -3,10 +3,12 @@
 /// stored, never the recordings.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:aura_core/aura_core.dart' show MemoryStore;
 import 'package:path_provider/path_provider.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as so;
 
@@ -147,6 +149,51 @@ class SpeakerId {
   static Future<void> forget() async {
     final f = await _file();
     if (f.existsSync()) await f.delete();
+  }
+
+  // --- The same print on the PC and the phone ----------------------------
+
+  /// Shared document with the user's print, exchanged over the encrypted
+  /// home link: recorded once, the phone ignores the TV too.
+  static const sharedKey = 'shared:voiceprint';
+
+  /// Puts this device's print in [memory] for the other device, when it
+  /// is newer than the one there.
+  static Future<void> share(MemoryStore memory) async {
+    final f = await _file();
+    if (!f.existsSync()) return;
+    final b = base64.encode(await f.readAsBytes());
+    final at = f.lastModifiedSync().millisecondsSinceEpoch;
+    final doc = await _doc(memory);
+    if (doc?.$1 == b || (doc?.$2 ?? -1) > at) return;
+    await memory.remember(sharedKey, jsonEncode({'b': b, 'at': at}));
+  }
+
+  /// Takes the print from the other device when it is newer than this
+  /// one's; true when it changed.
+  static Future<bool> adopt(MemoryStore memory) async {
+    final doc = await _doc(memory);
+    if (doc == null) return false;
+    final f = await _file();
+    if (f.existsSync()) {
+      if (base64.encode(await f.readAsBytes()) == doc.$1) return false;
+      if (f.lastModifiedSync().millisecondsSinceEpoch >= doc.$2) return false;
+    }
+    await f.parent.create(recursive: true);
+    await f.writeAsBytes(base64.decode(doc.$1), flush: true);
+    f.setLastModifiedSync(DateTime.fromMillisecondsSinceEpoch(doc.$2));
+    return true;
+  }
+
+  static Future<(String, int)?> _doc(MemoryStore memory) async {
+    final raw = await memory.recall(sharedKey);
+    if (raw == null) return null;
+    try {
+      final m = jsonDecode(raw) as Map;
+      return ('${m['b']}', (m['at'] as num).toInt());
+    } catch (_) {
+      return null;
+    }
   }
 
   static Float32List normalized(Float32List v) {
