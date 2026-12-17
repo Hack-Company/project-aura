@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart' hide Adaptation;
 
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
+import 'adapters/local_llm.dart' show LocalLlmClient;
 import 'adapters/model_store.dart';
 import 'adapters/pc_hardware.dart';
 import 'browser_tile.dart';
@@ -17,6 +18,7 @@ import 'learned_page.dart';
 import 'lock_gate.dart';
 import 'store_tile.dart';
 import 'update_tile.dart';
+import 'prism/glass.dart';
 import 'prism/look_palette.dart';
 import 'services.dart';
 import 'connections_page.dart';
@@ -428,6 +430,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     store: models,
                     model: model,
                     companions: const [SpeechModel.visionPc9b],
+                    switchOnWhenReady: () => brainFitsCard(model),
                     onCompanionReady: () async =>
                         widget.onVoiceChanged?.call(_s ?? s),
                     description: text,
@@ -673,35 +676,29 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final s = _s;
+    final palette = s == null
+        ? LookPalette.of(AuraLook.prism, 0)
+        : LookPalette.of(s.look, s.hue);
     return Scaffold(
-      appBar: AppBar(title: const Text('Impostazioni')),
+      appBar: AppBar(
+        title: const Text('Impostazioni'),
+        backgroundColor: Colors.transparent,
+      ),
+      extendBodyBehindAppBar: true,
       body: s == null
           ? const Center(child: CircularProgressIndicator())
-          : LayoutBuilder(
-              builder: (context, box) {
+          : Builder(
+              builder: (context) {
                 final brain = _brainSection(context, s);
                 final voice = _voiceSection(context, s);
                 final sections = [
-                  SettingsSection(
-                    key: const Key('section-character'),
-                    icon: Icons.tune,
-                    title: 'Carattere',
-                    weight: 4,
-                    children: _characterSection(context, s),
-                  ),
-                  SettingsSection(
-                    key: const Key('section-look'),
-                    icon: Icons.auto_awesome,
-                    title: 'Aspetto',
-                    weight: 3,
-                    children: _lookSection(context, s),
-                  ),
                   if (brain.isNotEmpty)
                     SettingsSection(
                       key: const Key('section-brain'),
                       icon: Icons.memory,
                       title: 'Cervello',
-                      weight: 5,
+                      subtitle: 'Cervello del PC, online, per il telefono',
+                      palette: palette,
                       children: brain,
                     ),
                   if (voice.isNotEmpty)
@@ -709,15 +706,33 @@ class _SettingsPageState extends State<SettingsPage> {
                       key: const Key('section-voice'),
                       icon: Icons.graphic_eq,
                       title: 'Voce e ascolto',
-                      weight: 5,
+                      subtitle: 'Volume, lingua, voce, parola chiave',
+                      palette: palette,
                       children: voice,
                     ),
+                  SettingsSection(
+                    key: const Key('section-character'),
+                    icon: Icons.tune,
+                    title: 'Carattere',
+                    subtitle: 'Ironia, quanto parla di sua iniziativa, avvisi',
+                    palette: palette,
+                    children: _characterSection(context, s),
+                  ),
+                  SettingsSection(
+                    key: const Key('section-look'),
+                    icon: Icons.auto_awesome,
+                    title: 'Aspetto',
+                    subtitle: 'Tema, colore, accessibilità',
+                    palette: palette,
+                    children: _lookSection(context, s),
+                  ),
                   if (widget.onConnectionsChanged != null)
                     SettingsSection(
                       key: const Key('section-connections'),
                       icon: Icons.hub_outlined,
                       title: 'Collegamenti',
-                      weight: 6,
+                      subtitle: 'Meteo, calendario, email, casa, traffico',
+                      palette: palette,
                       children: [
                         ConnectionsSection(
                           onChanged: widget.onConnectionsChanged,
@@ -728,132 +743,284 @@ class _SettingsPageState extends State<SettingsPage> {
                     key: const Key('section-system'),
                     icon: Icons.info_outline,
                     title: 'Sistema',
-                    weight: 2,
+                    subtitle: 'Avvio, blocco, cosa ho imparato, versione',
+                    palette: palette,
                     children: _systemSection(context),
                   ),
                 ];
-                return SettingsColumns(width: box.maxWidth, sections: sections);
+                return SettingsBackdrop(
+                  palette: palette,
+                  child: ListView(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      MediaQuery.paddingOf(context).top + kToolbarHeight + 8,
+                      16,
+                      24,
+                    ),
+                    children: [
+                      Center(
+                        child: ConstrainedBox(
+                          // Wide enough for an open section to show its
+                          // content in two columns.
+                          constraints: const BoxConstraints(maxWidth: 1200),
+                          child: Column(children: sections),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
               },
             ),
     );
   }
 }
 
-/// One group of settings, as a card with a title.
-class SettingsSection extends StatelessWidget {
+/// From this width an open section shows its content in two columns.
+const twoColumnsFrom = 760.0;
+
+/// An open section's content for two columns. The content is groups
+/// (a title, its controls) divided by spacers of 12 or more: whole groups
+/// go to a column, in order, the first half (by number of items) on the
+/// left and the rest on the right, so nothing is split from its title.
+(List<Widget>, List<Widget>) splitContent(List<Widget> children) {
+  final groups = <List<Widget>>[[]];
+  for (final c in children) {
+    groups.last.add(c);
+    if (c is SizedBox && (c.height ?? 0) >= 12 && c.child == null) {
+      groups.add([]);
+    }
+  }
+  groups.removeWhere((g) => g.isEmpty);
+  if (groups.length < 2) return (children, const []);
+  final total = children.length;
+  final left = <Widget>[], right = <Widget>[];
+  for (final g in groups) {
+    (left.length + g.length / 2 <= total / 2 ? left : right).addAll(g);
+  }
+  return (left, right);
+}
+
+/// The still scene behind the settings: soft light in the look's colours,
+/// so the glass has something to show. Painted once, no animation.
+class SettingsBackdrop extends StatelessWidget {
+  const SettingsBackdrop({
+    super.key,
+    required this.palette,
+    required this.child,
+  });
+  final LookPalette palette;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => BackdropGroup(
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(-0.7, -0.8),
+              radius: 1.1,
+              colors: [
+                palette.a.withValues(alpha: 0.28),
+                const Color(0x0003040A),
+              ],
+            ),
+          ),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(0.8, 0.6),
+              radius: 1.0,
+              colors: [
+                palette.b.withValues(alpha: 0.24),
+                const Color(0x0003040A),
+              ],
+            ),
+          ),
+        ),
+        child,
+      ],
+    ),
+  );
+}
+
+/// One group of settings: a glass panel that opens on tap, with its
+/// controls on a clear "crystal" plate inside.
+class SettingsSection extends StatefulWidget {
   const SettingsSection({
     super.key,
     required this.icon,
     required this.title,
     required this.children,
-    this.weight = 1,
+    required this.palette,
+    this.subtitle,
+    this.initiallyOpen = false,
   });
 
   final IconData icon;
   final String title;
+  final String? subtitle;
   final List<Widget> children;
+  final LookPalette palette;
+  final bool initiallyOpen;
 
-  /// About how tall it is, to balance the columns.
-  final int weight;
+  /// Tests and screenshots: every section open.
+  static bool openAll = false;
+
+  @override
+  State<SettingsSection> createState() => _SettingsSectionState();
+}
+
+class _SettingsSectionState extends State<SettingsSection> {
+  late bool _open = widget.initiallyOpen || SettingsSection.openAll;
 
   @override
   Widget build(BuildContext context) {
-    final accent = Theme.of(context).colorScheme.primary;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      // A Material, so that the tiles' ink shows on the card.
+    final p = widget.palette;
+    return Glass(
+      palette: p,
+      margin: const EdgeInsets.only(bottom: 14),
+      radius: 20,
       child: Material(
-        color: Colors.white.withValues(alpha: 0.04),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: accent.withValues(alpha: 0.25)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(icon, size: 20, color: accent),
-                  const SizedBox(width: 10),
-                  Text(title, style: Theme.of(context).textTheme.titleMedium),
-                ],
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              key: Key(
+                '${widget.key is ValueKey ? (widget.key! as ValueKey).value : widget.title}-header',
               ),
-              const SizedBox(height: 12),
-              ...children,
-            ],
-          ),
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => setState(() => _open = !_open),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 14, 16),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: [
+                            p.a.withValues(alpha: 0.35),
+                            p.b.withValues(alpha: 0.25),
+                          ],
+                        ),
+                      ),
+                      child: Icon(widget.icon, size: 19, color: Colors.white),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.title,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          if (widget.subtitle != null)
+                            Text(
+                              widget.subtitle!,
+                              style: const TextStyle(
+                                color: Colors.white54,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    AnimatedRotation(
+                      turns: _open ? 0.5 : 0,
+                      duration: const Duration(milliseconds: 200),
+                      child: const Icon(Icons.expand_more),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: _open
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      child: Crystal(
+                        child: LayoutBuilder(
+                          builder: (context, box) {
+                            Widget column(List<Widget> c) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: c,
+                            );
+                            // Wide window: the open section's content in
+                            // two columns, to save space.
+                            if (box.maxWidth < twoColumnsFrom) {
+                              return column(widget.children);
+                            }
+                            final (left, right) = splitContent(widget.children);
+                            if (right.isEmpty) return column(left);
+                            return Row(
+                              key: const Key('section-two-columns'),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(child: column(left)),
+                                const SizedBox(width: 24),
+                                Expanded(child: column(right)),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// The sections in as many columns as the window holds: one on a phone or
-/// a narrow window, two or three full screen, each column filled in turn
-/// with the next section where it is shortest so far.
-class SettingsColumns extends StatelessWidget {
-  const SettingsColumns({
-    super.key,
-    required this.width,
-    required this.sections,
-  });
-
-  final double width;
-  final List<SettingsSection> sections;
-
-  static int columnsFor(double width) => width >= 1500
-      ? 3
-      : width >= 960
-      ? 2
-      : 1;
+/// A clear crystal plate: brighter than the glass around it, crisp edge,
+/// a thin light along the top. No blur: it sits on glass already.
+class Crystal extends StatelessWidget {
+  const Crystal({super.key, required this.child});
+  final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final n = columnsFor(width);
-    if (n == 1) {
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: Column(children: sections),
-            ),
-          ),
-        ],
-      );
-    }
-    final columns = List.generate(n, (_) => <SettingsSection>[]);
-    final heights = List.filled(n, 0);
-    for (final s in sections) {
-      var best = 0;
-      for (var i = 1; i < n; i++) {
-        if (heights[i] < heights[best]) best = i;
-      }
-      columns[best].add(s);
-      heights[best] += s.weight;
-    }
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: 560.0 * n),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final (i, c) in columns.indexed) ...[
-                if (i > 0) const SizedBox(width: 16),
-                Expanded(child: Column(children: c)),
-              ],
-            ],
-          ),
-        ),
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(14),
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0x1AFFFFFF), Color(0x08FFFFFF), Color(0x12FFFFFF)],
+        stops: [0, 0.55, 1],
       ),
-    );
-  }
+      border: Border.all(color: const Color(0x24FFFFFF)),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x33000000),
+          blurRadius: 12,
+          offset: Offset(0, 4),
+        ),
+      ],
+    ),
+    foregroundDecoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(14),
+      gradient: const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment(0, -0.85),
+        colors: [Color(0x1FFFFFFF), Color(0x00FFFFFF)],
+      ),
+    ),
+    child: child,
+  );
 }
 
 /// Build stamp passed by CI with --dart-define=AURA_BUILD (date and commit).
@@ -907,6 +1074,15 @@ class _NotifyCategoriesPageState extends State<NotifyCategoriesPage> {
   );
 }
 
+/// Whether [brain] sits whole on this PC's video card (or there is no
+/// card to speak of, and the processor does the work anyway).
+Future<bool> brainFitsCard(SpeechModel brain) async {
+  final hw = await PcHardware.detect();
+  if (!hw.usableGpu) return true;
+  return hw.vramBytes - LocalLlmClient.cardReserve >=
+      brain.approxMb * 1024 * 1024;
+}
+
 /// One downloadable model: download with progress, then an on/off switch.
 ///
 /// The download belongs to [ModelStore], not to this tile: it goes on when
@@ -921,7 +1097,13 @@ class ModelTile extends StatefulWidget {
     required this.onEnabled,
     this.companions = const [],
     this.onCompanionReady,
+    this.switchOnWhenReady,
   });
+
+  /// Whether a finished download turns the model on by itself (default
+  /// yes). A brain that does not fit the card stays off until picked: it
+  /// would swap a fast brain for a slow one in the middle of a chat.
+  final Future<bool> Function()? switchOnWhenReady;
 
   final ModelStore store;
   final SpeechModel model;
@@ -1014,6 +1196,7 @@ class _ModelTileState extends State<ModelTile> {
     final onEnabled = widget.onEnabled;
     final onCompanionReady = widget.onCompanionReady;
     final companions = widget.companions;
+    final switchOn = widget.switchOnWhenReady;
     // Not tied to the page: switched on even if the settings are closed.
     unawaited(() async {
       try {
@@ -1022,7 +1205,8 @@ class _ModelTileState extends State<ModelTile> {
         return;
       }
       if (!await store.isReady(widget.model)) return;
-      onEnabled(true);
+      if (switchOn == null || await switchOn()) onEnabled(true);
+      if (mounted) setState(() {});
       for (final c in companions) {
         if (await store.isReady(c)) continue;
         try {

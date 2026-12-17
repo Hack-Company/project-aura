@@ -9,9 +9,14 @@ import 'dart:convert';
 import 'package:aura_core/aura_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../adapters/media_bridge.dart';
 import 'dashboard.dart';
 import 'look_palette.dart';
+import 'panel_dialogs.dart';
+import 'more_panels.dart' show openPcPanel;
+import 'player_panel.dart';
 import 'panels.dart';
+import 'weather_scene.dart';
 
 enum WidgetSide { left, right }
 
@@ -27,7 +32,12 @@ class AuraWidgetSpec {
     this.storeId,
     this.desktopOnly = false,
     this.pinBottom = false,
+    this.open,
   });
+
+  /// The big panel a touch opens (calendar, list, alarms), if any.
+  final Future<void> Function(BuildContext context, Dashboard d, LookPalette p)?
+  open;
 
   /// Kept at the bottom of its column (the music, out of the way).
   final bool pinBottom;
@@ -223,20 +233,20 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
     description: 'Tempo di oggi e di domani nella tua città.',
     icon: Icons.wb_sunny_outlined,
     side: WidgetSide.left,
-    build: (c, d, p) => Tooltip(
-      message: 'Cambia città',
+    // No hover hint: the panel just opens the town choice when touched.
+    build: (c, d, p) => Material(
+      type: MaterialType.transparency,
       child: InkWell(
         key: const Key('weather-town'),
         borderRadius: BorderRadius.circular(18),
-        onTap: () => askTown(c, d),
+        onTap: () => openWeatherPanel(c, d, p),
         child: GlassPanel(
           palette: p,
           label: d.town == null ? 'Meteo' : 'Meteo · ${d.town}',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (d.weatherText != null)
-                Text(d.weatherText!, style: const TextStyle(height: 1.4)),
+              if (d.weatherText != null) WeatherView(text: d.weatherText!),
               if (d.weatherError != null)
                 Text(d.weatherError!, style: _muted)
               else if (d.weatherText == null)
@@ -254,6 +264,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
   ),
   AuraWidgetSpec(
     id: 'oggi',
+    open: openCalendarPanel,
     title: 'Oggi',
     description: 'I tuoi impegni di oggi dal calendario.',
     icon: Icons.event_note_outlined,
@@ -299,6 +310,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
   ),
   AuraWidgetSpec(
     id: 'sveglie',
+    open: openAlarmsPanel,
     title: 'Sveglie e timer',
     description:
         'Timer, sveglie e promemoria in arrivo: te li dico io '
@@ -327,6 +339,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
   ),
   AuraWidgetSpec(
     id: 'spesa',
+    open: openShoppingPanel,
     title: 'Lista della spesa',
     description:
         'Quello che detti ad Aura ("aggiungi il latte alla spesa"), uguale '
@@ -341,18 +354,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
               'Vuota. Di\' "aggiungi il latte alla spesa".',
               style: _muted,
             )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final i in d.shopping.take(8))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text('• $i'),
-                  ),
-                if (d.shopping.length > 8)
-                  Text('e altre ${d.shopping.length - 8}', style: _muted),
-              ],
-            ),
+          : ShoppingColumns(items: d.shopping, palette: p),
     ),
   ),
   AuraWidgetSpec(
@@ -386,6 +388,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
       description: 'Processore, memoria e dove gira il cervello.',
       icon: Icons.memory,
       side: WidgetSide.right,
+      open: openPcPanel,
       desktopOnly: true,
       build: (c, d, p) {
         final s = d.sys;
@@ -454,18 +457,64 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
       side: WidgetSide.right,
       desktopOnly: true,
       pinBottom: true,
+      open: openPlayerPanel,
       build: (c, d, p) => GlassPanel(
         palette: p,
-        label: 'In riproduzione',
-        child: Text(
-          d.playing ?? 'Niente in riproduzione.',
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-          style: d.playing == null ? _muted : null,
-        ),
+        label: d.session == null
+            ? 'In riproduzione'
+            : 'In riproduzione · ${d.session!.player}',
+        child: d.session != null
+            ? _playingRow(d, d.session!, p)
+            : Text(
+                d.playing ?? 'Niente in riproduzione. Tocca per il lettore.',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: d.playing == null ? _muted : null,
+              ),
       ),
     ),
 ];
+
+/// What plays, in the home panel: title, artist and play/pause.
+Widget _playingRow(Dashboard d, MediaSession s, LookPalette p) => Row(
+  children: [
+    Icon(
+      s.playing ? Icons.graphic_eq : Icons.pause_circle_outline,
+      color: p.a,
+      size: 26,
+    ),
+    const SizedBox(width: 10),
+    Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            s.title.isEmpty ? 'Senza titolo' : s.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          if (s.artist.isNotEmpty)
+            Text(
+              s.artist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _muted,
+            ),
+        ],
+      ),
+    ),
+    IconButton(
+      tooltip: s.playing ? 'Pausa' : 'Riproduci',
+      onPressed: () async {
+        await d.media?.control(s.app, 'toggle');
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await d.refresh('musica');
+      },
+      icon: Icon(s.playing ? Icons.pause : Icons.play_arrow),
+    ),
+  ],
+);
 
 /// Time and date, redrawn once a minute (nothing in between).
 class ClockText extends StatefulWidget {

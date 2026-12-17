@@ -17,6 +17,8 @@ export 'src/voice_controller.dart';
 export 'src/watch_protocol.dart';
 export 'src/fakes.dart';
 export 'src/features/clipboard_history.dart';
+export 'src/features/quick_notes.dart';
+export 'src/features/dictation.dart';
 export 'src/features/context_reminders.dart';
 export 'src/features/diary.dart';
 export 'src/features/life.dart';

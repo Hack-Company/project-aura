@@ -6,12 +6,16 @@ class SysSample {
     required this.ramTotalGb,
     required this.idleSeconds,
     required this.onAc,
+    this.battery,
   });
   final double cpu;
   final double ramUsedGb;
   final double ramTotalGb;
   final int idleSeconds;
   final bool onAc;
+
+  /// Battery charge 0-100 on a laptop; null without a battery.
+  final int? battery;
   double get ramPercent => ramTotalGb == 0 ? 0 : ramUsedGb / ramTotalGb * 100;
 }
 

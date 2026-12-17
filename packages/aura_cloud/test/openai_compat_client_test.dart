@@ -124,4 +124,84 @@ void main() {
     }
     expect(CloudProvider.byId('nope').id, 'claude');
   });
+
+  test('reads how long a "too many requests" asks to wait', () {
+    Duration? w(String body, [Map<String, String> h = const {}]) =>
+        OpenAiCompatLlmClient.retryAfter(h, body);
+    expect(w('', {'retry-after': '7'}), const Duration(seconds: 7));
+    expect(w('Please try again in 7.5s.'), const Duration(milliseconds: 7500));
+    expect(
+      w('Please try again in 2m30.5s.'),
+      const Duration(seconds: 150, milliseconds: 500),
+    );
+    expect(w('Please try again in 1h2m3s.'), const Duration(seconds: 3723));
+    expect(w('Please try again in 850ms.'), const Duration(milliseconds: 850));
+    expect(w('Rate limit reached'), isNull);
+  });
+
+  test('a short 429 is waited out, a long one rests the service', () async {
+    OpenAiCompatLlmClient.wakeAll();
+    var calls = 0;
+    var limit = '0.1';
+    final client = MockClient.streaming((req, body) async {
+      calls++;
+      if (calls == 1) {
+        return http.StreamedResponse(
+          Stream.value(utf8.encode('{"error":{"message":"slow down"}}')),
+          429,
+          headers: {'retry-after': limit},
+        );
+      }
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            sse([
+              chunk({'content': 'Eccomi.'}, 'stop'),
+            ]),
+          ),
+        ),
+        200,
+      );
+    });
+    OpenAiCompatLlmClient llm(String url) => OpenAiCompatLlmClient(
+      apiKey: () async => 'k',
+      baseUrl: url,
+      modelFast: 'm',
+      client: client,
+      name: 'Groq',
+    );
+    const req = LlmRequest(system: 's', turns: [Turn(TurnRole.user, 'ciao')]);
+    expect(
+      await llm('https://a.example/v1').stream(req).map((d) => d.text).join(),
+      'Eccomi.',
+    );
+    expect(calls, 2);
+    calls = 0;
+    limit = '3600';
+    final b = llm('https://b.example/v1');
+    await expectLater(
+      b.stream(req).join(),
+      throwsA(
+        predicate((e) => '$e' == 'troppe richieste a Groq (pausa 60 minuti)'),
+      ),
+    );
+    // Resting: not even asked, so the next brain answers at once.
+    await expectLater(b.stream(req).join(), throwsA(isA<CloudApiException>()));
+    expect(calls, 1);
+    OpenAiCompatLlmClient.wakeAll();
+  });
+
+  test('gpt-oss gets room to think and thinks briefly', () {
+    final llm = OpenAiCompatLlmClient(
+      apiKey: () async => 'k',
+      baseUrl: 'https://x/v1',
+      modelFast: 'openai/gpt-oss-120b',
+    );
+    final b = llm.body(
+      const LlmRequest(system: 's', turns: [], maxTokens: 300),
+      const [],
+    );
+    expect(b['max_tokens'], 812);
+    expect(b['reasoning_effort'], 'low');
+  });
 }

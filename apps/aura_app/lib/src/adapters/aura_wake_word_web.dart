@@ -15,6 +15,7 @@ class AuraWakeWord implements WakeWordEngine {
   bool shareMic = false;
   Stream<Float32List> get audio => const Stream.empty();
   bool get running => false;
+  List<Float32List> takeSinceWake() => const [];
 
   Stream<double> get levels => const Stream.empty();
   Stream<void> get detections => const Stream.empty();

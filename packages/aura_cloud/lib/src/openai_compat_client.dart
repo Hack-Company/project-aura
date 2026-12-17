@@ -58,8 +58,10 @@ class CloudProvider {
       id: 'gemini',
       name: 'Google Gemini',
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-      modelFast: 'gemini-2.5-flash',
-      modelSmart: 'gemini-2.5-pro',
+      // Aliases that follow Google's newest Flash: free of charge with a
+      // free key from AI Studio (Pro is not in the free tier).
+      modelFast: 'gemini-flash-latest',
+      modelSmart: 'gemini-flash-latest',
       keyHint: 'aistudio.google.com',
     ),
     CloudProvider(
@@ -82,9 +84,17 @@ class CloudProvider {
       id: 'groq',
       name: 'Groq',
       baseUrl: 'https://api.groq.com/openai/v1',
-      modelFast: 'llama-3.3-70b-versatile',
-      modelSmart: 'llama-3.3-70b-versatile',
+      modelFast: 'openai/gpt-oss-120b',
+      modelSmart: 'openai/gpt-oss-120b',
       keyHint: 'console.groq.com',
+    ),
+    CloudProvider(
+      id: 'cerebras',
+      name: 'Cerebras',
+      baseUrl: 'https://api.cerebras.ai/v1',
+      modelFast: 'gpt-oss-120b',
+      modelSmart: 'gpt-oss-120b',
+      keyHint: 'cloud.cerebras.ai',
     ),
     CloudProvider(
       id: 'deepseek',
@@ -156,10 +166,16 @@ class OpenAiCompatLlmClient implements LlmClient {
   /// The request body for [r] with [messages] so far. Public for tests.
   Map<String, Object?> body(LlmRequest r, List<Map<String, Object?>> messages) {
     final smart = r.tier == ModelTier.smart;
+    final model = smart ? modelSmart : modelFast;
+    // gpt-oss thinks before answering and the thinking counts in
+    // max_tokens: kept short, with room for it, so answers are not cut.
+    final thinks = model.contains('gpt-oss');
+    final answer = r.maxTokens < 256 ? 256 : r.maxTokens;
     return {
-      'model': smart ? modelSmart : modelFast,
+      'model': model,
       'stream': true,
-      'max_tokens': r.maxTokens < 256 ? 256 : r.maxTokens,
+      'max_tokens': thinks ? answer + 512 : answer,
+      if (thinks) 'reasoning_effort': 'low',
       'messages': messages,
       if (r.tools.isNotEmpty)
         'tools': [
@@ -199,6 +215,73 @@ class OpenAiCompatLlmClient implements LlmClient {
     return out;
   }
 
+  /// Services resting after a "too many requests", until when: while one
+  /// rests it is not asked at all, so the next brain answers at once.
+  static final _restUntil = <String, DateTime>{};
+
+  /// Forgets every pause (tests, a new key).
+  static void wakeAll() => _restUntil.clear();
+
+  /// The longest "too many requests" pause waited out in place.
+  static const maxWait = Duration(seconds: 12);
+
+  /// Sends [req]. A short "too many requests" (seconds: the per-minute
+  /// limit) is waited out and retried; a long one (the daily limit) puts
+  /// the service to rest and fails at once.
+  Future<http.StreamedResponse> _send(http.Request req) async {
+    final id = '$endpoint';
+    final rest = _restUntil[id];
+    if (rest != null) {
+      final left = rest.difference(DateTime.now());
+      if (!left.isNegative) throw CloudApiException(name, 429, '', wait: left);
+      _restUntil.remove(id);
+    }
+    for (var attempt = 0; ; attempt++) {
+      final copy = http.Request(req.method, req.url)
+        ..headers.addAll(req.headers)
+        ..body = req.body;
+      final res = await _client.send(copy).timeout(timeout);
+      if (res.statusCode == 200) return res;
+      final body = await res.stream.bytesToString();
+      if (res.statusCode != 429) {
+        throw CloudApiException(name, res.statusCode, body);
+      }
+      final wait = retryAfter(res.headers, body);
+      // The detail goes to the log, to see which limit was hit.
+      // ignore: avoid_print
+      print(
+        '$name 429 (attesa ${wait?.inSeconds ?? '?'} s): '
+        '${body.length > 300 ? body.substring(0, 300) : body}',
+      );
+      if (wait != null && wait <= maxWait && attempt < 2) {
+        await Future<void>.delayed(wait + const Duration(milliseconds: 300));
+        continue;
+      }
+      final pause = wait ?? const Duration(seconds: 30);
+      _restUntil[id] = DateTime.now().add(pause);
+      throw CloudApiException(name, 429, body, wait: pause);
+    }
+  }
+
+  /// How long the service asks to wait: the retry-after header, or the
+  /// "try again in 7.5s" / "in 2m30.5s" of its message.
+  static Duration? retryAfter(Map<String, String> headers, String body) {
+    final h = double.tryParse(headers['retry-after'] ?? '');
+    if (h != null) return Duration(milliseconds: (h * 1000).round());
+    final m = RegExp(
+      r'try again in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)(s|ms))?',
+    ).firstMatch(body);
+    if (m == null || (m.group(1) ?? m.group(2) ?? m.group(3)) == null) {
+      return null;
+    }
+    var secs =
+        (int.tryParse(m.group(1) ?? '') ?? 0) * 3600 +
+        (int.tryParse(m.group(2) ?? '') ?? 0) * 60.0;
+    final s = double.tryParse(m.group(3) ?? '') ?? 0;
+    secs += m.group(4) == 'ms' ? s / 1000 : s;
+    return Duration(milliseconds: (secs * 1000).round());
+  }
+
   @override
   Stream<LlmDelta> stream(LlmRequest request) async* {
     final key = await apiKey();
@@ -212,14 +295,16 @@ class OpenAiCompatLlmClient implements LlmClient {
           if (key != null && key.isNotEmpty) 'authorization': 'Bearer $key',
         })
         ..body = jsonEncode(body(request, messages));
-      final res = await _client.send(req).timeout(timeout);
-      if (res.statusCode != 200) {
-        throw CloudApiException(
-          name,
-          res.statusCode,
-          await res.stream.bytesToString(),
+      assert(() {
+        // Debug builds: about how many tokens each request costs.
+        // ignore: avoid_print
+        print(
+          '$name richiesta ~${req.body.length ~/ 4} token '
+          '(${request.tools.length} strumenti, giro $round)',
         );
-      }
+        return true;
+      }());
+      final res = await _send(req);
       final turn = ChatCompletionTurn();
       yield* turn.read(res.stream.transform(utf8.decoder));
       final calls = turn.toolCalls;
@@ -372,18 +457,32 @@ class ChatCompletionTurn {
 }
 
 class CloudApiException implements Exception {
-  const CloudApiException(this.service, this.status, this.body);
+  const CloudApiException(this.service, this.status, this.body, {this.wait});
   final String service;
   final int status;
   final String body;
+
+  /// For a "too many requests": how long the service asked to wait.
+  final Duration? wait;
   @override
   String toString() => switch (status) {
     401 || 403 => 'chiave di $service non valida o mancante',
     402 => 'credito di $service esaurito',
     404 => '$service non trova il modello o l\'indirizzo indicato',
-    429 => 'troppe richieste a $service, riprovo tra poco',
+    429 =>
+      'troppe richieste a $service'
+          '${wait == null ? '' : ' (pausa ${_human(wait!)})'}',
     _ =>
       '$service ha risposto $status: '
           '${body.length > 200 ? body.substring(0, 200) : body}',
   };
+
+  /// "40 secondi", "3 minuti", "2 ore".
+  static String _human(Duration d) {
+    final s = d.inSeconds;
+    if (s < 90) return '${s < 1 ? 1 : s} second${s == 1 ? 'o' : 'i'}';
+    final m = (s / 60).round();
+    if (m < 90) return '$m minuti';
+    return '${(m / 60).round()} ore';
+  }
 }

@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'adapters/autostart.dart';
@@ -84,11 +89,20 @@ class ConnectionsSection extends StatelessWidget {
           name: Traffic.name,
           title: 'Traffico in tempo reale',
           help:
-              'Una chiave gratuita di TomTom (developer.tomtom.com, piano '
-              'gratuito: circa 2.500 richieste al giorno). Senza chiave Aura '
-              'non stima il traffico.',
+              'Premi "Attiva traffico": si apre MyTomTom, accedi o '
+              'registrati gratis (niente carta, circa 2.500 richieste al '
+              'giorno) e copia la chiave API. Aura la prende dagli appunti, '
+              'la cifra qui e la prova. Senza chiave Aura apre il percorso '
+              'in Google Maps.',
           fields: const [('key', 'Chiave API TomTom', true)],
           save: (_) => Traffic().test(),
+          auto: AutoKey(
+            label: 'Attiva traffico (TomTom)',
+            page: Traffic.keyPage,
+            pattern: Traffic.keyPattern,
+            field: 'key',
+            check: (k) => Traffic().works(k),
+          ),
           onChanged: onChanged,
         ),
       ],
@@ -130,6 +144,28 @@ class _AutostartTileState extends State<_AutostartTile> {
   );
 }
 
+/// A key Aura sets up by itself: its page opens and the key is taken from
+/// the clipboard as soon as the user copies it, then checked.
+class AutoKey {
+  const AutoKey({
+    required this.label,
+    required this.page,
+    required this.pattern,
+    required this.field,
+    required this.check,
+  });
+
+  final String label;
+  final String page;
+  final RegExp pattern;
+
+  /// The field the key is saved in.
+  final String field;
+
+  /// True when the service accepts the key.
+  final Future<bool> Function(String key) check;
+}
+
 /// One account: its fields, Save (which also tests it) and Remove.
 class ConnectionTile extends StatefulWidget {
   const ConnectionTile({
@@ -139,12 +175,14 @@ class ConnectionTile extends StatefulWidget {
     required this.help,
     required this.fields,
     required this.save,
+    this.auto,
     this.onChanged,
   });
 
   final String name;
   final String title;
   final String help;
+  final AutoKey? auto;
 
   /// (key, label, secret).
   final List<(String, String, bool)> fields;
@@ -181,8 +219,73 @@ class _ConnectionTileState extends State<ConnectionTile> {
     });
   }
 
+  Timer? _watch;
+
+  /// Opens the key page and watches the clipboard for up to 10 minutes. A
+  /// copied text that looks like a key is tried first: only a key the
+  /// service accepts is saved, then wiped from the clipboard.
+  Future<void> _autoKey() async {
+    final a = widget.auto!;
+    if (!kIsWeb && Platform.isWindows) {
+      await Process.start('rundll32', ['url.dll,FileProtocolHandler', a.page]);
+    }
+    if (!mounted) return;
+    setState(
+      () => _status =
+          'Si è aperta la pagina: accedi (o registrati gratis), apri le '
+          'chiavi API e copia la chiave. Al resto penso io.',
+    );
+    _watch?.cancel();
+    var left = 600;
+    var last = '';
+    var checking = false;
+    _watch = Timer.periodic(const Duration(seconds: 1), (t) async {
+      if (checking) return;
+      if (--left <= 0) {
+        t.cancel();
+        if (mounted) {
+          setState(
+            () => _status =
+                'Non ho visto nessuna chiave copiata. Riprova quando vuoi.',
+          );
+        }
+        return;
+      }
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      final key = text == null ? null : a.pattern.firstMatch(text)?.group(0);
+      if (key == null || key == last) return;
+      last = key;
+      checking = true;
+      if (mounted) setState(() => _status = 'Chiave trovata, la provo…');
+      final ok = await a.check(key);
+      checking = false;
+      if (!ok) {
+        if (mounted) {
+          setState(
+            () => _status =
+                'Quella chiave non funziona: copiane un\'altra (le chiavi '
+                'nuove possono servire un minuto per attivarsi).',
+          );
+        }
+        return;
+      }
+      t.cancel();
+      final old = await Connections.read(widget.name) ?? const {};
+      await Connections.write(widget.name, {...old, a.field: key});
+      // The key does not stay in the clipboard.
+      await Clipboard.setData(const ClipboardData(text: ''));
+      widget.onChanged?.call();
+      if (!mounted) return;
+      setState(() {
+        _saved = true;
+        _status = 'Collegato.';
+      });
+    });
+  }
+
   @override
   void dispose() {
+    _watch?.cancel();
     for (final c in _controllers.values) {
       c.dispose();
     }
@@ -245,6 +348,15 @@ class _ConnectionTileState extends State<ConnectionTile> {
       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       children: [
         Text(widget.help, style: Theme.of(context).textTheme.bodySmall),
+        if (widget.auto case final a? when !_saved) ...[
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            key: Key('${widget.name}-auto'),
+            onPressed: _busy ? null : _autoKey,
+            icon: const Icon(Icons.bolt),
+            label: Text(a.label),
+          ),
+        ],
         for (final f in widget.fields)
           TextField(
             key: Key('${widget.name}-${f.$1}'),

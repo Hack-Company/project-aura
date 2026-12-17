@@ -9,20 +9,24 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../adapters/gpu_load_stub.dart'
     if (dart.library.ffi) '../adapters/gpu_load.dart';
+import '../game_mode.dart';
 import '../adapters/pc_monitor.dart';
 import '../adapters/pc_tools.dart';
 import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
+import '../adapters/crash_guard.dart' show AuraLog;
 import 'doc_index_job.dart';
 import 'doc_reader.dart';
 import 'pc_guard.dart';
 import 'tidy_files.dart';
+import 'wellbeing.dart';
 import 'window_commands.dart';
 
 class PcFeatures {
@@ -72,6 +76,10 @@ class PcFeatures {
     ];
   }
 
+  /// The last long text copied, until the user takes or dismisses the
+  /// offer to summarize or translate it.
+  final copiedOffer = ValueNotifier<String?>(null);
+
   /// End of the focus session in progress, if any.
   DateTime? focusUntil;
 
@@ -86,6 +94,10 @@ class PcFeatures {
 
   static String _hm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  /// Starts (minutes > 0) or ends the focus session, as the tool does.
+  Future<String> focus(int minutes, [String goal = '']) =>
+      _focusTool.run({'minuti': minutes, 'obiettivo': goal});
 
   late final _focusTool = FunctionTool(
     name: 'concentrazione',
@@ -152,7 +164,8 @@ class PcFeatures {
   /// Topics the user cares about, from what Aura learned ("tifa Inter",
   /// "appassionato di tecnologia"), plus the ones asked with
   /// "mi interessa ...".
-  Future<List<String>> _interests() async {
+  /// The topics the user follows (saved, plus what Aura learned).
+  Future<List<String>> interests() async {
     final out = <String>[];
     final saved = await _mem.recall('interests');
     if (saved != null) out.addAll(saved.split('|').where((e) => e.isNotEmpty));
@@ -167,6 +180,12 @@ class PcFeatures {
     }
     return out.toSet().take(3).toList();
   }
+
+  /// Replaces the saved topics (from the news panel).
+  Future<void> setInterests(List<String> topics) => _mem.remember(
+    'interests',
+    topics.where((t) => t.trim().isNotEmpty).join('|'),
+  );
 
   late final _newsTool = FunctionTool(
     name: 'notiziario',
@@ -196,7 +215,7 @@ class PcFeatures {
       try {
         parts.add('principali: ${await pc.news('principali')}');
       } catch (_) {}
-      for (final t in await _interests()) {
+      for (final t in await interests()) {
         try {
           parts.add('$t: ${await pc.news(t)}');
         } catch (_) {}
@@ -207,9 +226,102 @@ class PcFeatures {
     },
   );
 
+  /// Frees the graphics card (set by the app: the brain reloads on the
+  /// processor).
+  Future<void> Function(bool on)? onGameMode;
+
+  Future<String> setGameMode(bool on, {bool auto = false}) async {
+    if (gameMode.value == on) return on ? 'già attiva' : 'già spenta';
+    gameMode.value = on;
+    _autoGame = on && auto;
+    brain.estimator.set(brain.estimator.state.copyWith(focusMode: on));
+    await onGameMode?.call(on);
+    return on
+        ? 'fatto: modalità gioco attiva. Scheda video libera, animazioni '
+              'ferme, parlo solo se è importante'
+        : 'fatto: modalità gioco spenta';
+  }
+
+  bool _autoGame = false;
+  int _awayFromGame = 0;
+
+  /// Games, by window title or program, that turn game mode on by itself.
+  static final games = RegExp(
+    r'league of legends|valorant|'
+    r'fortnite|minecraft|counter-strike|cs2|dota|gta|call of duty|'
+    r'apex legends|overwatch|elden ring|cyberpunk|roblox|rocket league|'
+    r'fifa|ea sports fc|the sims|assassin.s creed|hogwarts legacy|'
+    r'baldur.s gate|warzone|pubg|genshin impact',
+    caseSensitive: false,
+  );
+
+  late final _gameTool = FunctionTool(
+    name: 'modalita_gioco',
+    description:
+        'Modalità gioco: libera la scheda video per i giochi, ferma le '
+        'animazioni e parla solo per cose importanti. "attiva": true/false.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'attiva': {'type': 'boolean'},
+      },
+      'required': ['attiva'],
+    },
+    run: (i) => setGameMode(i['attiva'] != false),
+  );
+
+  /// "Ricordami questa mail domani": the reminder carries what was on
+  /// screen (window title and any selected text), so it makes sense later.
+  late final _screenReminderTool = FunctionTool(
+    name: 'promemoria_da_schermo',
+    description:
+        'Promemoria su quello che l\'utente ha davanti ora sul PC ("questa '
+        'mail", "questa pagina", "questo documento"): Aura annota la finestra '
+        'aperta e il testo selezionato e lo ricorda al momento indicato.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'quando': {
+          'type': 'string',
+          'description': 'Data e ora locali, formato AAAA-MM-GGTHH:MM.',
+        },
+        'nota': {'type': 'string', 'description': 'Cosa fare, se detto.'},
+      },
+      'required': ['quando'],
+    },
+    run: (i) async {
+      final rem = brain.reminders;
+      if (rem == null) return 'promemoria non disponibili';
+      final at = DateTime.tryParse('${i['quando']}');
+      if (at == null) return 'data non valida';
+      if (at.isBefore(DateTime.now())) return 'quel momento è già passato';
+      final title = lastOtherWindow;
+      var picked = '';
+      try {
+        picked = (await pc.selectedText()).trim();
+      } catch (_) {}
+      if (picked.length > 160) picked = '${picked.substring(0, 160)}…';
+      final note = '${i['nota'] ?? ''}'.trim();
+      final what = [
+        if (note.isNotEmpty) note else 'riprendi quello che avevi aperto',
+        if (title.isNotEmpty) 'era aperto: $title',
+        if (picked.isNotEmpty) 'testo: "$picked"',
+      ].join(' — ');
+      await rem.add(at, what);
+      return 'promemoria salvato per ${_hm(at)}'
+          '${title.isEmpty ? '' : ' su "$title"'}';
+    },
+  );
+
+  /// The last window in front that was not Aura's own.
+  String lastOtherWindow = '';
+
   List<AuraTool> get tools => [
     _newsTool,
+    ...wellbeing.tools,
     _focusTool,
+    _gameTool,
+    _screenReminderTool,
     _callNotesTool,
     DocIndex.tool(() => docs.index),
     DocIndex.findTool(() => docs.index),
@@ -235,6 +347,7 @@ class PcFeatures {
     // Once: a second start doubled every watcher (each warning said twice).
     if (_started) return;
     _started = true;
+    unawaited(wellbeing.load());
     brain.contextReminders = contextReminders;
     brain.onUserText = (t) => unawaited(style.observe(t));
     unawaited(docs.load());
@@ -249,6 +362,10 @@ class PcFeatures {
           final d = await Clipboard.getData(Clipboard.kTextPlain);
           final t = d?.text;
           if (t != null) await clipboard.add(t);
+          // A long text copied: Aura offers to summarize or translate it.
+          if (t != null && t.trim().length >= 400) {
+            copiedOffer.value = t.trim();
+          }
         } catch (_) {}
       }),
     );
@@ -262,6 +379,24 @@ class PcFeatures {
     );
     _timers.add(
       Timer.periodic(const Duration(seconds: 4), (_) async {
+        final t0 = sys.foregroundTitle();
+        if (t0.isNotEmpty && !RegExp(r'^Aura(OS)?$').hasMatch(t0.trim())) {
+          lastOtherWindow = t0;
+        }
+        // A game in front: game mode on by itself, off once it is gone.
+        if (t0.isNotEmpty && games.hasMatch(t0) && !gameMode.value) {
+          await setGameMode(true, auto: true);
+          _tell(
+            'Modalità gioco: ti lascio la scheda video. Buon divertimento.',
+          );
+        } else if (_autoGame &&
+            t0.isNotEmpty &&
+            !games.hasMatch(t0) &&
+            ++_awayFromGame >= 30) {
+          _awayFromGame = 0;
+          await setGameMode(false);
+        }
+        if (t0.isNotEmpty && games.hasMatch(t0)) _awayFromGame = 0;
         if (!waiting) return;
         final t = sys.foregroundTitle();
         if (t.isEmpty || t == title) return;
@@ -308,25 +443,47 @@ class PcFeatures {
                 r"Select-Object -First 1 | ForEach-Object { $_.ProcessName + "
                 r"'|' + [math]::Round($_.WorkingSet64/1GB,1) }",
               )).trim().split('|');
-              _tell(
-                'La memoria è quasi piena (${s.ramPercent.round()}%)'
-                '${top.length == 2 ? ': ${top[0]} usa ${top[1].replaceAll('.', ',')} GB' : ''}.',
-              );
+              if (top.first.toLowerCase().startsWith('aura')) {
+                // Aura herself: she frees what she holds (the brain reloads
+                // at the next question) instead of complaining in the chat.
+                AuraLog.write(
+                  'memoria piena (${s.ramPercent.round()}%): '
+                  'Aura libera i modelli',
+                );
+                await onSelfHeavy?.call();
+              } else if (brain.phase == AuraPhase.idle) {
+                _tell(
+                  'La memoria è quasi piena (${s.ramPercent.round()}%)'
+                  '${top.length == 2 ? ': ${top[0]} usa ${top[1].replaceAll('.', ',')} GB' : ''}.',
+                );
+              } else {
+                // Mid-conversation: said at the next check instead.
+                episode = false;
+              }
             }
           }
           // Screen break: 90 minutes in front of the PC without 5 away.
+          // Smart pause: never in the middle of a game, a focus session or
+          // a meeting; at a natural stop (a few seconds without typing),
+          // or at the latest 30 minutes later.
           if (s.idleSeconds >= 300) {
             active = 0;
           } else {
             active += 30;
-            if (active >= 90 * 60) {
+            final busy =
+                gameMode.value || focusUntil != null || meeting.running;
+            final natural = s.idleSeconds >= 15;
+            if (!busy && active >= 90 * 60 && (natural || active >= 120 * 60)) {
+              final minutes = active ~/ 60;
               active = 0;
               _tell(
-                'Sei al computer da un\'ora e mezza: cinque minuti di pausa '
-                'per gli occhi?',
+                'Sei al computer da ${minutes >= 120 ? 'due ore' : 'un\'ora e mezza'}: '
+                'è un buon momento per cinque minuti di pausa, occhi e '
+                'schiena ringraziano.',
               );
             }
           }
+          unawaited(wellbeing.tick(idleSeconds: s.idleSeconds));
           // Telegram and WhatsApp show the unread count in their title.
           final counts = <String, int>{};
           for (final t in sys.windowTitles()) {
@@ -574,6 +731,17 @@ class PcFeatures {
 
   /// Said aloud, or only on screen while the user is busy (a call, a
   /// film, a game).
+  /// Eyes, water, posture and screen time.
+  late final wellbeing = Wellbeing(
+    _mem,
+    tell: _tell,
+    busy: () => gameMode.value || focusUntil != null || meeting.running,
+  );
+
+  /// Set by the app: Aura is the program filling the memory; frees what
+  /// it can (models that reload on demand).
+  Future<void> Function()? onSelfHeavy;
+
   void _tell(String text) {
     if (brain.state.focusMode) {
       brain.suggest(text);

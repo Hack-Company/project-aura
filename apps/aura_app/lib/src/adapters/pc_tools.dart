@@ -11,6 +11,8 @@ import 'dart:io';
 import 'package:aura_core/aura_core.dart';
 import 'package:http/http.dart' as http;
 
+import 'screen_text.dart';
+
 /// Runs a PowerShell [script]; [arg] is readable there as `$env:AURA_ARG`.
 typedef PowerShell = Future<String> Function(String script, {String arg});
 
@@ -87,14 +89,34 @@ class PcTools {
 
   // --- Files ---------------------------------------------------------------
 
-  /// Files in the user's folders whose name contains every word of [query].
-  Future<List<File>> findFiles(String query, {int limit = 8}) async {
+  /// Kinds of file the search can keep to ("il PDF", "un foglio Excel").
+  static const kinds = {
+    'pdf': {'pdf'},
+    'word': {'doc', 'docx', 'odt', 'rtf'},
+    'excel': {'xls', 'xlsx', 'ods', 'csv'},
+    'presentazione': {'ppt', 'pptx', 'odp'},
+    'immagine': {'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'bmp'},
+    'video': {'mp4', 'mkv', 'mov', 'avi', 'webm'},
+    'audio': {'mp3', 'wav', 'flac', 'm4a', 'ogg'},
+    'testo': {'txt', 'md'},
+  };
+
+  /// Files in the user's folders whose name contains every word of [query]
+  /// (any name when empty but a kind or a date is given), of one [kind] of
+  /// [kinds], changed after [since]; newest first when a date is asked.
+  Future<List<File>> findFiles(
+    String query, {
+    int limit = 8,
+    String? kind,
+    DateTime? since,
+  }) async {
+    final exts = kinds[kind];
     final words = query
         .toLowerCase()
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .toList();
-    if (words.isEmpty) return const [];
+    if (words.isEmpty && exts == null && since == null) return const [];
     final found = <File>[];
     final deadline = DateTime.now().add(const Duration(seconds: 6));
     for (final dir in _folders) {
@@ -104,7 +126,16 @@ class PcTools {
           if (DateTime.now().isAfter(deadline) || found.length >= limit) break;
           if (e is! File) continue;
           final name = e.uri.pathSegments.last.toLowerCase();
-          if (words.every(name.contains)) found.add(e);
+          if (!words.every(name.contains)) continue;
+          if (exts != null && !exts.contains(name.split('.').last)) continue;
+          if (since != null) {
+            try {
+              if (e.lastModifiedSync().isBefore(since)) continue;
+            } catch (_) {
+              continue;
+            }
+          }
+          found.add(e);
         }
       } catch (_) {
         // A folder Windows keeps locked: skip the rest of it.
@@ -128,8 +159,14 @@ class PcTools {
     );
   }
 
-  Future<String> _findText(String query) async {
-    final files = await findFiles(query);
+  Future<String> _findText(String query, {String? kind, int? days}) async {
+    final files = await findFiles(
+      query,
+      kind: kinds.containsKey(kind) ? kind : null,
+      since: days == null
+          ? null
+          : DateTime.now().subtract(Duration(days: days.clamp(1, 3650))),
+    );
     if (files.isEmpty) return 'nessun file trovato per "$query"';
     return files.map((f) => f.path).join('\n');
   }
@@ -226,6 +263,27 @@ class PcTools {
     return 'volume al $p%';
   }
 
+  /// Screen brightness of a laptop's own screen (external monitors do not
+  /// take it through Windows).
+  Future<String> setBrightness(int percent) async {
+    final p = percent.clamp(5, 100);
+    final out = await _ps(
+      r"try { (Get-WmiObject -Namespace root/WMI -Class "
+      r"WmiMonitorBrightnessMethods -ErrorAction Stop).WmiSetBrightness(1, "
+      r"[int]$env:AURA_ARG) | Out-Null; 'ok' } catch { 'no' }",
+      arg: '$p',
+    );
+    return out.trim() == 'ok'
+        ? 'luminosità al $p%'
+        : 'questo schermo non si regola da Windows (monitor esterno?)';
+  }
+
+  /// Locks the PC (Win+L).
+  Future<String> lockScreen() async {
+    await Process.run('rundll32.exe', ['user32.dll,LockWorkStation']);
+    return 'PC bloccato';
+  }
+
   /// What is playing, from the titles of the media players' windows.
   Future<String> nowPlaying() async {
     final out = await _ps(
@@ -298,12 +356,24 @@ class PcTools {
       r"$small.Save($env:AURA_ARG, [System.Drawing.Imaging.ImageFormat]::Jpeg); "
       r"$w.ToString() + 'x' + $h";
 
-  /// A picture of the main screen, at most 1280 pixels wide, as JPEG.
-  Future<List<int>> screenshot() async {
+  static const _screenFullScript =
+      r'''Add-Type -Namespace Aura -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; '''
+      r"[void][Aura.Dpi]::SetProcessDPIAware(); "
+      r"Add-Type -AssemblyName System.Windows.Forms, System.Drawing; "
+      r"$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+      r"$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; "
+      r"$g = [System.Drawing.Graphics]::FromImage($bmp); "
+      r"$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
+      r"$bmp.Save($env:AURA_ARG, [System.Drawing.Imaging.ImageFormat]::Png); "
+      r"$b.Width.ToString() + 'x' + $b.Height";
+
+  /// A picture of the main screen: at most 1280 pixels wide as JPEG, or
+  /// [full] size as PNG (to read its text).
+  Future<List<int>> screenshot({bool full = false}) async {
     final file = File(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}aura_schermo.jpg',
+      '${Directory.systemTemp.path}${Platform.pathSeparator}aura_schermo.${full ? 'png' : 'jpg'}',
     );
-    await _ps(_screenScript, arg: file.path);
+    await _ps(full ? _screenFullScript : _screenScript, arg: file.path);
     final bytes = await file.readAsBytes();
     await file.delete().catchError((Object _) => file);
     return bytes;
@@ -410,6 +480,54 @@ class PcTools {
     _ => t,
   };
 
+  /// The latest news on [topic] (main ones when empty) with their links,
+  /// for the news panel.
+  Future<List<NewsItem>> newsItems(String topic, {int max = 20}) async {
+    final t = topic.trim();
+    final uri = t.isEmpty
+        ? Uri.https('news.google.com', '/rss', _newsEdition)
+        : Uri.https('news.google.com', '/rss/search', {
+            'q': '${newsTopic(t)} when:3d',
+            ..._newsEdition,
+          });
+    final res = await _http
+        .get(uri, headers: _agent)
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) throw StateError('notizie non raggiungibili');
+    return parseNewsItems(utf8.decode(res.bodyBytes), max: max);
+  }
+
+  static List<NewsItem> parseNewsItems(String xml, {int max = 20}) {
+    String clean(String s) => s
+        .replaceAll(RegExp(r'<!\[CDATA\[|\]\]>'), '')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+        .trim();
+    final out = <NewsItem>[];
+    for (final m in RegExp(r'<item>([\s\S]*?)</item>').allMatches(xml)) {
+      final item = m[1]!;
+      String? tag(String name) =>
+          RegExp('<$name[^>]*>([\\s\\S]*?)</$name>').firstMatch(item)?[1];
+      var title = clean(tag('title') ?? '');
+      final source = clean(tag('source') ?? '');
+      if (title.isEmpty) continue;
+      if (source.isNotEmpty && title.endsWith(' - $source')) {
+        title = title.substring(0, title.length - source.length - 3);
+      }
+      DateTime? at;
+      try {
+        at = HttpDate.parse((tag('pubDate') ?? '').trim()).toLocal();
+      } catch (_) {}
+      out.add(NewsItem(title, source, clean(tag('link') ?? ''), at));
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
   /// RSS items as "- title (source, when)" lines.
   static List<String> parseNews(String xml, {int max = 6}) {
     String clean(String s) => s
@@ -512,8 +630,27 @@ class PcTools {
           'Cerca file per nome nelle cartelle dell\'utente (Desktop, '
           'Documenti, Download, Immagini, Musica, Video, OneDrive). '
           'Restituisce i percorsi.',
-      inputSchema: _schema({'nome': 'parole del nome del file'}),
-      run: (i) => _safe(() => _findText('${i['nome'] ?? ''}')),
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'nome': {
+            'type': 'string',
+            'description': 'parole del nome del file (anche vuoto)',
+          },
+          'tipo': {'type': 'string', 'enum': kinds.keys.toList()},
+          'giorni': {
+            'type': 'integer',
+            'description': 'modificato negli ultimi N giorni (ieri = 2)',
+          },
+        },
+      },
+      run: (i) => _safe(
+        () => _findText(
+          '${i['nome'] ?? ''}',
+          kind: i['tipo'] as String?,
+          days: (i['giorni'] as num?)?.toInt(),
+        ),
+      ),
     ),
     FunctionTool(
       name: 'apri_file',
@@ -579,6 +716,25 @@ class PcTools {
           _safe(() => setVolume(int.tryParse('${i['percentuale']}') ?? 50)),
     ),
     FunctionTool(
+      name: 'luminosita',
+      description: 'Imposta la luminosità dello schermo del portatile (5-100).',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'percentuale': {'type': 'integer'},
+        },
+        'required': ['percentuale'],
+      },
+      run: (i) =>
+          _safe(() => setBrightness(int.tryParse('${i['percentuale']}') ?? 60)),
+    ),
+    FunctionTool(
+      name: 'blocca_pc',
+      description: 'Blocca il computer (schermata di blocco, come Win+L).',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) => _safe(lockScreen),
+    ),
+    FunctionTool(
       name: 'cosa_suona',
       description: 'Dice cosa sta suonando ora sul PC (brano, video).',
       inputSchema: const {'type': 'object', 'properties': {}},
@@ -602,6 +758,23 @@ class PcTools {
       run: (_) => _safe(
         () async => '$toolImagePrefix${base64.encode(await screenshot())}',
       ),
+    ),
+    FunctionTool(
+      name: 'leggi_schermo',
+      description:
+          "Legge il testo che c'è ora sullo schermo (riconoscimento del "
+          "testo, senza internet): \"cosa c'è scritto qui?\", un errore, un "
+          'codice, un indirizzo. Aura stessa non compare nella lettura.',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) => _safe(() async {
+        final t = await readScreen(screenshot);
+        if (t == null) return 'lettura dello schermo non disponibile';
+        if (t.text.isEmpty) return 'non vedo testo sullo schermo';
+        final s = t.text.length > 4000
+            ? '${t.text.substring(0, 4000)}…'
+            : t.text;
+        return 'testo sullo schermo:\n$s';
+      }),
     ),
     FunctionTool(
       name: 'stato_pc',
@@ -697,4 +870,11 @@ class PcStatus {
       frozen: frozen,
     );
   }
+}
+
+/// One headline with where to read it.
+class NewsItem {
+  const NewsItem(this.title, this.source, this.link, this.at);
+  final String title, source, link;
+  final DateTime? at;
 }

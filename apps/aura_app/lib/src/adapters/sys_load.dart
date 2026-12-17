@@ -12,6 +12,7 @@ class SysSample {
     required this.ramTotalGb,
     required this.idleSeconds,
     required this.onAc,
+    this.battery,
   });
 
   /// Whole-machine CPU use since the previous sample, 0-100.
@@ -24,6 +25,9 @@ class SysSample {
 
   /// On mains power (desktops, or a laptop plugged in).
   final bool onAc;
+
+  /// Battery charge 0-100 on a laptop; null without a battery.
+  final int? battery;
 
   double get ramPercent => ramTotalGb == 0 ? 0 : ramUsedGb / ramTotalGb * 100;
 }
@@ -278,12 +282,16 @@ class SysLoad {
       }
       final p = arena<_Power>();
       final onAc = _power!(p) == 0 || p.ref.acLine != 0;
+      // 128 = no battery, 255 = unknown; percent 255 = unknown.
+      final hasBattery =
+          _power!(p) != 0 && p.ref.flag & 128 == 0 && p.ref.percent <= 100;
       return SysSample(
         cpu: cpu.clamp(0, 100).toDouble(),
         ramUsedGb: used,
         ramTotalGb: totalGb,
         idleSeconds: idleS,
         onAc: onAc,
+        battery: hasBattery ? p.ref.percent : null,
       );
     });
   }

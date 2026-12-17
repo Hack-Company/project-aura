@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:aura_core/aura_core.dart';
 import 'package:llamadart/llamadart.dart';
 
+import '../game_mode.dart';
 import 'crash_guard.dart';
 import 'model_store.dart';
 
@@ -126,6 +127,7 @@ class LocalLlmClient implements LlmClient {
     if (!mobile &&
         eyesOn &&
         eyes != null &&
+        !(onCard && eyesLeftOff) &&
         await _models.isReady(eyes) &&
         !(onCard && await CrashGuard.isOff(eyesStep))) {
       try {
@@ -166,6 +168,22 @@ class LocalLlmClient implements LlmClient {
   /// How many layers to try on the graphics card, best first: all of them
   /// when the model fits with room for the screen's eyes and the working
   /// memory, else the share that fits, then smaller shares.
+  /// Kept free on the card: Windows' own use of it and the context.
+  static const cardReserve = 1100 * 1024 * 1024;
+
+  /// The brain comes first: when it fits the card only without its eyes,
+  /// the eyes stay off and the whole brain goes on the card (on a 4 GB
+  /// card the eyes pushed a third of the 4B onto the processor, slow at
+  /// every answer, for screenshots read once in a while).
+  static bool eyesCrowdOut(int weightBytes, int eyesBytes, int vramBytes) =>
+      vramBytes > 0 &&
+      eyesBytes > 0 &&
+      vramBytes - cardReserve >= weightBytes &&
+      vramBytes - cardReserve < weightBytes + eyesBytes;
+
+  /// The eyes were left off to keep the brain whole on the card.
+  bool eyesLeftOff = false;
+
   static List<int> gpuLayerPlan(
     int neededBytes,
     int vramBytes, {
@@ -173,9 +191,7 @@ class LocalLlmClient implements LlmClient {
     int? weightBytes,
   }) {
     if (vramBytes <= 0) return const [-1, 24, 12];
-    // Kept free: Windows' own use of the card and the context.
-    const reserve = 1100 * 1024 * 1024;
-    final room = vramBytes - reserve;
+    final room = vramBytes - cardReserve;
     if (room >= neededBytes) return [-1, layers * 3 ~/ 4, layers ~/ 2];
     // What is left for the layers once the rest (the eyes) is placed.
     final weights = weightBytes ?? neededBytes;
@@ -187,7 +203,7 @@ class LocalLlmClient implements LlmClient {
 
   Future<LlamaEngine> _loadModel() async {
     final file = await _models.path(model, model.files.first);
-    if (gpu && !await CrashGuard.isOff(gpuStep)) {
+    if (gpu && !gameMode.value && !await CrashGuard.isOff(gpuStep)) {
       // A GPU driver can take the whole app down instead of throwing: the
       // step is guarded, so a crash makes the next start use the CPU.
       final size = await File(file).length();
@@ -200,6 +216,8 @@ class LocalLlmClient implements LlmClient {
             await File(await _models.path(eyes, eyes.files.first)).length() +
             512 * 1024 * 1024;
       }
+      eyesLeftOff = eyesCrowdOut(size, eyesBytes, vramBytes);
+      if (eyesLeftOff) eyesBytes = 0;
       for (final layers in gpuLayerPlan(
         size + eyesBytes,
         vramBytes,
@@ -242,8 +260,13 @@ class LocalLlmClient implements LlmClient {
           _gpuLoaded = layers < 0;
           device = layers < 0
               ? 'scheda video'
-              : 'scheda video ($layers livelli) e processore';
-          status = '${model.title} su $device';
+              : 'scheda video ($layers livelli su $count) e processore'
+                    '${layers < count * 3 ~/ 4 ? ': lento, il cervello non '
+                              'sta nella scheda, meglio uno più piccolo' : ''}';
+          status =
+              '${model.title} su $device'
+              '${eyesLeftOff ? ' (vista spenta per lasciare la scheda al '
+                        'cervello)' : ''}';
           AuraLog.write('cervello: $status');
           return engine;
         } catch (e) {
@@ -374,16 +397,17 @@ class LocalLlmClient implements LlmClient {
       if (context.isNotEmpty) context,
       if (request.notes.isNotEmpty) request.notes,
     ].join('; ');
+    final turns = recentForLocal(request.turns);
     final messages = <LlamaChatMessage>[
       LlamaChatMessage.fromText(role: LlamaChatRole.system, text: system),
-      for (final (i, t) in request.turns.indexed)
+      for (final (i, t) in turns.indexed)
         LlamaChatMessage.fromText(
           role: t.role == TurnRole.user
               ? LlamaChatRole.user
               : LlamaChatRole.assistant,
           // Small models ignore facts far up in the system prompt: repeat
           // them right under the question being answered.
-          text: i == request.turns.length - 1 && t.role == TurnRole.user
+          text: i == turns.length - 1 && t.role == TurnRole.user
               ? '${t.text}\n\n(Note per rispondere: '
                     '${[if (notes.isNotEmpty) notes, _answerRule].join('; ')}.)'
               : t.text,
@@ -593,6 +617,16 @@ const _answerRule =
 /// Words that call for each action. On the processor every tool described
 /// costs seconds of reading, so only the ones the sentence hints at go in.
 const _toolHints = <String, List<String>>{
+  'luminosita': ['luminosit', 'luce dello schermo', 'schermo più'],
+  'blocca_pc': ['blocca', 'blocco'],
+  'modalita_gioco': ['gioco', 'giocare', 'gaming', 'gioca'],
+  'promemoria_da_schermo': [
+    'questa mail',
+    'questa pagina',
+    'questo documento',
+    'questa cosa',
+    'ricordami',
+  ],
   'apri_app': ['apri', 'avvia', 'lancia', 'programma', 'app'],
   'apri_sito': ['sito', 'pagina', 'apri', 'www', '.com', '.it', 'youtube'],
   'naviga': [
@@ -637,10 +671,32 @@ const _toolHints = <String, List<String>>{
   'trova_buco': ['buco', 'libero', 'tempo libero', 'quando posso'],
   'pianifica_giornata': ['organizz', 'pianific', 'piano della giornata'],
   'riassunto_gruppi': ['gruppo', 'gruppi', 'chat di gruppo'],
-  'trova_file_per_contenuto': ['trova il file', 'trova il documento', 'dove parlavo', 'file dove'],
+  'trova_file_per_contenuto': [
+    'trova il file',
+    'trova il documento',
+    'dove parlavo',
+    'file dove',
+  ],
   'foto_scontrino': ['scontrino', 'fotograf', 'foto', 'bolletta'],
-  'documento': ['document', 'dett', 'scrivi una lettera', 'verbale', 'salva il'],
+  'documento': [
+    'document',
+    'dett',
+    'scrivi una lettera',
+    'verbale',
+    'salva il',
+  ],
   'traffico': ['traffico', 'quanto ci metto', 'coda', 'in macchina'],
+  'come_funziona_aura': [
+    'dove salv',
+    'dove trovo',
+    'come si fa',
+    'funzion',
+    'impostazion',
+  ],
+  'apri_cartella_aura': ['cartella', 'export', 'log'],
+  'nuova_conversazione': ['svuota', 'nuova conversazione', 'ricominci'],
+  'azzera_memoria': ['azzera', 'reset', 'cancella tutto', 'da zero'],
+  'apri_percorso': ['google maps', 'waze', 'percorso', 'portami', 'navigat'],
   'trova_telefono': ['telefono', 'cellulare', 'squill'],
   'cerca_ricordi': [
     'cosa mi ha detto',
@@ -654,8 +710,35 @@ const _toolHints = <String, List<String>>{
   'diario': ['diario', 'giornata', 'oggi è stata'],
   'notiziario': ['notiziario', 'notizie', 'aggiornami', 'cosa succede'],
   'timer': ['timer', 'minut', 'secondi', 'conto alla rovescia'],
+  'sveglia': ['sveglia', 'svegliami'],
   'promemoria': ['ricordami', 'promemoria', 'sveglia', 'svegliami', 'avvisami'],
-  'elenca_promemoria': ['promemoria', 'sveglie', 'timer'],
+  'elenca_promemoria': ['promemoria', 'sveglie', 'timer', 'ricordar'],
+  'modifica_promemoria': [
+    'promemoria',
+    'nota',
+    'aggiungi',
+    'sposta',
+    'cambia',
+    'timer',
+    'sveglia',
+  ],
+  'conversazione_libera': [
+    'parliamo',
+    'chiacchier',
+    'compagnia',
+    'conversazione libera',
+  ],
+  'allenamento_colloquio': ['colloquio', 'intervista', 'selezion'],
+  'backup_memoria': ['backup', 'copia di sicurezza'],
+  'cancella_promemoria': ['cancella', 'togli', 'elimina', 'annulla'],
+  'briefing': [
+    'briefing',
+    'buongiorno',
+    'cosa mi aspetta',
+    'riepilogo',
+    'impegn',
+    'agenda',
+  ],
   'ricorda': ['ricorda', 'memorizza', 'tieni a mente', 'mi chiamo'],
   'cerca_file': ['file', 'document', 'cartella', 'trova', 'cerca', 'foto'],
   'apri_file': ['file', 'document', 'apri', 'foto'],
@@ -1070,4 +1153,30 @@ Future<int?> ggufBlockCount(String path) async {
   } finally {
     await f.close();
   }
+}
+
+/// The turns a local model sees: the last three exchanges, without
+/// repeated answers. Small models copy what they read above the question:
+/// with ten "ho impostato il timer di 12 minuti" in view, they said it
+/// again to anything. Fewer turns also mean a faster first word.
+List<Turn> recentForLocal(List<Turn> turns, {int keep = 6}) {
+  final last = turns.length > keep ? turns.sublist(turns.length - keep) : turns;
+  final seen = <String>{};
+  final out = <Turn>[];
+  var dropQuestion = false;
+  for (final t in last.reversed) {
+    if (t.role == TurnRole.user && dropQuestion) {
+      dropQuestion = false;
+      continue;
+    }
+    dropQuestion = false;
+    final k = t.text.trim().toLowerCase();
+    // An answer already given later on is dropped with its question.
+    if (t.role == TurnRole.aura && !seen.add(k)) {
+      dropQuestion = true;
+      continue;
+    }
+    out.add(t);
+  }
+  return out.reversed.toList();
 }

@@ -140,6 +140,14 @@ void main() {
       weightBytes: (2.7 * gb).round(),
     );
     expect(withEyes.first, inInclusiveRange(16, 22));
+    // ...so on a 4 GB card the eyes give way and the 4B goes all on it.
+    final eyes = (1.2 * gb).round(), four = (2.74 * gb).round();
+    expect(LocalLlmClient.eyesCrowdOut(four, eyes, 4 * gb), isTrue);
+    expect(LocalLlmClient.eyesCrowdOut(four, eyes, 8 * gb), isFalse);
+    expect(
+      LocalLlmClient.eyesCrowdOut((5.6 * gb).round(), eyes, 4 * gb),
+      isFalse,
+    );
 
     // Never the whole processor, on any PC.
     for (final cores in [4, 6, 8, 16, 32]) {

@@ -1,3 +1,8 @@
+import 'chat_panel.dart';
+import 'prism/command_palette.dart';
+import 'prism/more_panels.dart';
+import 'command_history.dart';
+import 'prism/glass.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -8,6 +13,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'prism/aura_stage.dart';
 import 'prism/home_widgets.dart';
+import 'game_mode.dart';
+import 'prism/aura_mood.dart';
+import 'prism/coach_dialog.dart';
+import 'prism/free_talk_pill.dart';
+import 'prism/guided_tour.dart';
+import 'prism/live_wallpaper.dart';
 import 'prism/look_palette.dart';
 import 'prism/panels.dart';
 import 'prism/widgets_page.dart';
@@ -24,7 +35,8 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage>
+    with SingleTickerProviderStateMixin {
   late final List<AuraWidgetSpec> _specs = builtInWidgets(
     desktop: widget.services.dashboard.pc != null,
   );
@@ -32,6 +44,53 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _loadWidgets() async {
     _layout.value = await WidgetLayout.load(widget.services.memory, _specs);
+  }
+
+  /// Right click on a panel: a small glass menu with "Aggiorna".
+  Future<void> _panelMenu(
+    BuildContext context,
+    AuraWidgetSpec w,
+    Offset at,
+    LookPalette p,
+  ) async {
+    final size = MediaQuery.sizeOf(context);
+    final left = at.dx.clamp(8.0, size.width - 208);
+    final top = at.dy.clamp(8.0, size.height - 64);
+    final go = await showGeneralDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Chiudi',
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 120),
+      pageBuilder: (ctx, _, _) => BackdropGroup(
+        child: Stack(
+          children: [
+            Positioned(
+              left: left,
+              top: top,
+              width: 200,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Glass(
+                  key: const Key('panel-menu'),
+                  palette: p,
+                  radius: 14,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: ListTile(
+                    key: const Key('panel-refresh'),
+                    dense: true,
+                    leading: const Icon(Icons.refresh, size: 20),
+                    title: Text('Aggiorna ${w.title}'),
+                    onTap: () => Navigator.of(ctx).pop(true),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (go == true) await widget.services.dashboard.refresh(w.id);
   }
 
   /// A side column: the widgets from the top, those pinned to the bottom
@@ -43,9 +102,20 @@ class _HomePageState extends State<HomePage> {
           animation: widget.services.dashboard,
           builder: (context, _) {
             final shown = layout.shown(_specs, side);
-            Widget one(AuraWidgetSpec w) => KeyedSubtree(
-              key: Key('home-widget-${w.id}'),
-              child: w.build(context, widget.services.dashboard, p),
+            Widget one(AuraWidgetSpec w) => MouseRegion(
+              cursor: w.open == null
+                  ? MouseCursor.defer
+                  : SystemMouseCursors.click,
+              child: GestureDetector(
+                key: Key('home-widget-${w.id}'),
+                behavior: HitTestBehavior.deferToChild,
+                onTap: w.open == null
+                    ? null
+                    : () => w.open!(context, widget.services.dashboard, p),
+                onSecondaryTapUp: (d) =>
+                    _panelMenu(context, w, d.globalPosition, p),
+                child: w.build(context, widget.services.dashboard, p),
+              ),
             );
             final top = [
               for (final w in shown)
@@ -102,8 +172,18 @@ class _HomePageState extends State<HomePage> {
                     width: cardW,
                     child: Padding(
                       padding: const EdgeInsets.only(right: 12),
-                      child: PanelFit(
-                        child: w.build(context, widget.services.dashboard, p),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.deferToChild,
+                        onTap: w.open == null
+                            ? null
+                            : () => w.open!(
+                                context,
+                                widget.services.dashboard,
+                                p,
+                              ),
+                        child: PanelFit(
+                          child: w.build(context, widget.services.dashboard, p),
+                        ),
                       ),
                     ),
                   ),
@@ -139,6 +219,13 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _loadWidgets();
+    unawaited(_startMood());
+    _tourTimer = Timer(
+      const Duration(seconds: 4),
+      () => unawaited(_maybeTour()),
+    );
+    unawaited(_startWallpaper());
+    widget.services.dashboard.ask = _ask;
     unawaited(_loadChat());
     _subs
       ..add(
@@ -157,15 +244,29 @@ class _HomePageState extends State<HomePage> {
           setState(() {
             _log
               ..add(
-                AuraOutput('› (dal telefono) ${qa.$1}', OutputChannel.silent),
+                stamped(
+                  AuraOutput('› (dal telefono) ${qa.$1}', OutputChannel.silent),
+                ),
               )
-              ..add(AuraOutput(qa.$2, OutputChannel.silent));
+              ..add(stamped(AuraOutput(qa.$2, OutputChannel.silent)));
           });
           _chatChanged();
           _followChat();
         }),
       )
       ..add(_brain.guestChanges.listen((_) => setState(() {})))
+      // "Nuova conversazione" (button, voice or after a full reset).
+      ..add(
+        _brain.conversationResets.listen((_) {
+          _clearChat();
+          // After a full reset the memory is empty: the tour again.
+          _tourTimer?.cancel();
+          _tourTimer = Timer(
+            const Duration(seconds: 2),
+            () => unawaited(_maybeTour()),
+          );
+        }),
+      )
       ..add(
         _brain.outputs.listen((o) {
           // Urgent things for the wrist only: a guest may see the screen.
@@ -182,9 +283,10 @@ class _HomePageState extends State<HomePage> {
         // What was heard by voice shows up in the chat like typed text.
         ..add(
           voice.heard.listen((t) {
+            unawaited(_history.add(t));
             setState(() {
               _newTurn = true;
-              _log.add(AuraOutput('› $t', OutputChannel.silent));
+              _log.add(stamped(AuraOutput('› $t', OutputChannel.silent)));
             });
             _chatChanged();
             _followChat();
@@ -196,6 +298,10 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _saveChat?.cancel();
+    _moodTimer?.cancel();
+    _tourTimer?.cancel();
+    _hueCtl.dispose();
+    gameMode.removeListener(_updateMood);
     _layout.dispose();
     for (final s in _subs) {
       s.cancel();
@@ -229,13 +335,40 @@ class _HomePageState extends State<HomePage> {
     final raw = await widget.services.memory.recall(_chatKey);
     if (raw == null || !mounted) return;
     try {
-      final old = [
-        for (final e in jsonDecode(raw) as List)
-          AuraOutput('$e', OutputChannel.silent),
-      ];
+      // Older saves are plain texts; newer ones also keep the time.
+      // A line saved without its time takes the one before it, so the
+      // order of the times stays the order of the chat.
+      DateTime? last;
+      final old = <AuraOutput>[];
+      for (final e in jsonDecode(raw) as List) {
+        if (e is! Map) {
+          old.add(AuraOutput('$e', OutputChannel.silent));
+          continue;
+        }
+        final at = DateTime.tryParse('${e['at']}') ?? last;
+        if (at != null) last = at;
+        final o = AuraOutput(
+          '${e['t']}',
+          OutputChannel.silent,
+          proactive: e['p'] == true,
+        );
+        old.add(at == null ? o : stamped(o, at: at));
+      }
       setState(() => _log.insertAll(0, old));
       _followChat();
     } catch (_) {}
+  }
+
+  /// "Svuota chat": the screen and the saved chat are emptied; what Aura
+  /// knows and the conversation's thread stay.
+  void _clearChat() {
+    if (!mounted) return;
+    setState(() {
+      _log.clear();
+      _partial = '';
+      _newTurn = true;
+    });
+    _chatChanged();
   }
 
   void _chatChanged() {
@@ -245,7 +378,14 @@ class _HomePageState extends State<HomePage> {
       unawaited(
         widget.services.memory.remember(
           _chatKey,
-          jsonEncode([for (final o in keep) o.text]),
+          jsonEncode([
+            for (final o in keep)
+              {
+                't': o.text,
+                'at': chatTime[o]?.toIso8601String(),
+                if (o.proactive) 'p': true,
+              },
+          ]),
         ),
       );
     });
@@ -258,9 +398,12 @@ class _HomePageState extends State<HomePage> {
         last != null &&
         !last.proactive &&
         !last.text.startsWith('› ')) {
-      _log[_log.length - 1] = AuraOutput('${last.text} ${o.text}', o.channel);
+      _log[_log.length - 1] = stamped(
+        AuraOutput('${last.text} ${o.text}', o.channel),
+        at: chatTime[last],
+      );
     } else {
-      _log.add(o);
+      _log.add(stamped(o));
     }
     if (!o.proactive) _newTurn = false;
     _chatChanged();
@@ -270,9 +413,19 @@ class _HomePageState extends State<HomePage> {
     final text = _input.text;
     _input.clear();
     _inputFocus.requestFocus(); // keep typing without clicking again
+    await _ask(text);
+  }
+
+  late final _history = CommandHistory(widget.services.brain.memory);
+
+  /// Asks Aura as if typed: the box, the history, the copied-text offer.
+  Future<void> _ask(String text) async {
     if (text.trim().isEmpty) return;
+    unawaited(_history.add(text));
     _newTurn = true;
-    setState(() => _log.add(AuraOutput('› $text', OutputChannel.silent)));
+    setState(
+      () => _log.add(stamped(AuraOutput('› $text', OutputChannel.silent))),
+    );
     _chatChanged();
     _followChat();
     await widget.services.voice?.endConversation();
@@ -281,6 +434,360 @@ class _HomePageState extends State<HomePage> {
     await _brain.handleUtterance(text);
     voiceTrace.mark('risposta completa');
   }
+
+  Future<void> _openWidgets(BuildContext context) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => WidgetsPage(
+        store: widget.services.memory,
+        specs: _specs,
+        layout: _layout,
+      ),
+    ),
+  );
+
+  Future<void> _openSettings(BuildContext context) {
+    final services = widget.services;
+    return Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsPage(
+          brain: _brain,
+          store: services.memory,
+          models: services.models,
+          onVoiceChanged: services.applyVoice,
+          wake: services.wake,
+          onLookChanged: services.setLook,
+          improver: services.improver,
+          adaptation: services.brain.adapt,
+          homeLink: services.homeLink,
+          idleReason: () => services.idleGate?.lastReason,
+          onConnectionsChanged: kIsWeb ? null : services.restartSources,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPrivacy(BuildContext context) async {
+    final services = widget.services;
+    // "Proteggi la memoria": fingerprint, face or PIN first.
+    if (!await AppLock.instance.guardMemory(services.memory)) return;
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            PrivacyPage(store: services.memory, brain: services.brain),
+      ),
+    );
+    await _brain.init();
+  }
+
+  // ---- Aura's mood --------------------------------------------------
+
+  static const _moodKey = 'mood:on';
+  bool _moodOn = true;
+  AuraMood _mood = AuraMood.normal;
+  Timer? _moodTimer;
+
+  Future<void> _startMood() async {
+    _moodOn = await widget.services.memory.recall(_moodKey) != 'false';
+    gameMode.addListener(_updateMood);
+    _moodTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => _updateMood(),
+    );
+    _updateMood();
+  }
+
+  void _updateMood() {
+    final d = widget.services.dashboard;
+    final now = DateTime.now();
+    final soon = d.alarms.any(
+      (a) =>
+          !a.timer && a.at.isAfter(now) && a.at.difference(now).inMinutes < 10,
+    );
+    final m = _moodOn
+        ? AuraMood.of(
+            now: now,
+            focus: d.focusUntil?.call() != null,
+            game: gameMode.value,
+            urgent: soon,
+            rain: RegExp(
+              r'pioggia|rovesc|temporal',
+            ).hasMatch(d.weatherText?.toLowerCase() ?? ''),
+          )
+        : AuraMood.normal;
+    if (m != _mood && mounted) setState(() => _mood = m);
+  }
+
+  // The core's colour glides to the mood's in a few seconds.
+  late final _hueCtl = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 3),
+  );
+  double? _hueFrom, _hueTo;
+
+  double _shownHue(double target) {
+    final to = _hueTo;
+    if (to == null) {
+      _hueFrom = _hueTo = target;
+      return target;
+    }
+    if (target != to) {
+      final now = _lerpHue(_hueFrom!, to, _hueCtl.value);
+      _hueFrom = now;
+      _hueTo = target;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _hueCtl.forward(from: 0),
+      );
+      return now;
+    }
+    return _lerpHue(_hueFrom!, to, _hueCtl.value);
+  }
+
+  static double _lerpHue(double a, double b, double t) {
+    var d = b - a;
+    if (d > 0.5) d -= 1;
+    if (d < -0.5) d += 1;
+    return ((a + d * Curves.easeInOut.transform(t)) % 1 + 1) % 1;
+  }
+
+  // ---- Guided tour after a full reset ----------------------------------
+
+  static const _tourKey = 'tour:done';
+  Timer? _tourTimer;
+  bool _touring = false;
+
+  Future<void> _maybeTour() async {
+    final mem = widget.services.memory;
+    if (_touring || !mounted) return;
+    if (await mem.recall(AuraBrain.meetKey) == null) return;
+    if (await mem.recall(_tourKey) != null) return;
+    await _tour();
+  }
+
+  Future<void> _tour() async {
+    if (_touring || !mounted) return;
+    _touring = true;
+    await openGuidedTour(
+      context,
+      _palette,
+      desktop: widget.services.dashboard.pc != null,
+    );
+    _touring = false;
+    await widget.services.memory.remember(_tourKey, 'true');
+  }
+
+  // ---- Aura on the desktop -------------------------------------------
+
+  LiveWallpaper? _wallpaper;
+
+  Future<void> _startWallpaper() async {
+    final s = widget.services;
+    if (s.dashboard.pc == null) return;
+    final w = _wallpaper = LiveWallpaper(
+      s.memory,
+      scene: () {
+        final d = s.dashboard;
+        final now = DateTime.now();
+        final next = d.agenda
+            .where((e) => !e.allDay && e.start.isAfter(now))
+            .firstOrNull;
+        String two(int v) => v.toString().padLeft(2, '0');
+        return WallpaperScene(
+          palette: _palette,
+          now: now,
+          mood: _moodOn ? _mood.label : '',
+          weather: d.weatherText?.split(RegExp(r'[.;]')).first.trim(),
+          next: next == null
+              ? null
+              : 'Prossimo: ${two(next.start.hour)}:${two(next.start.minute)} '
+                    '${next.title}',
+        );
+      },
+    );
+    if (!s.brain.tools.any((t) => t.name == 'sfondo_aura')) {
+      s.brain.tools.addAll(w.tools);
+    }
+    await w.start();
+  }
+
+  Future<void> _toggleMood() async {
+    _moodOn = !_moodOn;
+    await widget.services.memory.remember(_moodKey, '$_moodOn');
+    _updateMood();
+    if (mounted) setState(() {});
+  }
+
+  /// The look in use, for what opens from a shortcut.
+  LookPalette _palette = LookPalette.of(AuraLook.prism, 0);
+
+  /// Everything the palette can run: the panels, the pages, the chat, and
+  /// common requests Aura carries out with her own tools.
+  List<PaletteEntry> _paletteEntries(BuildContext context) {
+    final services = widget.services;
+    final d = services.dashboard;
+    final p = _palette;
+    void ask(String t) => unawaited(_ask(t));
+    PaletteEntry say(String t, IconData i, String k) => PaletteEntry(
+      title: t,
+      icon: i,
+      keywords: k,
+      group: 'Chiedi',
+      run: () => ask(t),
+    );
+    return [
+      for (final w in _specs)
+        if (w.open != null)
+          PaletteEntry(
+            title: w.title,
+            subtitle: w.description,
+            icon: w.icon,
+            group: 'Pannelli',
+            run: () => unawaited(w.open!(context, d, p)),
+          ),
+      ...morePanels(context, d, p),
+      PaletteEntry(
+        title: 'Impostazioni',
+        icon: Icons.tune,
+        keywords: 'voce cervello aspetto collegamenti',
+        group: 'Pagine',
+        run: () => unawaited(_openSettings(context)),
+      ),
+      PaletteEntry(
+        title: 'Widget della home',
+        icon: Icons.dashboard_customize_outlined,
+        keywords: 'pannelli ordina',
+        group: 'Pagine',
+        run: () => unawaited(_openWidgets(context)),
+      ),
+      PaletteEntry(
+        title: 'I miei dati',
+        icon: Icons.shield_outlined,
+        keywords: 'privacy memoria esporta reset',
+        group: 'Pagine',
+        run: () => unawaited(_openPrivacy(context)),
+      ),
+      PaletteEntry(
+        title: 'Apri la chat',
+        icon: Icons.open_in_full,
+        keywords: 'conversazione messaggi',
+        group: 'Chat',
+        run: () => unawaited(
+          openChatPanel(
+            context,
+            log: List.of(_log),
+            palette: p,
+            onClear: _clearChat,
+            onNew: _brain.newConversation,
+          ),
+        ),
+      ),
+      PaletteEntry(
+        title: 'Nuova conversazione',
+        icon: Icons.add_comment_outlined,
+        group: 'Chat',
+        run: _brain.newConversation,
+      ),
+      PaletteEntry(
+        title: 'Svuota la chat',
+        icon: Icons.delete_sweep_outlined,
+        group: 'Chat',
+        run: _clearChat,
+      ),
+      PaletteEntry(
+        title: 'Allenamento colloquio',
+        subtitle: 'Faccio io il selezionatore e commento le risposte',
+        icon: Icons.work_outline,
+        keywords: 'colloquio lavoro intervista prova selezione coach',
+        group: 'Voce',
+        run: () async {
+          final s = await askCoachSetup(context);
+          if (s == null) return;
+          await _brain.startCoach(s.$1, kind: s.$2, questions: s.$3);
+          await _brain.coachFirstQuestion();
+          await services.voice?.startFreeTalk();
+        },
+      ),
+      if (services.voice case final v?)
+        PaletteEntry(
+          title: v.freeTalk
+              ? 'Chiudi la chiacchierata'
+              : 'Conversazione libera',
+          subtitle: v.freeTalk ? '' : 'Parliamo senza dire "Aura" ogni volta',
+          icon: Icons.forum_outlined,
+          keywords: 'parliamo chiacchiera compagnia conversazione libera',
+          group: 'Voce',
+          run: () =>
+              unawaited(v.freeTalk ? v.endFreeTalk() : v.startFreeTalk()),
+        ),
+      if (services.voice != null)
+        PaletteEntry(
+          title: services.micMuted.value
+              ? 'Riattiva il microfono'
+              : 'Muta il microfono',
+          icon: Icons.mic_off,
+          keywords: 'silenzio ascolto',
+          group: 'Voce',
+          run: () => services.setMicMuted(!services.micMuted.value),
+        ),
+      PaletteEntry(
+        title: 'Tour guidato di Aura',
+        subtitle: 'Cosa so fare, in un minuto',
+        icon: Icons.tour_outlined,
+        keywords: 'aiuto guida tour cosa sai fare istruzioni',
+        group: 'Aiuto',
+        run: () => unawaited(_tour()),
+      ),
+      if (_wallpaper case final w?)
+        PaletteEntry(
+          title: w.on.value
+              ? 'Sfondo di Aura: spegni'
+              : 'Sfondo di Aura sul desktop',
+          subtitle: w.on.value
+              ? 'Torna il tuo sfondo di prima'
+              : 'Il nucleo, il giorno, il meteo e il prossimo impegno, '
+                    "aggiornati ogni quarto d'ora",
+          icon: Icons.wallpaper,
+          keywords: 'sfondo desktop wallpaper schermo',
+          group: 'Aspetto',
+          run: () => unawaited(w.setOn(!w.on.value)),
+        ),
+      PaletteEntry(
+        title: _moodOn ? 'Umore di Aura: spegni' : 'Umore di Aura: accendi',
+        subtitle: _moodOn
+            ? 'Ora: ${_mood.label}. Il colore segue quello che succede'
+            : 'Il colore resta quello scelto da te',
+        icon: Icons.palette_outlined,
+        keywords: 'colore orb umore mood aspetto',
+        group: 'Aspetto',
+        run: () => unawaited(_toggleMood()),
+      ),
+      if (hasAuraFolder)
+        PaletteEntry(
+          title: 'Cartella di Aura (esportazioni e log)',
+          icon: Icons.folder_open,
+          group: 'Pagine',
+          run: () => unawaited(openAuraFolder()),
+        ),
+      say('Cosa c\'è sul mio schermo?', Icons.screen_search_desktop, 'leggi'),
+      say('Riassumi la pagina aperta nel browser', Icons.article, 'web'),
+      say('Le notizie di oggi', Icons.newspaper, 'giornale titoli'),
+      say('Come sta il PC?', Icons.memory, 'temperatura stato'),
+      say('Concentrazione per 25 minuti', Icons.center_focus_strong, 'focus'),
+      say('Riordina la cartella Download', Icons.cleaning_services, 'pulizia'),
+      say('Blocca il PC', Icons.lock_outline, 'schermo'),
+      say('Cosa ho copiato di recente?', Icons.content_paste, 'appunti'),
+      say('Come funzioni?', Icons.help_outline, 'aiuto funzioni'),
+    ];
+  }
+
+  void _openPalette(BuildContext context) => unawaited(
+    showCommandPalette(
+      context,
+      palette: _palette,
+      entries: _paletteEntries(context),
+      onAsk: (t) => unawaited(_ask(t)),
+    ),
+  );
 
   /// Esc, or the stop button: Aura stops talking at once.
   Future<void> _hush() async {
@@ -293,8 +800,20 @@ class _HomePageState extends State<HomePage> {
     bindings: {
       const SingleActivator(LogicalKeyboardKey.escape): () =>
           unawaited(_hush()),
+      const SingleActivator(LogicalKeyboardKey.space, control: true): () =>
+          _openPalette(context),
     },
-    child: _build(context),
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedBuilder(
+          animation: _hueCtl,
+          builder: (context, _) => _build(context),
+        ),
+        if (widget.services.voice case final v?)
+          FreeTalkPill(voice: v, palette: _palette),
+      ],
+    ),
   );
 
   Widget _build(BuildContext context) {
@@ -302,7 +821,9 @@ class _HomePageState extends State<HomePage> {
     return ValueListenableBuilder<(AuraLook, double)>(
       valueListenable: services.look,
       builder: (context, look, _) {
+        look = (look.$1, _shownHue(_mood.hueFor(look.$1, look.$2)));
         final palette = LookPalette.of(look.$1, look.$2);
+        _palette = palette;
         return LayoutBuilder(
           builder: (context, box) {
             // Dashboard with side panels on a wide window; core and chat
@@ -310,40 +831,55 @@ class _HomePageState extends State<HomePage> {
             final wide = box.maxWidth >= 1100 && box.maxHeight >= 620;
             return Scaffold(
               backgroundColor: const Color(0xFF03040A),
-              body: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Screen readers hear what Aura is doing.
-                  Semantics(
-                    label: 'Aura',
-                    value: switch (_phase) {
-                      AuraPhase.listening => 'ti ascolta',
-                      AuraPhase.thinking => 'sta pensando',
-                      AuraPhase.speaking => 'sta parlando',
-                      _ => 'a riposo',
-                    },
-                    liveRegion: true,
-                    child: AuraStage(
-                    look: look.$1,
-                    hue: look.$2,
-                    phase: _phase,
-                    core: (size) => wide
-                        ? (
-                            center: Offset(size.width / 2, size.height * 0.40),
-                            scale: _min(size.height * 0.92, size.width * 0.5),
-                          )
-                        : (
-                            center: Offset(size.width / 2, size.height * 0.27),
-                            scale: _min(size.height * 0.62, size.width * 0.95),
-                          ),
-                  ),
-                  ),
-                  SafeArea(
-                    child: wide
-                        ? _wideLayout(context, box, palette, look.$1)
-                        : _narrowLayout(context, palette, look.$1),
-                  ),
-                ],
+              // One shared backdrop pass for every glass panel.
+              body: BackdropGroup(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Screen readers hear what Aura is doing.
+                    Semantics(
+                      label: 'Aura',
+                      value: switch (_phase) {
+                        AuraPhase.listening => 'ti ascolta',
+                        AuraPhase.thinking => 'sta pensando',
+                        AuraPhase.speaking => 'sta parlando',
+                        _ => 'a riposo',
+                      },
+                      liveRegion: true,
+                      child: AuraStage(
+                        look: look.$1,
+                        hue: look.$2,
+                        phase: _phase,
+                        core: (size) => wide
+                            ? (
+                                center: Offset(
+                                  size.width / 2,
+                                  size.height * 0.40,
+                                ),
+                                scale: _min(
+                                  size.height * 0.92,
+                                  size.width * 0.5,
+                                ),
+                              )
+                            : (
+                                center: Offset(
+                                  size.width / 2,
+                                  size.height * 0.27,
+                                ),
+                                scale: _min(
+                                  size.height * 0.62,
+                                  size.width * 0.95,
+                                ),
+                              ),
+                      ),
+                    ),
+                    SafeArea(
+                      child: wide
+                          ? _wideLayout(context, box, palette, look.$1)
+                          : _narrowLayout(context, palette, look.$1),
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -486,56 +1022,19 @@ class _HomePageState extends State<HomePage> {
         IconButton(
           key: const Key('widgets'),
           tooltip: 'Widget',
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => WidgetsPage(
-                store: services.memory,
-                specs: _specs,
-                layout: _layout,
-              ),
-            ),
-          ),
+          onPressed: () => _openWidgets(context),
           icon: const Icon(Icons.dashboard_customize_outlined),
         ),
         IconButton(
           key: const Key('settings'),
           tooltip: 'Impostazioni',
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => SettingsPage(
-                brain: _brain,
-                store: services.memory,
-                models: services.models,
-                onVoiceChanged: services.applyVoice,
-                wake: services.wake,
-                onLookChanged: services.setLook,
-                improver: services.improver,
-                adaptation: services.brain.adapt,
-                homeLink: services.homeLink,
-                idleReason: () => services.idleGate?.lastReason,
-                onConnectionsChanged: kIsWeb ? null : services.restartSources,
-              ),
-            ),
-          ),
+          onPressed: () => _openSettings(context),
           icon: const Icon(Icons.tune),
         ),
         IconButton(
           key: const Key('privacy'),
           tooltip: 'I miei dati',
-          onPressed: () async {
-            // "Proteggi la memoria": fingerprint, face or PIN first.
-            if (!await AppLock.instance.guardMemory(services.memory)) return;
-            if (!context.mounted) return;
-            await Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => PrivacyPage(
-                  store: services.memory,
-                  brain: services.brain,
-                ),
-              ),
-            );
-            await _brain.init();
-          },
+          onPressed: () => _openPrivacy(context),
           icon: const Icon(Icons.shield_outlined),
         ),
         const SizedBox(width: 8),
@@ -580,64 +1079,64 @@ class _HomePageState extends State<HomePage> {
             blendMode: BlendMode.dstIn,
             child: _HoverScrollbar(
               controller: _scroll,
-              child: ListView.builder(
-                controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
-                itemCount: _log.length,
-                itemBuilder: (_, i) {
-                  final o = _log[i];
-                  final mine = o.text.startsWith('› ');
-                  return Align(
-                    alignment: mine
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 600),
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 5),
-                        padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
-                        decoration: BoxDecoration(
-                          color: mine
-                              ? Colors.white.withValues(alpha: 0.07)
-                              : palette.panel,
-                          border: Border.all(
-                            color: mine
-                                ? Colors.white.withValues(alpha: 0.12)
-                                : palette.edge,
-                          ),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (!mine && o.proactive)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: Text(
-                                  'DI MIA INIZIATIVA',
-                                  style: TextStyle(
-                                    color: palette.a,
-                                    fontSize: 10,
-                                    letterSpacing: 2.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            Text(
-                              mine ? o.text.substring(2) : o.text,
-                              style: const TextStyle(height: 1.4, fontSize: 15),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
+              child: SelectionArea(
+                child: ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
+                  itemCount: _log.length,
+                  itemBuilder: (_, i) =>
+                      ChatBubble(output: _log[i], palette: palette),
+                ),
               ),
             ),
           ),
         ),
+        if (widget.services.features?.copiedOffer case final offer?)
+          ValueListenableBuilder(
+            valueListenable: offer,
+            builder: (_, text, _) => text == null
+                ? const SizedBox.shrink()
+                : Padding(
+                    key: const Key('copied-offer'),
+                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Icon(Icons.content_paste, size: 16),
+                        const Text(
+                          'Hai copiato un testo lungo:',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                        ActionChip(
+                          key: const Key('copied-summary'),
+                          label: const Text('Riassumilo'),
+                          onPressed: () {
+                            offer.value = null;
+                            _ask('Riassumi il testo copiato');
+                          },
+                        ),
+                        ActionChip(
+                          key: const Key('copied-translate'),
+                          label: const Text('Traducilo'),
+                          onPressed: () {
+                            offer.value = null;
+                            _ask(
+                              'Traduci il testo copiato (in italiano, o in '
+                              'inglese se è già in italiano)',
+                            );
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Lascia stare',
+                          iconSize: 16,
+                          icon: const Icon(Icons.close),
+                          onPressed: () => offer.value = null,
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
           child: Row(
@@ -666,6 +1165,35 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
+              ),
+              IconButton(
+                key: const Key('history-open'),
+                tooltip: 'Richieste recenti',
+                icon: const Icon(Icons.history),
+                onPressed: () => showCommandHistory(
+                  context,
+                  history: _history,
+                  palette: palette,
+                  onPick: _ask,
+                ),
+              ),
+              IconButton(
+                key: const Key('chat-open'),
+                tooltip: 'Apri la chat',
+                onPressed: () => openChatPanel(
+                  context,
+                  log: List.of(_log),
+                  palette: palette,
+                  onClear: _clearChat,
+                  onNew: _brain.newConversation,
+                ),
+                icon: const Icon(Icons.open_in_full),
+              ),
+              IconButton(
+                key: const Key('chat-new'),
+                tooltip: 'Nuova conversazione',
+                onPressed: _brain.newConversation,
+                icon: const Icon(Icons.add_comment_outlined),
               ),
               if (services.voice != null)
                 IconButton(

@@ -34,8 +34,18 @@ void main() {
         200,
       );
     });
-    final tool = Traffic(client: client).tools.single;
-    expect(await tool.run({'a': 'Bergamo'}), contains('chiave gratuita'));
+    final opened = <Uri>[];
+    final traffic = Traffic(
+      client: client,
+      open: (u) async {
+        opened.add(u);
+        return true;
+      },
+    );
+    final tool = traffic.tools.first;
+    expect(await tool.run({'a': 'Bergamo'}), contains('Google Maps'));
+    expect(opened.single.host, 'www.google.com');
+    expect(opened.single.queryParameters['destination'], '45.0,9.0');
     Connections.override = {
       'traffico': {'key': 'k'},
     };
@@ -43,5 +53,14 @@ void main() {
       await tool.run({'da': 'Milano', 'a': 'Bergamo'}),
       '15 minuti per 12 km, traffico scorrevole.',
     );
+    final route = traffic.tools.last;
+    expect(await route.run({'a': 'Bergamo', 'app': 'waze'}), contains('Waze'));
+    expect(opened.last.toString(), contains('waze.com/ul?ll=45.0%2C9.0'));
+  });
+
+  test('a TomTom key is spotted in copied text', () {
+    const k = 'Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z';
+    expect(Traffic.keyPattern.firstMatch('chiave: $k ')?.group(0), k);
+    expect(Traffic.keyPattern.hasMatch('${k}x'), isFalse);
   });
 }

@@ -14,6 +14,8 @@ void main() {
     tester.view.physicalSize = const Size(1600, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    SettingsSection.openAll = true;
+    addTearDown(() => SettingsSection.openAll = false);
     final store = InMemoryStore();
     final imp = SelfImprover(store: store, gate: _Busy(), jobs: const []);
     await store.remember(SelfImprover.statsKey, '{"Risposte riviste":7}');
@@ -37,11 +39,13 @@ void main() {
     expect(sw, findsOneWidget);
     expect(find.textContaining('Ora in pausa: stai usando il PC'), findsOne);
     expect(find.textContaining('Risposte riviste: 7'), findsOne);
-    await tester.ensureVisible(sw);
+    await Scrollable.ensureVisible(tester.element(sw), alignment: 0.5);
     await tester.tap(sw);
     await tester.pumpAndSettle();
     expect(await imp.enabled, isFalse);
     expect(find.textContaining('Spento'), findsOne);
+    await Scrollable.ensureVisible(tester.element(sw), alignment: 0.5);
+    await tester.pumpAndSettle();
     await tester.tap(sw);
     await tester.pumpAndSettle();
     expect(await imp.enabled, isTrue);

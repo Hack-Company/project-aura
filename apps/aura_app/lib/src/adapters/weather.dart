@@ -224,6 +224,35 @@ class Weather {
     return 'meteo non disponibile ora ($why)';
   }
 
+  /// The forecast panel's data: now, the next 24 hours, the next 7 days
+  /// (Open-Meteo, free, no key). Null without a town or network.
+  Future<WeatherOutlook?> outlook() async {
+    final c = await Connections.read(name);
+    if (c == null) return null;
+    final r = await _http
+        .get(
+          Uri.https('api.open-meteo.com', '/v1/forecast', {
+            'latitude': double.parse(c['lat']!).toStringAsFixed(3),
+            'longitude': double.parse(c['lon']!).toStringAsFixed(3),
+            'current':
+                'temperature_2m,apparent_temperature,relative_humidity_2m,'
+                'wind_speed_10m,weather_code,is_day',
+            'hourly': 'temperature_2m,weather_code,precipitation_probability',
+            'daily':
+                'weather_code,temperature_2m_max,temperature_2m_min,'
+                'precipitation_probability_max,sunrise,sunset',
+            'forecast_days': '7',
+            'timezone': 'auto',
+          }),
+          headers: _agent,
+        )
+        .timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) {
+      throw HttpException('Open-Meteo: errore ${r.statusCode}');
+    }
+    return WeatherOutlook.parse(c['citta']!, jsonDecode(r.body) as Map);
+  }
+
   /// "Fuori piove: prendi l'ombrello." when today's forecast has rain,
   /// snow or storms; null otherwise (nothing that changes plans).
   Future<String?> planNote() async {
@@ -323,16 +352,28 @@ class Weather {
     FunctionTool(
       name: 'meteo',
       description:
-          'Meteo di oggi nella città dell\'utente, o in un\'altra città '
-          'se indicata.',
+          'Meteo di oggi (o di domani, con "quando") nella città '
+          'dell\'utente, o in un\'altra città se indicata.',
       inputSchema: const {
         'type': 'object',
         'properties': {
           'citta': {'type': 'string'},
+          'quando': {
+            'type': 'string',
+            'enum': ['oggi', 'domani'],
+          },
         },
       },
       run: (i) async {
         try {
+          if (i['quando'] == 'domani' && i['citta'] == null) {
+            final o = await outlook();
+            final d = o != null && o.days.length > 1 ? o.days[1] : null;
+            if (d == null) return 'meteo di domani non disponibile';
+            return 'domani a ${o!.town}: ${Weather.wmo(d.code)}, '
+                'minima ${d.min.round()} e massima ${d.max.round()} gradi'
+                '${d.rain >= 30 ? ', pioggia al ${d.rain}%' : ''}';
+          }
           return await forecast(town: i['citta'] as String?);
         } catch (e) {
           return 'meteo non disponibile ora';
@@ -340,4 +381,91 @@ class Weather {
       },
     ),
   ];
+}
+
+/// One hour of the forecast.
+typedef HourCast = ({DateTime at, double temp, int code, int rain});
+
+/// One day of the forecast.
+typedef DayCast = ({
+  DateTime day,
+  double min,
+  double max,
+  int code,
+  int rain,
+  DateTime? sunrise,
+  DateTime? sunset,
+});
+
+/// Now, the next 24 hours and the week, for the forecast panel.
+class WeatherOutlook {
+  const WeatherOutlook({
+    required this.town,
+    required this.temp,
+    required this.feels,
+    required this.humidity,
+    required this.wind,
+    required this.code,
+    required this.day,
+    required this.hours,
+    required this.days,
+  });
+
+  final String town;
+  final double temp, feels, wind;
+  final int humidity, code;
+
+  /// Daylight now.
+  final bool day;
+  final List<HourCast> hours;
+  final List<DayCast> days;
+
+  String get condition => Weather.wmo(code);
+
+  static WeatherOutlook parse(String town, Map json, {DateTime? now}) {
+    final cur = json['current'] as Map? ?? const {};
+    final h = json['hourly'] as Map? ?? const {};
+    final d = json['daily'] as Map? ?? const {};
+    double n(Object? v) => (v as num?)?.toDouble() ?? 0;
+    int i(Object? v) => (v as num?)?.toInt() ?? 0;
+    List<Object?> l(Map m, String k) => m[k] as List? ?? const [];
+    final from = (now ?? DateTime.now()).subtract(const Duration(hours: 1));
+    final times = l(h, 'time');
+    final hours = <HourCast>[
+      for (var k = 0; k < times.length; k++)
+        if (DateTime.tryParse('${times[k]}') case final at?
+            when at.isAfter(from))
+          (
+            at: at,
+            temp: n(l(h, 'temperature_2m').elementAtOrNull(k)),
+            code: i(l(h, 'weather_code').elementAtOrNull(k)),
+            rain: i(l(h, 'precipitation_probability').elementAtOrNull(k)),
+          ),
+    ].take(24).toList();
+    final dayTimes = l(d, 'time');
+    final days = <DayCast>[
+      for (var k = 0; k < dayTimes.length; k++)
+        if (DateTime.tryParse('${dayTimes[k]}') case final day?)
+          (
+            day: day,
+            min: n(l(d, 'temperature_2m_min').elementAtOrNull(k)),
+            max: n(l(d, 'temperature_2m_max').elementAtOrNull(k)),
+            code: i(l(d, 'weather_code').elementAtOrNull(k)),
+            rain: i(l(d, 'precipitation_probability_max').elementAtOrNull(k)),
+            sunrise: DateTime.tryParse('${l(d, 'sunrise').elementAtOrNull(k)}'),
+            sunset: DateTime.tryParse('${l(d, 'sunset').elementAtOrNull(k)}'),
+          ),
+    ];
+    return WeatherOutlook(
+      town: town,
+      temp: n(cur['temperature_2m']),
+      feels: n(cur['apparent_temperature'] ?? cur['temperature_2m']),
+      humidity: i(cur['relative_humidity_2m']),
+      wind: n(cur['wind_speed_10m']),
+      code: i(cur['weather_code']),
+      day: i(cur['is_day'] ?? 1) == 1,
+      hours: hours,
+      days: days,
+    );
+  }
 }

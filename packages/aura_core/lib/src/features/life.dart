@@ -128,6 +128,18 @@ class LifeKit {
     return 'fatto: lista $name con ${now.length} cose';
   }
 
+  /// Rewrites [list] exactly as given (the list panel, edited by hand).
+  Future<void> setList(String list, List<String> items) async {
+    final name = _norm(list.isEmpty ? 'spesa' : list);
+    final seen = <String>{};
+    await _doc('list:$name').write({
+      'items': [
+        for (final i in items.map((e) => e.trim()))
+          if (i.isNotEmpty && seen.add(_norm(i))) i,
+      ],
+    });
+  }
+
   Future<String> removeFromList(String list, List<String> items) async {
     final name = _norm(list.isEmpty ? 'spesa' : list);
     final all = items.any(
@@ -274,6 +286,134 @@ class LifeKit {
     }
   }
 
+  /// The expenses of a month (this one by default), newest first.
+  Future<List<({double amount, String what, String category, DateTime at})>>
+  expenses({int? month, int? year}) async {
+    final now = _now();
+    final m = month ?? now.month, y = year ?? now.year;
+    final d = await _doc('expenses').read();
+    return [
+      for (final e
+          in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+        if (DateTime.tryParse('${e['d']}') case final at?
+            when at.month == m && at.year == y)
+          (
+            amount: (e['v'] as num).toDouble(),
+            what: '${e['w']}',
+            category: '${e['c']}',
+            at: at,
+          ),
+    ]..sort((a, b) => b.at.compareTo(a.at));
+  }
+
+  /// Forgets the expense written at [at] (a mistake).
+  Future<void> removeExpense(DateTime at) async {
+    final d = await _doc('expenses').read();
+    await _doc('expenses').write({
+      'items': [
+        for (final e in (d['items'] as List? ?? const []))
+          if (DateTime.tryParse('${(e as Map)['d']}') != at) e,
+      ],
+    });
+  }
+
+  // ---- Bills ----------------------------------------------------------
+
+  /// Bills to pay: name, amount, due day, paid or not; the oldest first.
+  Future<List<({String name, double amount, DateTime due, bool paid})>>
+  bills() async {
+    final d = await _doc('bills').read();
+    return [
+      for (final b
+          in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+        if (DateTime.tryParse('${b['due']}') case final due?)
+          (
+            name: '${b['name']}',
+            amount: (b['amount'] as num?)?.toDouble() ?? 0,
+            due: due,
+            paid: b['paid'] == true,
+          ),
+    ]..sort((a, b) => a.due.compareTo(b.due));
+  }
+
+  Future<String> addBill(String name, double amount, DateTime due) async {
+    final d = await _doc('bills').read();
+    final day = DateTime(due.year, due.month, due.day);
+    final items = [
+      for (final b
+          in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+        if (!(_norm('${b['name']}') == _norm(name) &&
+            DateTime.tryParse('${b['due']}') == day))
+          b,
+      {
+        'name': name.trim(),
+        'amount': amount,
+        'due': day.toIso8601String(),
+        'paid': false,
+      },
+    ];
+    // Paid ones older than three months are of no more use.
+    final old = _now().subtract(const Duration(days: 90));
+    items.removeWhere(
+      (b) =>
+          b['paid'] == true &&
+          (DateTime.tryParse('${b['due']}')?.isBefore(old) ?? true),
+    );
+    await _doc('bills').write({'items': items});
+    final before = DateTime(day.year, day.month, day.day - 3, 9);
+    if (before.isAfter(_now())) {
+      await reminders.add(
+        before,
+        'Tra tre giorni scade la bolletta $name (${_money(amount)}).',
+      );
+    }
+    final onDay = DateTime(day.year, day.month, day.day, 9);
+    if (onDay.isAfter(_now())) {
+      await reminders.add(
+        onDay,
+        'Oggi scade la bolletta $name (${_money(amount)}): pagata?',
+      );
+    }
+    return 'fatto: $name, ${_money(amount)}, scade il ${_day(day)}; '
+        'te lo ricordo tre giorni prima e il giorno stesso';
+  }
+
+  /// Marks the first unpaid bill named like [name] as paid (or not).
+  Future<String> payBill(String name, {bool paid = true, DateTime? due}) async {
+    final d = await _doc('bills').read();
+    var done = '';
+    final items = [
+      for (final b
+          in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+        if (done.isEmpty &&
+            _norm('${b['name']}').contains(_norm(name)) &&
+            (due == null || DateTime.tryParse('${b['due']}') == due) &&
+            (b['paid'] == true) != paid)
+          () {
+            done = '${b['name']}';
+            return {...b, 'paid': paid};
+          }()
+        else
+          b,
+    ];
+    if (done.isEmpty) return 'non trovo una bolletta "$name" da segnare';
+    await _doc('bills').write({'items': items});
+    return paid ? 'fatto: $done pagata' : 'fatto: $done da pagare';
+  }
+
+  Future<void> removeBill(String name, DateTime due) async {
+    final d = await _doc('bills').read();
+    await _doc('bills').write({
+      'items': [
+        for (final b
+            in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+          if (!('${b['name']}' == name &&
+              DateTime.tryParse('${b['due']}') == due))
+            b,
+      ],
+    });
+  }
+
   // ---- Habits and goals -----------------------------------------------
 
   String _today() {
@@ -350,47 +490,133 @@ class LifeKit {
 
   // ---- Reminders tied to a place --------------------------------------
 
+  /// Set by the app on the PC: the Wi-Fi network in use (its name), so
+  /// "quando arrivo a casa" works where there is no GPS.
+  Future<String?> Function()? currentWifi;
+
+  /// Places known by their Wi-Fi network: place → network name.
+  Future<Map<String, String>> wifiPlaces() async {
+    final d = await _doc('wifi').read();
+    return {
+      for (final e in (d['places'] as Map? ?? const {}).entries)
+        '${e.key}': '${e.value}',
+    };
+  }
+
+  /// "Questa rete è casa": ties [place] to [network] (the one in use when
+  /// null). Returns what to say.
+  Future<String> setWifiPlace(String place, [String? network]) async {
+    final name = _norm(place);
+    if (name.isEmpty) return 'dimmi il nome del posto';
+    final net = network ?? await currentWifi?.call();
+    if (net == null || net.isEmpty) return 'non sei collegato a una rete Wi-Fi';
+    final all = await wifiPlaces()
+      ..[name] = net;
+    await _doc('wifi').write({'places': all});
+    return 'ok: la rete "$net" per me è $name';
+  }
+
+  Future<void> removeWifiPlace(String place) async {
+    final all = await wifiPlaces()
+      ..remove(_norm(place));
+    await _doc('wifi').write({'places': all});
+  }
+
   Future<String> addPlaceReminder(
     String place,
     String text,
     bool leaving,
   ) async {
+    final wifi = (await wifiPlaces())[_norm(place)];
     final at = await findPlace?.call(place);
-    if (at == null) return 'non trovo "$place": dimmi un indirizzo';
+    if (at == null && wifi == null) {
+      return currentWifi == null
+          ? 'non trovo "$place": dimmi un indirizzo'
+          : 'non so ancora quale sia la rete Wi-Fi di $place: quando ci sei '
+                'dimmi "questa rete è $place", oppure scegli la rete nel '
+                'pannello Luoghi';
+    }
     final d = await _doc('places').read();
     final items = [
       ...(d['items'] as List? ?? const []),
       {
         'place': place,
-        'lat': at.$1,
-        'lon': at.$2,
+        if (at != null) 'lat': at.$1,
+        if (at != null) 'lon': at.$2,
         'text': text,
         'leave': leaving,
       },
     ];
     await _doc('places').write({'items': items});
+    final how = whereAmI != null
+        ? ''
+        : wifi != null
+        ? ' (lo capisco dalla rete Wi-Fi "$wifi")'
+        : currentWifi != null
+        ? ' (dimmi "questa rete è $place" quando ci sei)'
+        : ' (serve il telefono con la posizione)';
     return 'fatto: te lo ricordo quando ${leaving ? 'esci da' : 'arrivi a'} '
-        '$place${whereAmI == null ? ' (serve il telefono con la posizione)' : ''}';
+        '$place$how';
+  }
+
+  /// The reminders waiting for a place: (place, text, leaving).
+  Future<List<({String place, String text, bool leave})>>
+  placeReminders() async {
+    final d = await _doc('places').read();
+    return [
+      for (final p in (d['items'] as List? ?? const []))
+        if (p is Map)
+          (
+            place: '${p['place']}',
+            text: '${p['text']}',
+            leave: p['leave'] == true,
+          ),
+    ];
+  }
+
+  Future<void> removePlaceReminder(int index) async {
+    final d = await _doc('places').read();
+    final items = [...(d['items'] as List? ?? const [])];
+    if (index < 0 || index >= items.length) return;
+    items.removeAt(index);
+    _inside.clear();
+    await _doc('places').write({'items': items});
   }
 
   final _inside = <int, bool>{};
 
-  /// Checks where the user is; returns the reminders that fire now.
+  /// Checks where the user is (position, or Wi-Fi network on the PC);
+  /// returns the reminders that fire now.
   Future<List<String>> checkPlaces() async {
     final here = await whereAmI?.call();
-    if (here == null) return const [];
+    final net = here == null ? await currentWifi?.call() : null;
+    if (here == null && currentWifi == null) return const [];
     final d = await _doc('places').read();
     final items = [...(d['items'] as List? ?? const [])];
+    if (items.isEmpty) return const [];
+    final nets = net == null && here != null
+        ? const <String, String>{}
+        : await wifiPlaces();
     final fired = <String>[];
     final keep = <Object?>[];
     for (var i = 0; i < items.length; i++) {
       final p = items[i] as Map;
-      final inside =
-          _meters(here, (
-            (p['lat'] as num).toDouble(),
-            (p['lon'] as num).toDouble(),
-          )) <
-          200;
+      bool? inside;
+      if (here != null && p['lat'] is num && p['lon'] is num) {
+        inside =
+            _meters(here, (
+              (p['lat'] as num).toDouble(),
+              (p['lon'] as num).toDouble(),
+            )) <
+            200;
+      } else if (here == null) {
+        final want = nets[_norm('${p['place']}')];
+        if (want != null) inside = net == want;
+      }
+      if (inside == null) {
+        keep.add(p);
+        continue;
+      }
       final before = _inside[i];
       _inside[i] = inside;
       final leave = p['leave'] == true;
@@ -466,6 +692,90 @@ class LifeKit {
       ],
     });
   }
+
+  /// Every parcel followed, with its state ("in attesa", "spedito",
+  /// "in consegna", "consegnato"), the last news and when it came.
+  Future<List<Map<String, Object?>>> parcelList() async {
+    final d = await _doc('parcels').read();
+    return [
+      for (final p
+          in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+        {
+          ...p,
+          'status': p['status'] ?? 'in attesa',
+          'courier': p['courier'] ?? guessCourier('${p['code']}'),
+        },
+    ];
+  }
+
+  /// Sets the state of the parcel [code] (from the panel or an email).
+  Future<void> setParcelStatus(
+    String code,
+    String status, {
+    String? note,
+  }) async {
+    final d = await _doc('parcels').read();
+    await _doc('parcels').write({
+      'items': [
+        for (final p
+            in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+          if ('${p['code']}' == code)
+            {
+              ...p,
+              'status': status,
+              'updated': _now().toIso8601String(),
+              'note': ?note,
+            }
+          else
+            p,
+      ],
+    });
+  }
+
+  /// A courier email: the parcels whose code it names get its news.
+  /// Returns the codes updated.
+  Future<List<String>> parcelFromMail(String subject, String body) async {
+    final text = '$subject\n$body';
+    final low = text.toLowerCase();
+    final status = RegExp(r'consegnat|delivered|ritirat').hasMatch(low)
+        ? 'consegnato'
+        : RegExp(
+            r'in consegna|out for delivery|arriva oggi|consegna oggi',
+          ).hasMatch(low)
+        ? 'in consegna'
+        : RegExp(r'spedit|shipped|in transito|partito').hasMatch(low)
+        ? 'spedito'
+        : null;
+    if (status == null) return const [];
+    final out = <String>[];
+    for (final p in await parcelList()) {
+      final code = '${p['code']}';
+      if (code.length >= 6 && text.contains(code)) {
+        await setParcelStatus(code, status, note: subject);
+        out.add(code);
+      }
+    }
+    return out;
+  }
+
+  /// The courier a tracking code most likely belongs to, or ''.
+  static String guessCourier(String code) {
+    final c = code.trim().toUpperCase();
+    if (RegExp(r'^1Z[0-9A-Z]{16}$').hasMatch(c)) return 'UPS';
+    if (RegExp(r'^TBA\d+').hasMatch(c)) return 'Amazon';
+    if (RegExp(r'^[A-Z]{2}\d{9}IT$').hasMatch(c)) return 'Poste Italiane';
+    if (RegExp(r'^(JJD|JVGL|GM)\w+').hasMatch(c) ||
+        RegExp(r'^\d{10}$').hasMatch(c)) {
+      return 'DHL';
+    }
+    if (RegExp(r'^\d{12}$|^\d{15}$').hasMatch(c)) return 'FedEx';
+    if (RegExp(r'^[A-Z]{2}\d{9}[A-Z]{2}$').hasMatch(c)) return 'Posta';
+    return '';
+  }
+
+  /// A page that tracks [code] with any courier.
+  static String trackingUrl(String code) =>
+      'https://t.17track.net/it#nums=${Uri.encodeComponent(code.trim())}';
 
   /// Courier emails, by sender or subject: delivery news worth a word.
   static String? parcelNews(String from, String subject) {
@@ -667,6 +977,34 @@ class LifeKit {
       run: (i) => expenseSummary(month: (i['mese'] as num?)?.toInt()),
     ),
     FunctionTool(
+      name: 'bolletta',
+      description:
+          'Segna una bolletta o un pagamento da fare (luce, gas, affitto, '
+          'tasse) con importo e scadenza: Aura lo ricorda tre giorni prima. '
+          'Con "pagata" la segna come pagata.',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'nome': {'type': 'string'},
+          'euro': {'type': 'number'},
+          'scadenza': {'type': 'string', 'description': 'AAAA-MM-GG.'},
+          'pagata': {'type': 'boolean'},
+        },
+        'required': ['nome'],
+      },
+      run: (i) async {
+        final name = '${i['nome'] ?? ''}'.trim();
+        if (name.isEmpty) return 'manca il nome';
+        if (i['pagata'] == true) return payBill(name);
+        final amount = _num(i['euro']);
+        final due = DateTime.tryParse('${i['scadenza'] ?? ''}');
+        if (amount == null || due == null) {
+          return 'mi servono importo e scadenza';
+        }
+        return addBill(name, amount, due);
+      },
+    ),
+    FunctionTool(
       name: 'abbonamento',
       description:
           'Salva un abbonamento (Netflix, palestra...) con costo e '
@@ -769,6 +1107,21 @@ class LifeKit {
         '${i['testo'] ?? ''}'.trim(),
         i['uscita'] == true,
       ),
+    ),
+    FunctionTool(
+      name: 'rete_luogo',
+      description:
+          'Sul PC i luoghi si riconoscono dalla rete Wi-Fi: "questa rete '
+          'è casa" (o lavoro, palestra...) lega la rete in uso a quel posto, '
+          'per i promemoria "quando arrivo a...".',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'luogo': {'type': 'string'},
+        },
+        'required': ['luogo'],
+      },
+      run: (i) => setWifiPlace('${i['luogo'] ?? ''}'),
     ),
     FunctionTool(
       name: 'traccia_pacco',

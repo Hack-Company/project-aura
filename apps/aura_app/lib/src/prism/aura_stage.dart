@@ -4,6 +4,8 @@ import 'package:aura_core/aura_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
+import '../game_mode.dart';
+import 'glass.dart';
 
 /// Loaded look shaders, one per look, kept for the life of the app.
 final _programs = <AuraLook, ui.FragmentProgram?>{};
@@ -94,6 +96,18 @@ class _AuraStageState extends State<AuraStage>
     SchedulerBinding.instance.addTimingsCallback(_timings);
     _use(widget.look);
     _ticker.start();
+    gameMode.addListener(_game);
+  }
+
+  /// Game mode: the core stands still so the card is the game's.
+  void _game() {
+    if (gameMode.value) {
+      _ticker.stop();
+    } else if (_visible && !_still && !_ticker.isActive) {
+      _last = Duration.zero;
+      _lastFrame = Duration.zero;
+      _ticker.start();
+    }
   }
 
   Future<void> _use(AuraLook look) async {
@@ -122,7 +136,11 @@ class _AuraStageState extends State<AuraStage>
     final budget = 1000 / _fps;
     if (ms > budget * 1.5) {
       // Far too slow: a big step down, and fewer frames once at the floor.
-      if (_res <= _minRes) _slow = true;
+      if (_res <= _minRes) {
+        _slow = true;
+        // No room for blurred glass either: tinted panels instead.
+        glassBlur.value = false;
+      }
       _res = (_res * 0.7).clamp(_minRes, _maxRes);
     } else if (ms > budget * 0.35 && _res > _minRes) {
       // Keep the card mostly idle, so games, video and the brain stay free.
@@ -142,7 +160,7 @@ class _AuraStageState extends State<AuraStage>
     if (show) {
       _last = Duration.zero;
       _lastFrame = Duration.zero;
-      if (!_ticker.isActive && !_still) _ticker.start();
+      if (!_ticker.isActive && !_still && !gameMode.value) _ticker.start();
     } else {
       _ticker.stop();
     }
@@ -174,6 +192,7 @@ class _AuraStageState extends State<AuraStage>
 
   @override
   void dispose() {
+    gameMode.removeListener(_game);
     WidgetsBinding.instance.removeObserver(this);
     SchedulerBinding.instance.removeTimingsCallback(_timings);
     _ticker.dispose();

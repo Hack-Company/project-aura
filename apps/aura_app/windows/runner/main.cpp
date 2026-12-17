@@ -15,6 +15,20 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // One Aura at a time: a second one would talk over the first, spend the
+  // online brain's limits twice and find the phone link port taken. A
+  // second start brings the running Aura to the front instead (also when
+  // it sits hidden by the clock).
+  ::CreateMutexW(nullptr, TRUE, L"Local\\AuraOS.SingleInstance");
+  if (::GetLastError() == ERROR_ALREADY_EXISTS) {
+    HWND running = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", nullptr);
+    if (running != nullptr) {
+      ::ShowWindow(running, ::IsIconic(running) ? SW_RESTORE : SW_SHOW);
+      ::SetForegroundWindow(running);
+    }
+    return EXIT_SUCCESS;
+  }
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {

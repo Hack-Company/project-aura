@@ -1,16 +1,33 @@
 import 'dart:async';
 
+import 'package:aura_core/aura_core.dart'
+    show
+        ClipboardHistory,
+        Diary,
+        DocIndex,
+        LifeKit,
+        Pomodoro,
+        QuickNotes,
+        Reminders;
 import 'package:flutter/foundation.dart';
 
 import '../adapters/connections.dart';
+import '../adapters/dictation_key.dart';
+import '../adapters/live_subtitles.dart';
+import '../adapters/routines.dart';
+import '../features/auto_backup.dart';
+import '../features/wellbeing.dart';
 import '../adapters/ics_calendar.dart';
 import '../adapters/imap_mail.dart';
 import '../adapters/local_llm.dart';
+import '../adapters/media_bridge.dart';
 import '../adapters/pc_tools.dart';
+import '../adapters/spotify.dart';
 import '../adapters/gpu_load_stub.dart'
     if (dart.library.ffi) '../adapters/gpu_load.dart';
 import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
+import '../adapters/thermal.dart';
 import '../adapters/weather.dart';
 
 /// Live data for the home panels: weather, today's agenda, unread mail,
@@ -37,6 +54,49 @@ class Dashboard extends ChangeNotifier {
   List<String> shopping = const [];
   Future<List<String>> Function()? readShopping;
 
+  /// Where lists and alarms are written, for the panels that open on a
+  /// tap (set by the app).
+  LifeKit? life;
+
+  /// Quick notes, for their panel (set by the app).
+  QuickNotes? notes;
+
+  /// Focus sessions: the Pomodoro, and the PC's own focus mode (set by
+  /// the app on the PC).
+  Pomodoro? pomodoro;
+
+  /// What the user copied (PC), for its panel.
+  ClipboardHistory? clipboard;
+
+  /// Hold a key to dictate in any program (Windows).
+  DictationService? dictation;
+
+  /// News topics the user follows, and saving them (PC).
+  Future<List<String>> Function()? interests;
+  Future<void> Function(List<String> topics)? setInterests;
+
+  /// Eyes, water, posture and screen time (PC).
+  Wellbeing? wellbeing;
+
+  /// Automatic encrypted backup of the memory.
+  AutoBackup? backup;
+
+  /// Named lists of actions run with one sentence (PC).
+  Routines? routines;
+
+  /// Live subtitles of what the PC plays (Windows).
+  LiveSubtitles? subtitles;
+
+  /// The index of the user's documents (PC), searched by content.
+  DocIndex? Function()? docIndex;
+
+  /// The diary, and a way to ask Aura as if typed (set by the app).
+  Diary? diary;
+  Future<void> Function(String text)? ask;
+  Future<String> Function(int minutes)? setFocus;
+  DateTime? Function()? focusUntil;
+  Reminders? reminders;
+
   /// The first event after today, shown when today is free.
   CalendarEvent? nextEvent;
   List<MailHeader> unread = const [];
@@ -50,6 +110,37 @@ class Dashboard extends ChangeNotifier {
   /// Graphics cards, dedicated first (PC only).
   List<GpuReading> gpus = const [];
   String? playing;
+
+  /// Every player on the PC through Windows (set on Windows), the player in
+  /// front, and the user's Spotify for the player panel.
+  MediaBridge? media;
+  MediaSession? session;
+  Spotify? spotify;
+
+  /// Heat of the PC (zones, fans), read every 5 minutes on the PC.
+  ThermalReading? thermal;
+  DateTime _heatSaid = DateTime(2000);
+
+  /// Too hot: Aura says so, at most every 30 minutes.
+  Future<void> _heat() async {
+    thermal = await ThermalReading.read();
+    final t = thermal;
+    final gpuHot = gpus.where((g) => (g.tempC ?? 0) >= 87).firstOrNull;
+    final cpuHot = t != null && ((t.hottest ?? 0) >= 98 || t.throttling);
+    if (!cpuHot && gpuHot == null) return;
+    final now = DateTime.now();
+    if (now.difference(_heatSaid).inMinutes < 30) return;
+    _heatSaid = now;
+    final what = gpuHot != null
+        ? 'la scheda video è a ${gpuHot.tempC} gradi'
+        : t!.throttling
+        ? 'il processore scalda e Windows lo sta rallentando'
+        : 'il processore è a ${t.hottest!.round()} gradi';
+    await reminders?.add(
+      now,
+      "Occhio: $what. Libera le prese d'aria o chiudi qualcosa di pesante.",
+    );
+  }
 
   /// Lines of "Mentre riposavo" (label, value), from the self-improvement.
   List<(String, String)> rested = const [];
@@ -71,7 +162,24 @@ class Dashboard extends ChangeNotifier {
     }
     if (calendar != null) _every(const Duration(minutes: 10), _agenda);
     if (mail != null) _every(const Duration(minutes: 5), _mail);
-    if (pc != null) _every(const Duration(seconds: 45), _playing);
+    if (pc != null) _every(const Duration(seconds: 5), _playing);
+    if (pc != null) _every(const Duration(minutes: 5), _heat);
+  }
+
+  /// Right click › Aggiorna: reads that panel's data again now.
+  Future<void> refresh(String id) async {
+    final f = switch (id) {
+      'meteo' when weather != null => _weather,
+      'oggi' when calendar != null => _agenda,
+      'email' when mail != null => _mail,
+      'musica' when pc != null => _playing,
+      'sveglie' => _alarms,
+      'spesa' => _shopping,
+      'computer' => _sys,
+      _ => null,
+    };
+    if (f != null) await _safe(f);
+    notifyListeners();
   }
 
   void _every(Duration d, Future<void> Function() f) {
@@ -202,7 +310,26 @@ class Dashboard extends ChangeNotifier {
     notifyListeners();
   }
 
+  int _slow = 0;
+
   Future<void> _playing() async {
+    // Windows media sessions: title, artist and player, every few seconds
+    // at no cost. The window titles are the fallback.
+    if (media case final m?) {
+      final all = await m.sessions();
+      final s = all.firstOrNull;
+      if (s != null || MediaBridge.supported) {
+        final text = s == null
+            ? null
+            : [s.title, if (s.artist.isNotEmpty) s.artist].join(' · ');
+        if (text == playing && s?.status == session?.status) return;
+        session = s;
+        playing = text;
+        notifyListeners();
+        return;
+      }
+    }
+    if (_slow++ % 9 != 0) return;
     final out = await pc!.nowPlaying();
     final next = out.startsWith('non sta suonando') ? null : out;
     if (next == playing) return;

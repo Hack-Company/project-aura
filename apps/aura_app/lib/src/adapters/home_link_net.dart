@@ -62,6 +62,33 @@ class HomeLinkNet {
     );
   }
 
+  /// Windows: lets the phone in through Tailscale too. When Windows asks,
+  /// people pick "private networks", but the Tailscale adapter counts as a
+  /// public one: the port stayed closed away from home. One rule, only for
+  /// Aura's port and only from the home network and the tailnet; asked
+  /// once with the usual Windows administrator prompt.
+  static Future<void> openFirewall() async {
+    if (!Platform.isWindows) return;
+    final c = await saved() ?? {};
+    if (c['fw'] == '2') return;
+    const rule =
+        "New-NetFirewallRule -DisplayName 'AuraOS collegamento telefono' "
+        '-Direction Inbound -Protocol TCP -LocalPort $port '
+        '-RemoteAddress LocalSubnet,100.64.0.0/10 -Action Allow -Profile Any; '
+        "New-NetFirewallRule -DisplayName 'AuraOS ricerca telefono' "
+        '-Direction Inbound -Protocol UDP -LocalPort $discoveryPort '
+        '-RemoteAddress LocalSubnet -Action Allow -Profile Any';
+    try {
+      await Process.run('powershell', [
+        '-NoProfile',
+        '-Command',
+        "Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait "
+            "-ArgumentList '-NoProfile','-Command',\"$rule\"",
+      ]);
+      await save({...c, 'fw': '2'});
+    } catch (_) {}
+  }
+
   static final _rooms = <String, Future<String>>{};
   static Future<String> room(String code) =>
       _rooms[code] ??= LinkCipher.fromCode(code).then((c) => c.room());
@@ -266,10 +293,12 @@ class HomeLinkConnector {
     try {
       final saved = await _load() ?? {};
       final last = _host ?? saved['host'];
+      final manual = saved['manual'];
       final known = [
-        ?last,
+        if (manual != null && manual.isNotEmpty) manual,
+        if (last != manual) ?last,
         for (final a in (saved['addrs'] ?? '').split(','))
-          if (a.isNotEmpty && a != last) a,
+          if (a.isNotEmpty && a != last && a != manual) a,
       ];
       // 1. Where the PC was, and the addresses it told (Tailscale too).
       var hit = await _first(known);

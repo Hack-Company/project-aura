@@ -472,14 +472,17 @@ class MailWatcher implements ContextSource {
     this._mail, {
     this.every = const Duration(minutes: 5),
     this.onMail,
+    this.onParcel,
   });
 
   final ImapMail _mail;
   final Duration every;
 
   /// Each new email, whole (deadlines become reminders).
-  final Future<void> Function(String from, String subject, String text)?
-  onMail;
+  final Future<void> Function(String from, String subject, String text)? onMail;
+
+  /// A courier email: its subject and text, to update followed parcels.
+  final Future<void> Function(String subject, String text)? onParcel;
 
   @override
   SignalKind get kind => SignalKind.email;
@@ -513,6 +516,11 @@ class MailWatcher implements ContextSource {
           // Courier news ("in consegna oggi") said as such.
           final parcel = LifeKit.parcelNews(m.from, m.subject);
           if (parcel != null) {
+            if (onParcel case final f?) {
+              try {
+                await f(m.subject, await _mail.readOne(i + 1));
+              } catch (_) {}
+            }
             c.add(
               ContextSignal(
                 kind: SignalKind.custom,

@@ -126,6 +126,28 @@ void lifeTests() {
     expect(await k.checkPlaces(), isEmpty); // said once
   });
 
+  test('on the PC a place is its Wi-Fi network', () async {
+    final m = InMemoryStore();
+    String? net = 'Ufficio-5G';
+    final k = kit(m)..currentWifi = (() async => net);
+    expect(
+      await k.addPlaceReminder('casa', 'innaffia', false),
+      contains('questa rete è casa'),
+    );
+    net = 'FRITZ!Box casa';
+    expect(await k.setWifiPlace('Casa'), contains('FRITZ!Box casa'));
+    net = 'Ufficio-5G';
+    expect(
+      await k.addPlaceReminder('casa', 'innaffia le piante', false),
+      contains('FRITZ!Box casa'),
+    );
+    expect((await k.placeReminders()).single.text, 'innaffia le piante');
+    expect(await k.checkPlaces(), isEmpty); // first look: away
+    net = 'FRITZ!Box casa';
+    expect(await k.checkPlaces(), ['innaffia le piante']);
+    expect(await k.placeReminders(), isEmpty);
+  });
+
   test('courier emails become parcel news', () {
     expect(
       LifeKit.parcelNews('BRT', 'Il tuo pacco è in consegna oggi'),

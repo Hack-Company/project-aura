@@ -102,6 +102,9 @@ class AuraBrain {
   /// Takes in a question and answer from another device, so the talk can
   /// go on here ("e poi?").
   void absorb(String question, String answer) {
+    if (_mentionsAvoided(question) || _mentionsAvoided(answer)) return;
+    // Background audio the phone chose to ignore is not a conversation.
+    if (isFiller(question) || _silence.hasMatch(answer.trim())) return;
     final now = clock.now();
     _history
       ..add(Turn(TurnRole.user, question, at: now))
@@ -117,6 +120,7 @@ class AuraBrain {
   int absorbTurns(List<Turn> turns) {
     var n = 0;
     for (final t in turns) {
+      if (_mentionsAvoided(t.text)) continue;
       if (_history.any((h) => h.text == t.text && h.role == t.role)) continue;
       _history.add(t);
       n++;
@@ -299,6 +303,17 @@ class AuraBrain {
   Future<void> handleUtterance(String text, {bool overheard = false}) async {
     final input = text.trim();
     if (input.isEmpty) return;
+    // Sounds and background talk ("Mm-hmm", "Oh", an English TV show while
+    // Aura speaks Italian) are not questions: nothing is said, and the
+    // conversation stops listening.
+    if (isFiller(input) ||
+        (overheard && looksForeign(input, persona.language)) ||
+        // A monologue right after an answer is the TV, not a reply.
+        (overheard && input.split(RegExp(r'\s+')).length > 30)) {
+      lastIgnored = true;
+      if (_current != AuraPhase.speaking) _setPhase(AuraPhase.idle);
+      return;
+    }
     // Family: whose voice this is (null = the user; typed text too).
     final who = takeSpeaker?.call();
     if (who != speaker) await setSpeaker(who);
@@ -328,6 +343,35 @@ class AuraBrain {
                 cutOff: cutOff) ??
             const [];
       } catch (_) {}
+    }
+
+    // Practice interview: each sentence is an answer; after the final
+    // summary the practice is over.
+    if (coachFor != null) {
+      if (RegExp(r'^(basta|stop|fine|interrompi|smettiamo)\b',
+              caseSensitive: false)
+          .hasMatch(input)) {
+        coachFor = null;
+      } else if (++_coachAnswers > coachTotal) {
+        coachFor = null;
+      }
+    }
+
+    // Asked about reminders: the real list goes in, so the answer cannot
+    // say "nessuno" and then "due".
+    _pendingLine = null;
+    if (_aboutReminders.hasMatch(input.toLowerCase())) {
+      try {
+        _pendingLine = await pendingSpoken();
+      } catch (_) {}
+    }
+
+    // "Brava", "grazie": a short reply, no model (it made up requests).
+    final thanks = _thanks.firstMatch(input.toLowerCase());
+    if (thanks != null) {
+      await _say(thanks.group(1) == 'grazie' ? 'Figurati.' : 'Grazie.', gen);
+      if (gen == _generation) _setPhase(AuraPhase.idle);
+      return;
     }
 
     // Cooking: "avanti", "ripeti"... answered at once, no model.
@@ -372,6 +416,51 @@ class AuraBrain {
     if (reading != null) await _readAll(reading, gen);
     if (gen == _generation) _setPhase(AuraPhase.idle);
     if (!lastIgnored && route is CloudRoute) _scheduleLearning();
+  }
+
+  static final _thanks = RegExp(
+      r'^(?:aura,?\s*)?(brava|bravissima|ottimo|perfetto|grazie|grazie mille|ben fatto)(?:\s+aura)?[.!]*$');
+
+  static final _filler = RegExp(
+      r'^(?:m+h?m+|mm+-?hmm*|u+h+|u+m+|e+h+|e+hm+|o+h+|a+h+|h+m+|yeah|yep|uh-huh)$');
+
+  /// Only sounds: "Mm-hmm.", "Oh.", "Uh", "Yeah."
+  static bool isFiller(String text) {
+    final words = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[.,!?…]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    return words.isNotEmpty && words.every(_filler.hasMatch);
+  }
+
+  static const _english = {
+    'the', 'and', 'we', "we're", 'you', "you're", "it's", 'is', 'are', //
+    'was', 'what', 'this', 'that', 'yeah', 'one', 'day', 'or', 'of', 'to',
+    'on', 'my', 'your', "i'm", 'i', 'he', 'she', 'they', 'with', 'have',
+    'just', 'like', 'know', 'so', 'do', "don't", 'oh', 'uh', 'okay',
+  };
+  static const _italian = {
+    'il', 'lo', 'la', 'le', 'gli', 'che', 'di', 'e', 'è', 'un', 'una', //
+    'per', 'non', 'mi', 'ti', 'ci', 'si', 'del', 'della', 'con', 'sono',
+    'cosa', 'come', 'quanto', 'dove', 'quando', 'aura', 'metti', 'dimmi',
+    'sì', 'no', 'ok', 'grazie', 'ho', 'hai', 'ha', 'al', 'alla', 'da',
+  };
+
+  /// Clearly in another language than [lang] (only Italian is checked:
+  /// English words are many and short, and a TV in English is common).
+  static bool looksForeign(String text, String lang) {
+    if (lang != 'it') return false;
+    final words = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[.,!?…"]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    final en = words.where(_english.contains).length;
+    final it = words.where(_italian.contains).length;
+    return en >= 2 && en > it * 2;
   }
 
   /// Everything the user says or types, as said (style samples, diary).
@@ -742,6 +831,7 @@ class AuraBrain {
   List<AuraTool> get availableTools => [
     _guestTool,
     _explainTool,
+    if (!guestMode && speaker == null) ..._chatTools,
     if (guestMode || speaker != null) ...[
       for (final t in [...tools, ...?reminders?.tools])
         if (!_personal.hasMatch(t.name)) t,
@@ -755,6 +845,9 @@ class AuraBrain {
       if (memory != null) _rememberTool,
       if (memory != null) _noteTool,
       if (memory != null) _weekTool,
+      _briefingTool,
+      _freeTalkTool,
+      _coachTool,
       if (memory != null) ..._learnTools,
       ...?reminders?.tools,
       ...?life?.tools,
@@ -852,17 +945,169 @@ class AuraBrain {
   Future<String> Function()? briefingFacts;
 
   Future<String> _withFacts(String task) async {
-    final f = briefingFacts;
-    if (f == null) return task;
-    try {
-      final facts = (await f()).trim();
-      return facts.isEmpty
-          ? task
-          : '$task\nDati aggiornati da usare (non inventare altro): $facts';
-    } catch (_) {
-      return task;
-    }
+    final facts = await todayFacts();
+    return facts.isEmpty
+        ? '$task\nNon hai dati su impegni o promemoria di oggi: non '
+            'inventarne.'
+        : '$task\nDati aggiornati da usare (non inventare altro, orari '
+            'esatti come scritti): $facts';
   }
+
+  /// Weather, today's agenda, unread email and today's reminders, fetched
+  /// now: the material of a briefing.
+  Future<String> todayFacts() async {
+    final parts = <String>[];
+    try {
+      final f = (await briefingFacts?.call())?.trim() ?? '';
+      if (f.isNotEmpty) parts.add(f);
+    } catch (_) {}
+    try {
+      final now = clock.now();
+      final end = DateTime(now.year, now.month, now.day + 1);
+      final today = [
+        for (final r in await reminders?.pending() ??
+            const <({String key, DateTime at, String text, bool timer})>[])
+          if (r.at.isBefore(end))
+            '${Reminders.when(r.at, now)} ${r.timer ? 'timer' : 'promemoria'}: '
+                '${r.text}',
+      ];
+      if (today.isNotEmpty) parts.add('promemoria di oggi: ${today.join('; ')}');
+    } catch (_) {}
+    return parts.join('; ');
+  }
+
+  /// Free conversation ("parliamo un po'"): set by the voice loop while
+  /// the microphone stays open; answers become a chat, not commands.
+  bool freeTalk = false;
+
+  /// Set by the app: starts or ends the free conversation.
+  Future<void> Function(bool on)? onFreeTalk;
+
+  late final AuraTool _freeTalkTool = FunctionTool(
+    name: 'conversazione_libera',
+    description: 'Avvia o chiude una chiacchierata libera: il microfono resta '
+        'aperto e si parla senza dire "Aura" ogni volta ("parliamo un po\'", '
+        '"fammi compagnia", "chiacchieriamo"; "basta chiacchierare").',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'attiva': {'type': 'boolean'},
+      },
+      'required': ['attiva'],
+    },
+    run: (i) async {
+      final on = i['attiva'] != false;
+      final f = onFreeTalk;
+      if (f == null) return 'qui non posso tenere il microfono aperto';
+      _afterAnswer(() => f(on));
+      return on
+          ? 'fatto: dopo questa frase resto in ascolto, parliamo. Dillo in '
+              'mezza frase e fai tu una domanda per cominciare'
+          : 'fatto: chiacchierata chiusa. Salutalo in mezza frase';
+    },
+  );
+
+  // --- Interview coach ------------------------------------------------------
+
+  /// While set, Aura plays the interviewer for this job ("sviluppatore da
+  /// Hi-Net") and coaches each answer.
+  String? coachFor;
+  String coachKind = 'conoscitivo';
+  int coachTotal = 6;
+  int _coachAnswers = 0;
+
+  /// Starts a practice interview; Aura asks the first question herself.
+  Future<void> startCoach(String job,
+      {String kind = 'conoscitivo', int questions = 6}) async {
+    coachFor = job.trim().isEmpty ? 'il lavoro che cerca' : job.trim();
+    coachKind = kind;
+    coachTotal = questions.clamp(3, 12);
+    _coachAnswers = 0;
+  }
+
+  /// Started from a button: Aura opens the interview with her first
+  /// question.
+  Future<void> coachFirstQuestion() async {
+    final n = _coachNote();
+    if (n == null) return;
+    await interrupt();
+    final gen = _generation;
+    await _askCloud(ModelTier.fast, gen, task: n);
+    if (gen == _generation) _setPhase(AuraPhase.idle);
+  }
+
+  String? _coachNote() {
+    final job = coachFor;
+    if (job == null) return null;
+    final base = 'allenamento colloquio $coachKind per: $job. Sei il '
+        'selezionatore: realistica, cordiale ma esigente';
+    if (_coachAnswers == 0) {
+      return '$base. Presentati in mezza frase come selezionatore e fai la '
+          'prima domanda (1 di $coachTotal). Solo la domanda.';
+    }
+    if (_coachAnswers >= coachTotal) {
+      return '$base. Era l\'ultima risposta: fai il bilancio finale, '
+          'esci dal ruolo: voto da 1 a 10, i due punti forti, le tre cose '
+          'da migliorare con un esempio di frase migliore. Massimo 6 frasi.';
+    }
+    return '$base. Ha appena risposto alla domanda $_coachAnswers di '
+        '$coachTotal: prima un riscontro in una frase (un punto forte e un '
+        'miglioramento concreto, anche su sicurezza, lunghezza, esempi), poi '
+        'la domanda ${_coachAnswers + 1}, diversa dalle precedenti e '
+        'adatta al ruolo. Niente elenchi.';
+  }
+
+  late final AuraTool _coachTool = FunctionTool(
+    name: 'allenamento_colloquio',
+    description: 'Simula un colloquio di lavoro per allenarsi: Aura fa le '
+        'domande da selezionatore e commenta ogni risposta ("allenami per '
+        'il colloquio da...", "facciamo una prova di colloquio"). Con '
+        'attiva=false lo interrompe.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'ruolo': {
+          'type': 'string',
+          'description': 'Lavoro e azienda, es. "tecnico IT da Hi-Net".',
+        },
+        'tipo': {
+          'type': 'string',
+          'enum': ['conoscitivo', 'tecnico', 'motivazionale'],
+        },
+        'domande': {'type': 'integer', 'description': 'Quante, 3-12.'},
+        'attiva': {'type': 'boolean'},
+      },
+    },
+    run: (i) async {
+      if (i['attiva'] == false) {
+        coachFor = null;
+        return 'fatto: prova di colloquio interrotta';
+      }
+      await startCoach('${i['ruolo'] ?? ''}',
+          kind: '${i['tipo'] ?? 'conoscitivo'}',
+          questions: (i['domande'] as num?)?.toInt() ?? 6);
+      // Answers by voice without saying "Aura" each time.
+      final f = onFreeTalk;
+      if (f != null) _afterAnswer(() => f(true));
+      return 'fatto: da ora sei il selezionatore per $coachFor, '
+          '$coachTotal domande. Fai subito la prima domanda.';
+    },
+  );
+
+  late final AuraTool _briefingTool = FunctionTool(
+    name: 'briefing',
+    description: 'I dati veri per il briefing o il riepilogo di oggi (meteo, '
+        'agenda, email, promemoria): "fammi il briefing", "vai avanti col '
+        'briefing", "cosa mi aspetta oggi?". Riferisci solo questi.',
+    inputSchema: const {'type': 'object', 'properties': {}},
+    run: (_) async {
+      final f = await todayFacts();
+      return f.isEmpty
+          ? 'nessun dato: né agenda né promemoria per oggi (dillo, non '
+              'inventare)'
+          : '$f. Riferisci tutto con gli orari esatti, in poche frasi.';
+    },
+  );
 
   /// The evening summary with what is really pending: reminders still to
   /// come, the notes, tomorrow's calendar.
@@ -952,6 +1197,15 @@ class AuraBrain {
         if (a.isNotEmpty && !a.contains('non disponibil')) {
           parts.add('domani: $a');
         }
+      } catch (_) {}
+    }
+    for (final t in tools) {
+      if (t.name != 'meteo') continue;
+      try {
+        final w = (await t.run({'quando': 'domani'})
+                .timeout(const Duration(seconds: 15)))
+            .trim();
+        if (w.startsWith('domani')) parts.add(w);
       } catch (_) {}
     }
     return parts.isEmpty
@@ -1358,6 +1612,7 @@ class AuraBrain {
   Future<void> init() async {
     await _refreshFacts();
     await _loadAvoided();
+    _meetLeft = int.tryParse(await memory?.recall(meetKey) ?? '') ?? 0;
   }
 
   /// The memory was changed from outside (the "I miei dati" page, a
@@ -1381,12 +1636,31 @@ class AuraBrain {
     _avoided = raw == null
         ? const []
         : [for (final t in raw.split('\n')) if (t.trim().isNotEmpty) t.trim()];
+    // Before 0.9.4 "dimentica la parola sciure" kept "parola sciure",
+    // which never matched: repaired, and the forgetting done again.
+    for (final t in _avoided.where((t) => t.contains(' ')).toList()) {
+      final fixed = topicStem(t);
+      if (fixed != t) {
+        _avoided = [for (final a in _avoided) if (a != t) a];
+        await avoidTopic(t);
+      }
+    }
   }
 
   /// "sciure" -> "sciur", "calcio" -> "calci": matches the singular and the
   /// plural. Short words stay whole.
   static String topicStem(String topic) {
-    final t = topic.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    // "la parola «sciure»", "il discorso delle sciure": only the topic.
+    final t = topic
+        .toLowerCase()
+        .replaceAll(RegExp('["«»“”]'), ' ')
+        .replaceFirst(
+          RegExp(r'^(?:(?:la |le )?parol[ae]|(?:il |l\x27)?(?:argomento|discorso|nome|frase|termine)|quella cosa)\s+'
+              r'(?:(?:di|degli|dei|delle|della|dello|del|dell\x27|sulle|sui|sulla|sul)\s*)?'),
+          '',
+        )
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
     if (t.contains(' ') || t.length < 5) return t;
     return t.replaceFirst(RegExp(r'[aeiouàèéìòù]$'), '');
   }
@@ -1577,6 +1851,94 @@ class AuraBrain {
     },
   );
 
+  /// The chat on screen is cleared and the talk starts over (the app
+  /// listens and empties its chat list).
+  final _resets = StreamController<void>.broadcast();
+  Stream<void> get conversationResets => _resets.stream;
+
+  /// "Nuova conversazione" / "svuota la chat": what was said so far is
+  /// forgotten as a conversation (memories and facts stay), the screen is
+  /// cleared. Anything Aura was saying stops.
+  void newConversation() {
+    _generation++;
+    _history.clear();
+    _used.clear();
+    if (!_resets.isClosed) _resets.add(null);
+    _setPhase(AuraPhase.idle);
+  }
+
+  /// Turns left in "getting to know you" after a full reset.
+  static const meetKey = 'meet:turns';
+  int _meetLeft = 0;
+
+  /// "Reset completo": everything learned is erased, then Aura introduces
+  /// herself and starts getting to know the user from scratch.
+  Future<void> resetEverything() async {
+    newConversation();
+    await memory?.eraseAll();
+    _facts = const [];
+    await init();
+    _meetLeft = 8;
+    await memory?.remember(meetKey, '$_meetLeft');
+    final gen = _generation;
+    await _askCloud(ModelTier.fast, gen,
+        task: 'Hai appena azzerato tutta la tua memoria su richiesta '
+            'dell\'utente e ripartì da zero. Presentati in due frasi (sei '
+            'Aura, la sua assistente, con il tuo carattere) e chiedigli come '
+            'si chiama. Una domanda sola.');
+    if (gen == _generation) _setPhase(AuraPhase.idle);
+  }
+
+  /// Runs [action] once the current answer is over, so a tool can clear
+  /// the chat without cutting its own confirmation.
+  void _afterAnswer(Future<void> Function() action) {
+    unawaited(() async {
+      try {
+        await _phase.stream
+            .firstWhere((p) => p == AuraPhase.idle)
+            .timeout(const Duration(seconds: 40));
+      } catch (_) {}
+      await action();
+    }());
+  }
+
+  late final List<AuraTool> _chatTools = [
+    FunctionTool(
+      name: 'nuova_conversazione',
+      description: 'Svuota la chat sullo schermo e inizia una nuova '
+          'conversazione da capo ("svuota la chat", "nuova conversazione", '
+          '"ricominciamo"). I ricordi e le impostazioni restano.',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) async {
+        _afterAnswer(() async => newConversation());
+        return 'fatto: appena finisci di parlare la chat si svuota. '
+            'Conferma in mezza frase';
+      },
+    ),
+    FunctionTool(
+      name: 'azzera_memoria',
+      description: 'Reset completo: cancella TUTTO quello che Aura sa '
+          'dell\'utente (ricordi, abitudini, preferenze imparate) e riparte '
+          'da zero presentandosi. Prima chiedi conferma all\'utente; chiama '
+          'con conferma=true solo dopo un sì esplicito.',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'conferma': {'type': 'boolean'},
+        },
+      },
+      run: (i) async {
+        if (i['conferma'] != true) {
+          return 'non ancora: chiedi all\'utente di confermare che vuole '
+              'cancellare tutta la memoria, non si può annullare';
+        }
+        _afterAnswer(resetEverything);
+        return 'confermato: appena finisci di parlare cancello tutto e mi '
+            'ripresento. Dillo in mezza frase';
+      },
+    ),
+  ];
+
   List<String> _preferred() {
     final q = _history.isEmpty ? '' : _history.last.text;
     final p = _routes.predict(q);
@@ -1722,9 +2084,19 @@ class AuraBrain {
         // The technical detail goes to the log, never to the user.
         // ignore: avoid_print
         print('Aura brain error: $why');
+        // The free online brain ran out of requests for a while: said as
+        // it is, with how long, instead of "repeat it" (repeating does
+        // not help and spends more of the limit).
+        final pause = RegExp(r'troppe richieste a ([^(]+?)(?: \(pausa ([^)]+)\))?$')
+            .firstMatch(why);
         final line = network
             ? LocalLines().pick(LocalLines.offline)
-            : 'Mi sono incartata un attimo. Ripetimelo, per favore.';
+            : pause != null
+                ? 'Il cervello online (${pause.group(1)}) ha finito il fiato '
+                    'per ${pause.group(2) ?? 'qualche secondo'}. Riprova tra '
+                    'poco, oppure aggiungi una riserva gratuita in '
+                    'Impostazioni.'
+                : 'Mi sono incartata un attimo. Ripetimelo, per favore.';
         try {
           await _say(line, gen);
         } catch (_) {
@@ -1786,11 +2158,9 @@ class AuraBrain {
         : 'Cose che sai ${speaker == null ? 'dell\'utente' : 'di ${speaker!}'} '
             '(usale quando servono): '
             '${facts.join('; ')}';
-    final avoided = _avoided.isEmpty
-        ? null
-        : 'L\'utente non vuole che tu parli di questi argomenti, mai e '
-            'neanche per scherzo: ${_avoided.join(', ')}';
-    return [today, ...signals, ?remembered, ?avoided].join('. ');
+    // Topics to avoid are NOT named here: naming them to a small model
+    // makes it say them. Sentences that name one are dropped instead.
+    return [today, ...signals, ?remembered].join('. ');
   }
 
   static const _stop = {
@@ -1830,6 +2200,25 @@ class AuraBrain {
   static final _silence =
       RegExp(r'^\W*\[?\s*silenzio\s*\]?\W*$', caseSensitive: false);
 
+  String? _pendingLine;
+  static final _aboutReminders =
+      RegExp(r'promemori|ricordar|ricordami|sveglia|sveglie|timer|nota');
+  static final _aboutAgenda = RegExp(
+      r'briefing|agenda|impegn|riunion|appuntament|colloqui|programma|'
+      r'cosa (mi aspetta|ho oggi|devo fare)');
+
+  /// Pending timers, alarms and reminders as said aloud ("oggi alle 07:00
+  /// promemoria: ..."), "nessuno" when there are none.
+  Future<String> pendingSpoken() async {
+    final p = await reminders?.pending() ?? const [];
+    if (p.isEmpty) return 'nessuno';
+    final now = clock.now();
+    return [
+      for (final r in p) '${Reminders.when(r.at, now)} '
+          '${r.timer ? 'timer' : 'promemoria'}: ${r.text}',
+    ].join('; ');
+  }
+
   String _notes() {
     final q = _history.isEmpty ? '' : _history.last.text.toLowerCase();
     final now = clock.now();
@@ -1837,6 +2226,17 @@ class AuraBrain {
     final learned =
         guestMode || speaker != null ? '' : (adapt?.notesFor(q) ?? '');
     if (learned.isNotEmpty) parts.add(learned);
+    // Just reset: a few turns of getting to know the user.
+    if (_meetLeft > 0 && !guestMode && speaker == null &&
+        _history.isNotEmpty && _history.last.role == TurnRole.user) {
+      _meetLeft--;
+      unawaited(memory?.remember(meetKey, '$_meetLeft'));
+      parts.add('stai conoscendo l\'utente da zero: salva con lo strumento '
+          'di memoria quello che ti dice di sé, poi rispondi breve e fai UNA '
+          'domanda per conoscerlo meglio (nome, lavoro, città, orari, '
+          'abitudini, cosa vuole che tu faccia per lui, come preferisce che '
+          'parli)');
+    }
     _lessonsNow = learned;
     // Several things in one sentence: all of them, in order.
     if (RegExp(r'\b(e poi|poi|dopo|quindi|infine|e anche)\b').hasMatch(q) &&
@@ -1876,8 +2276,26 @@ class AuraBrain {
         'questa frase è arrivata dal microfono rimasto aperto dopo la tua '
         'risposta: se sembra audio di sottofondo (TV, radio, altre persone, '
         'frasi spezzate o senza senso) e non è rivolta a te, rispondi '
-        'soltanto [silenzio]',
+        'soltanto [silenzio]; non chiedere mai di riformulare una frase '
+        'senza senso arrivata così',
       );
+    }
+    if (_coachNote() case final c?) {
+      parts.add(c);
+    } else if (freeTalk) {
+      parts.add('chiacchierata libera: rispondi come in una conversazione '
+          'tra amici, col tuo carattere, 1-3 frasi; ogni tanto fai tu una '
+          'domanda o un collegamento, ricordati di cosa ha detto prima; '
+          'niente elenchi, niente proposte di servizi');
+    }
+    if (_pendingLine case final p?) {
+      parts.add('promemoria, timer e sveglie in attesa adesso (questi e '
+          'soltanto questi, con questi orari): $p');
+    }
+    if (_aboutAgenda.hasMatch(q)) {
+      parts.add('non inventare mai impegni, riunioni, luoghi o orari: dilli '
+          'solo se li hai da agenda, promemoria o strumento briefing, con '
+          "l'orario esatto (11:30 resta 11:30)");
     }
     if (RegExp(r'oggi|domani|ieri|ora|orari|giorno|data|quando|settimana|stasera|stamattina|programma|impegn|devo')
         .hasMatch(q)) {
@@ -2016,6 +2434,7 @@ class AuraBrain {
       proactive: true, urgent: true));
 
   Future<void> dispose() async {
+    await _resets.close();
     await _guestChanges.close();
     await _phase.close();
     await _outputs.close();
