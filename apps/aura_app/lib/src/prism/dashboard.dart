@@ -15,6 +15,7 @@ import '../adapters/connections.dart';
 import '../adapters/dictation_key.dart';
 import '../adapters/live_subtitles.dart';
 import '../adapters/routines.dart';
+import '../features/wellbeing.dart';
 import '../adapters/ics_calendar.dart';
 import '../adapters/imap_mail.dart';
 import '../adapters/local_llm.dart';
@@ -72,6 +73,9 @@ class Dashboard extends ChangeNotifier {
   /// News topics the user follows, and saving them (PC).
   Future<List<String>> Function()? interests;
   Future<void> Function(List<String> topics)? setInterests;
+
+  /// Eyes, water, posture and screen time (PC).
+  Wellbeing? wellbeing;
 
   /// Named lists of actions run with one sentence (PC).
   Routines? routines;

@@ -25,6 +25,7 @@ import 'doc_index_job.dart';
 import 'doc_reader.dart';
 import 'pc_guard.dart';
 import 'tidy_files.dart';
+import 'wellbeing.dart';
 import 'window_commands.dart';
 
 class PcFeatures {
@@ -316,6 +317,7 @@ class PcFeatures {
 
   List<AuraTool> get tools => [
     _newsTool,
+    ...wellbeing.tools,
     _focusTool,
     _gameTool,
     _screenReminderTool,
@@ -344,6 +346,7 @@ class PcFeatures {
     // Once: a second start doubled every watcher (each warning said twice).
     if (_started) return;
     _started = true;
+    unawaited(wellbeing.load());
     brain.contextReminders = contextReminders;
     brain.onUserText = (t) => unawaited(style.observe(t));
     unawaited(docs.load());
@@ -466,6 +469,7 @@ class PcFeatures {
               );
             }
           }
+          unawaited(wellbeing.tick(idleSeconds: s.idleSeconds));
           // Telegram and WhatsApp show the unread count in their title.
           final counts = <String, int>{};
           for (final t in sys.windowTitles()) {
@@ -713,6 +717,13 @@ class PcFeatures {
 
   /// Said aloud, or only on screen while the user is busy (a call, a
   /// film, a game).
+  /// Eyes, water, posture and screen time.
+  late final wellbeing = Wellbeing(
+    _mem,
+    tell: _tell,
+    busy: () => gameMode.value || focusUntil != null || meeting.running,
+  );
+
   void _tell(String text) {
     if (brain.state.focusMode) {
       brain.suggest(text);

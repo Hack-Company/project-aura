@@ -1038,6 +1038,7 @@ class AuraServices {
         ..setFocus = f.focus
         ..focusUntil = (() => f.focusUntil)
         ..interests = f.interests
+        ..wellbeing = f.wellbeing
         ..setInterests = f.setInterests;
     }
     dashboard.reminders = rem;

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:aura_app/src/adapters/dictation_key.dart';
 import 'package:aura_app/src/adapters/live_subtitles.dart';
+import 'package:aura_app/src/features/wellbeing.dart';
 import 'package:aura_app/src/adapters/pc_tools.dart';
 import 'package:aura_app/src/adapters/routines.dart';
 import 'package:aura_app/src/adapters/screen_text.dart';
@@ -482,5 +483,60 @@ void main() {
       (t.widget(find.byKey(const Key('fin-total'))) as Text).data,
       '€ 12,50',
     );
+  });
+
+  test('wellbeing: nudges only while at the PC, not when busy', () async {
+    final said = <String>[];
+    var busy = false;
+    final w = Wellbeing(
+      InMemoryStore(),
+      tell: said.add,
+      busy: () => busy,
+      now: () => DateTime(2026, 12, 17, 11),
+    );
+    await w.save(
+      const WellbeingSettings(eyesEvery: 20, water: false, posture: false),
+    );
+    for (var i = 0; i < 39; i++) {
+      await w.tick(idleSeconds: 5);
+    }
+    expect(said, isEmpty);
+    busy = true;
+    await w.tick(idleSeconds: 5);
+    expect(said, isEmpty); // in a game: no nudge
+    busy = false;
+    await w.tick(idleSeconds: 5);
+    expect(said, hasLength(1));
+    // A real break resets the count.
+    await w.tick(idleSeconds: 400);
+    for (var i = 0; i < 30; i++) {
+      await w.tick(idleSeconds: 5);
+    }
+    expect(said, hasLength(1));
+    expect(await w.screenMinutes(), 35);
+  });
+
+  testWidgets('wellbeing panel: a glass of water, reminders off', (t) async {
+    final w = Wellbeing(InMemoryStore(), tell: (_) {}, busy: () => false);
+    await _show(t, WellbeingPanel(wellbeing: w, palette: _p));
+    await t.runAsync(() async {
+      await t.tap(find.byKey(const Key('wb-drink')));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await t.pump();
+    expect(
+      (t.widget(find.byKey(const Key('wb-glasses'))) as Text).data,
+      '1',
+    );
+    await t.runAsync(() async {
+      await t.tap(find.byKey(const Key('wb-water')));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await t.pump();
+    expect(w.settings.water, isFalse);
+    await t.tap(find.byKey(const Key('wb-break')));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('19'), findsOneWidget);
+    await t.pump(const Duration(seconds: 20));
   });
 }

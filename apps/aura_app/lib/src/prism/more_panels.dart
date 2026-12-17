@@ -26,6 +26,7 @@ import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
 import '../adapters/live_subtitles.dart';
 import '../adapters/routines.dart';
+import '../features/wellbeing.dart';
 import '../adapters/thermal.dart';
 import '../adapters/weather.dart';
 import 'command_palette.dart';
@@ -147,6 +148,15 @@ List<PaletteEntry> morePanels(
       keywords: 'soldi spese abbonamenti bollette pagamenti budget conti',
       group: 'Pannelli',
       run: () => unawaited(openFinancesPanel(context, d, p)),
+    ),
+  if (d.wellbeing != null)
+    PaletteEntry(
+      title: 'Benessere',
+      subtitle: 'Occhi, acqua, postura e tempo allo schermo',
+      icon: Icons.spa_outlined,
+      keywords: 'salute pausa occhi acqua bere postura schiena schermo',
+      group: 'Pannelli',
+      run: () => unawaited(openWellbeingPanel(context, d, p)),
     ),
   if (d.pomodoro != null)
     PaletteEntry(
@@ -4545,4 +4555,290 @@ class _DonutPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DonutPainter old) => true;
+}
+
+// ---- Wellbeing -------------------------------------------------------------
+
+Future<void> openWellbeingPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Benessere',
+      icon: Icons.spa_outlined,
+      maxWidth: 900,
+      child: (_) => WellbeingPanel(wellbeing: d.wellbeing!, palette: p),
+    );
+
+class WellbeingPanel extends StatefulWidget {
+  const WellbeingPanel({
+    super.key,
+    required this.wellbeing,
+    required this.palette,
+  });
+  final Wellbeing wellbeing;
+  final LookPalette palette;
+
+  @override
+  State<WellbeingPanel> createState() => _WellbeingPanelState();
+}
+
+class _WellbeingPanelState extends State<WellbeingPanel> {
+  int _glasses = 0, _screen = 0;
+  int? _break; // seconds left of the guided eye break
+  Timer? _breakTimer;
+
+  Wellbeing get _w => widget.wellbeing;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _breakTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final g = await _w.glasses();
+    final s = await _w.screenMinutes();
+    if (mounted) {
+      setState(() {
+        _glasses = g;
+        _screen = s;
+      });
+    }
+  }
+
+  Future<void> _drink(int n) async {
+    final g = await _w.drink(n);
+    if (mounted) setState(() => _glasses = g);
+  }
+
+  Future<void> _set(WellbeingSettings s) async {
+    await _w.save(s);
+    if (mounted) setState(() {});
+  }
+
+  void _startBreak() {
+    _breakTimer?.cancel();
+    setState(() => _break = 20);
+    _breakTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return t.cancel();
+      setState(() => _break = _break! - 1);
+      if (_break! <= 0) {
+        t.cancel();
+        setState(() => _break = null);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final s = _w.settings;
+    const water = Color(0xFF5EE7FF);
+    final goal = s.glassesGoal;
+    final waterCard = Container(
+      padding: const EdgeInsets.all(16),
+      decoration: glassPlate(p),
+      child: Column(
+        children: [
+          Text(
+            'ACQUA DI OGGI',
+            style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: 140,
+            height: 140,
+            child: CustomPaint(
+              painter: _RingPainter((_glasses / goal).clamp(0, 1), water),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '$_glasses',
+                      key: const Key('wb-glasses'),
+                      style: const TextStyle(
+                        fontSize: 40,
+                        fontWeight: FontWeight.w200,
+                      ),
+                    ),
+                    Text('su $goal bicchieri', style: _muted),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Uno in meno',
+                onPressed: _glasses == 0 ? null : () => _drink(-1),
+                icon: const Icon(Icons.remove),
+              ),
+              FilledButton.icon(
+                key: const Key('wb-drink'),
+                onPressed: () => _drink(1),
+                icon: const Icon(Icons.water_drop_outlined, size: 18),
+                label: const Text('Ho bevuto'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final screenCard = Container(
+      padding: const EdgeInsets.all(16),
+      decoration: glassPlate(p),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'SCHERMO OGGI',
+            style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${_screen ~/ 60} h ${_screen % 60} min',
+            style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w200),
+          ),
+          Text('di uso attivo del PC', style: _muted.copyWith(fontSize: 12)),
+          const SizedBox(height: 14),
+          if (_break case final b?)
+            Row(
+              children: [
+                SizedBox(
+                  width: 54,
+                  height: 54,
+                  child: CustomPaint(
+                    painter: _RingPainter(b / 20, p.a),
+                    child: Center(child: Text('$b')),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Guarda qualcosa lontano almeno sei metri e sbatti le '
+                    'palpebre.',
+                  ),
+                ),
+              ],
+            )
+          else
+            FilledButton.tonalIcon(
+              key: const Key('wb-break'),
+              onPressed: _startBreak,
+              icon: const Icon(Icons.visibility_outlined, size: 18),
+              label: const Text('Pausa occhi di 20 secondi'),
+            ),
+        ],
+      ),
+    );
+    Widget reminder({
+      required String title,
+      required String text,
+      required IconData icon,
+      required bool on,
+      required int every,
+      required List<int> choices,
+      required WellbeingSettings Function(bool on, int every) change,
+      required Key key,
+    }) => Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+      decoration: glassPlate(p, on: on),
+      child: Row(
+        children: [
+          Icon(icon, color: on ? p.a : Colors.white38),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Text(text, style: _muted.copyWith(fontSize: 12)),
+              ],
+            ),
+          ),
+          DropdownButton<int>(
+            value: choices.contains(every) ? every : choices.first,
+            underline: const SizedBox(),
+            items: [
+              for (final c in choices)
+                DropdownMenuItem(value: c, child: Text('ogni $c min')),
+            ],
+            onChanged: on ? (v) => _set(change(on, v ?? every)) : null,
+          ),
+          Switch(key: key, value: on, onChanged: (v) => _set(change(v, every))),
+        ],
+      ),
+    );
+    return ListView(
+      children: [
+        LayoutBuilder(
+          builder: (context, box) => box.maxWidth > 640
+              ? IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: waterCard),
+                      const SizedBox(width: 12),
+                      Expanded(child: screenCard),
+                    ],
+                  ),
+                )
+              : Column(
+                  children: [waterCard, const SizedBox(height: 12), screenCard],
+                ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          'Ti ricordo solo mentre usi il PC, mai durante giochi, Focus o '
+          'chiamate.',
+          style: _muted.copyWith(fontSize: 12),
+        ),
+        const SizedBox(height: 8),
+        reminder(
+          title: 'Occhi',
+          text: 'Venti secondi lontano dallo schermo',
+          icon: Icons.visibility_outlined,
+          on: s.eyes,
+          every: s.eyesEvery,
+          choices: const [20, 30, 40, 60],
+          change: (on, e) => s.copyWith(eyes: on, eyesEvery: e),
+          key: const Key('wb-eyes'),
+        ),
+        reminder(
+          title: 'Acqua',
+          text: 'Dalle 9 alle 21, finché non arrivi all\'obiettivo',
+          icon: Icons.water_drop_outlined,
+          on: s.water,
+          every: s.waterEvery,
+          choices: const [45, 60, 75, 90, 120],
+          change: (on, e) => s.copyWith(water: on, waterEvery: e),
+          key: const Key('wb-water'),
+        ),
+        reminder(
+          title: 'Postura',
+          text: 'Schiena, spalle, alzarsi un attimo',
+          icon: Icons.accessibility_new,
+          on: s.posture,
+          every: s.postureEvery,
+          choices: const [30, 45, 50, 60, 90],
+          change: (on, e) => s.copyWith(posture: on, postureEvery: e),
+          key: const Key('wb-posture'),
+        ),
+      ],
+    );
+  }
 }
