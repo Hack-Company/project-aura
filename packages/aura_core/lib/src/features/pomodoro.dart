@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../ports.dart';
 import '../reminders.dart';
 
@@ -9,6 +11,7 @@ class Pomodoro {
   final Reminders reminders;
   final DateTime Function() _now;
   static const tag = 'Pomodoro';
+  static const planKey = 'pomodoro:plan';
 
   Future<String> start({int work = 25, int rest = 5, int rounds = 4}) async {
     await stop();
@@ -16,6 +19,15 @@ class Pomodoro {
     rest = rest.clamp(1, 60);
     rounds = rounds.clamp(1, 8);
     var at = _now();
+    await reminders.memory.remember(
+      planKey,
+      jsonEncode({
+        'start': at.toIso8601String(),
+        'work': work,
+        'rest': rest,
+        'rounds': rounds,
+      }),
+    );
     for (var r = 1; r <= rounds; r++) {
       at = at.add(Duration(minutes: work));
       await reminders.add(
@@ -38,6 +50,7 @@ class Pomodoro {
   }
 
   Future<String> stop() async {
+    await reminders.memory.forget(planKey);
     var n = 0;
     for (final p in await reminders.pending()) {
       if (p.text.startsWith(tag)) {
@@ -46,6 +59,52 @@ class Pomodoro {
       }
     }
     return n == 0 ? 'nessun pomodoro in corso' : 'pomodoro fermato';
+  }
+
+  /// Where the session is now: work or break, which block, time left in
+  /// this phase and its length. Null with no session.
+  Future<({bool rest, int round, int rounds, Duration left, Duration length})?>
+  current() async {
+    final raw = await reminders.memory.recall(planKey);
+    if (raw == null) return null;
+    final Map<String, Object?> p;
+    try {
+      p = (jsonDecode(raw) as Map).cast();
+    } catch (_) {
+      return null;
+    }
+    final start = DateTime.tryParse('${p['start']}');
+    if (start == null) return null;
+    final work = Duration(minutes: _int(p['work'], 25));
+    final rest = Duration(minutes: _int(p['rest'], 5));
+    final rounds = _int(p['rounds'], 4);
+    var t = start;
+    final now = _now();
+    for (var r = 1; r <= rounds; r++) {
+      t = t.add(work);
+      if (now.isBefore(t)) {
+        return (
+          rest: false,
+          round: r,
+          rounds: rounds,
+          left: t.difference(now),
+          length: work,
+        );
+      }
+      if (r == rounds) break;
+      t = t.add(rest);
+      if (now.isBefore(t)) {
+        return (
+          rest: true,
+          round: r,
+          rounds: rounds,
+          left: t.difference(now),
+          length: rest,
+        );
+      }
+    }
+    await reminders.memory.forget(planKey);
+    return null;
   }
 
   Future<String> status() async {

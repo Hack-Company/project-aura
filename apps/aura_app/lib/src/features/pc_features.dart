@@ -93,6 +93,10 @@ class PcFeatures {
   static String _hm(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+  /// Starts (minutes > 0) or ends the focus session, as the tool does.
+  Future<String> focus(int minutes, [String goal = '']) =>
+      _focusTool.run({'minuti': minutes, 'obiettivo': goal});
+
   late final _focusTool = FunctionTool(
     name: 'concentrazione',
     description:

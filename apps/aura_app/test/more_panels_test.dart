@@ -1,4 +1,5 @@
 import 'package:aura_app/src/adapters/wifi.dart';
+import 'package:aura_app/src/prism/dashboard.dart';
 import 'package:aura_app/src/prism/look_palette.dart';
 import 'package:aura_app/src/prism/more_panels.dart';
 import 'package:aura_core/aura_core.dart';
@@ -74,5 +75,30 @@ void main() {
       'Casa Rossi 5G',
     );
     expect(WifiName.parse('    Stato : disconnesso\n'), isNull);
+  });
+  testWidgets('focus: start a pomodoro with the shield, then stop', (t) async {
+    final m = InMemoryStore();
+    final focus = <int>[];
+    DateTime? until;
+    final d = Dashboard()
+      ..pomodoro = Pomodoro(Reminders(m))
+      ..setFocus = ((min) async {
+        focus.add(min);
+        until = min == 0 ? null : DateTime.now();
+        return 'ok';
+      })
+      ..focusUntil = (() => until);
+    await _show(t, FocusPanel(dashboard: d, palette: _p));
+    expect(find.text('25:00'), findsOneWidget);
+    await t.tap(find.text('2'));
+    await t.tap(find.byKey(const Key('focus-start')));
+    await t.pump(const Duration(milliseconds: 50));
+    await t.pump(const Duration(seconds: 1));
+    expect(focus, [55]);
+    expect(find.text('blocco 1 di 2'), findsOneWidget);
+    await t.tap(find.byKey(const Key('focus-stop')));
+    await t.pump(const Duration(milliseconds: 50));
+    expect(focus, [55, 0]);
+    await t.pumpWidget(const SizedBox());
   });
 }

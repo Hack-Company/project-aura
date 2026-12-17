@@ -3,8 +3,11 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
 
-import 'package:aura_core/aura_core.dart' show LifeKit, QuickNote, QuickNotes;
+import 'package:aura_core/aura_core.dart'
+    show LifeKit, Pomodoro, QuickNote, QuickNotes;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -29,6 +32,15 @@ List<PaletteEntry> morePanels(
       keywords: 'appunti annota promemoria',
       group: 'Pannelli',
       run: () => unawaited(openNotesPanel(context, d, p)),
+    ),
+  if (d.pomodoro != null)
+    PaletteEntry(
+      title: 'Focus',
+      subtitle: 'Pomodoro, distrazioni via, musica di concentrazione',
+      icon: Icons.center_focus_strong,
+      keywords: 'concentrazione pomodoro studio lavoro non disturbare',
+      group: 'Pannelli',
+      run: () => unawaited(openFocusPanel(context, d, p)),
     ),
   if (d.life != null)
     PaletteEntry(
@@ -644,4 +656,317 @@ class _PlacesPanelState extends State<PlacesPanel> {
             ),
     );
   }
+}
+
+// ---- Focus (Pomodoro, distractions away, focus music) ----------------------
+
+Future<void> openFocusPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Focus',
+      icon: Icons.center_focus_strong,
+      maxWidth: 860,
+      maxHeight: 600,
+      child: (_) => FocusPanel(dashboard: d, palette: p),
+    );
+
+/// Opens a link or app address with Windows (Spotify, settings...).
+Future<void> openWithWindows(String uri) async {
+  if (!Platform.isWindows) return;
+  await Process.start('rundll32', ['url.dll,FileProtocolHandler', uri]);
+}
+
+class FocusPanel extends StatefulWidget {
+  const FocusPanel({super.key, required this.dashboard, required this.palette});
+  final Dashboard dashboard;
+  final LookPalette palette;
+
+  @override
+  State<FocusPanel> createState() => _FocusPanelState();
+}
+
+class _FocusPanelState extends State<FocusPanel> {
+  ({bool rest, int round, int rounds, Duration left, Duration length})? _now;
+  int _work = 25, _rest = 5, _rounds = 4;
+  bool _shield = true, _music = false;
+  Timer? _tick;
+  String? _note;
+
+  Pomodoro get _pomodoro => widget.dashboard.pomodoro!;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final c = await _pomodoro.current();
+    if (mounted) setState(() => _now = c);
+  }
+
+  Future<void> _start() async {
+    await _pomodoro.start(work: _work, rest: _rest, rounds: _rounds);
+    final total = _work * _rounds + _rest * (_rounds - 1);
+    if (_shield) await widget.dashboard.setFocus?.call(total);
+    if (_music) await _playMusic();
+    await _load();
+  }
+
+  Future<void> _stop() async {
+    await _pomodoro.stop();
+    if (widget.dashboard.focusUntil?.call() != null) {
+      await widget.dashboard.setFocus?.call(0);
+    }
+    await _load();
+  }
+
+  /// Focus music: through the linked Spotify when there is one, otherwise
+  /// the Spotify app opens on a search.
+  Future<void> _playMusic() async {
+    final s = widget.dashboard.spotify;
+    if (s != null && await s.linked) {
+      final found = await s.search('deep focus');
+      final pick =
+          found.where((i) => i.uri.contains('playlist')).firstOrNull ??
+          found.firstOrNull;
+      if (pick != null) {
+        final why = await s.play(pick.uri);
+        if (why == null) return;
+        if (mounted) setState(() => _note = why);
+      }
+    }
+    await openWithWindows('spotify:search:deep%20focus');
+  }
+
+  String _mmss(Duration d) =>
+      '${d.inMinutes.toString().padLeft(2, '0')}:'
+      '${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+
+  Widget _chips(
+    String label,
+    List<int> values,
+    int value,
+    void Function(int) set, {
+    String unit = ' min',
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: _muted.copyWith(fontSize: 12)),
+      const SizedBox(height: 4),
+      Wrap(
+        spacing: 6,
+        children: [
+          for (final v in values)
+            ChoiceChip(
+              label: Text('$v$unit'),
+              selected: v == value,
+              onSelected: (_) => setState(() => set(v)),
+            ),
+        ],
+      ),
+      const SizedBox(height: 10),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final n = _now;
+    final running = n != null;
+    final progress = running
+        ? 1 - n.left.inMilliseconds / n.length.inMilliseconds.clamp(1, 1 << 40)
+        : 0.0;
+    final dial = AspectRatio(
+      aspectRatio: 1,
+      child: CustomPaint(
+        painter: _RingPainter(
+          progress.toDouble(),
+          running && n.rest ? p.b : p.a,
+        ),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                running ? (n.rest ? 'PAUSA' : 'CONCENTRAZIONE') : 'PRONTO',
+                style: const TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 3,
+                  color: Colors.white60,
+                ),
+              ),
+              Text(
+                running ? _mmss(n.left) : _mmss(Duration(minutes: _work)),
+                key: const Key('focus-time'),
+                style: const TextStyle(
+                  fontSize: 54,
+                  fontWeight: FontWeight.w300,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              Text(
+                running
+                    ? 'blocco ${n.round} di ${n.rounds}'
+                    : '$_rounds blocchi',
+                style: _muted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final controls = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!running) ...[
+          _chips(
+            'Concentrazione',
+            const [15, 25, 45, 50],
+            _work,
+            (v) => _work = v,
+          ),
+          _chips('Pausa', const [5, 10, 15], _rest, (v) => _rest = v),
+          _chips(
+            'Blocchi',
+            const [1, 2, 3, 4],
+            _rounds,
+            (v) => _rounds = v,
+            unit: '',
+          ),
+          if (widget.dashboard.setFocus != null)
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              value: _shield,
+              onChanged: (v) => setState(() => _shield = v),
+              title: const Text('Metti da parte le distrazioni'),
+              subtitle: const Text(
+                'Social, video e giochi si chiudono in secondo piano; Aura '
+                'resta zitta fino alla fine.',
+                style: _muted,
+              ),
+            ),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            value: _music,
+            onChanged: (v) => setState(() => _music = v),
+            title: const Text('Musica di concentrazione'),
+            subtitle: const Text('Da Spotify', style: _muted),
+          ),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            key: const Key('focus-start'),
+            onPressed: _start,
+            icon: const Icon(Icons.play_arrow),
+            label: const Text('Inizia'),
+          ),
+        ] else ...[
+          Text(
+            n.rest
+                ? 'Alzati, guarda lontano, bevi un bicchiere d\'acqua.'
+                : 'Una cosa sola. Ti avviso io quando è ora di staccare.',
+            style: const TextStyle(fontSize: 16),
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: _playMusic,
+            icon: const Icon(Icons.music_note),
+            label: const Text('Musica di concentrazione'),
+          ),
+          const SizedBox(height: 8),
+          FilledButton.tonalIcon(
+            key: const Key('focus-stop'),
+            onPressed: _stop,
+            icon: const Icon(Icons.stop),
+            label: const Text('Ferma'),
+          ),
+        ],
+        const SizedBox(height: 10),
+        TextButton.icon(
+          onPressed: () => openWithWindows('ms-settings:notifications'),
+          icon: const Icon(Icons.notifications_paused_outlined, size: 18),
+          label: const Text('Non disturbare di Windows'),
+        ),
+        if (_note case final t?) Text(t, style: _muted.copyWith(fontSize: 12)),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, box) => box.maxWidth >= 640
+          ? Row(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: dial,
+                  ),
+                ),
+                const SizedBox(width: 20),
+                SizedBox(
+                  width: 340,
+                  child: SingleChildScrollView(child: controls),
+                ),
+              ],
+            )
+          : SingleChildScrollView(
+              child: Column(
+                children: [
+                  SizedBox(height: 280, child: dial),
+                  controls,
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  _RingPainter(this.progress, this.color);
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.shortestSide / 2 - 14;
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 10
+        ..color = Colors.white.withValues(alpha: 0.08),
+    );
+    final rect = Rect.fromCircle(center: c, radius: r);
+    canvas.drawArc(
+      rect,
+      -math.pi / 2,
+      2 * math.pi * progress.clamp(0, 1),
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 10
+        ..strokeCap = StrokeCap.round
+        ..shader = SweepGradient(
+          startAngle: -math.pi / 2,
+          endAngle: 3 * math.pi / 2,
+          colors: [color.withValues(alpha: 0.4), color],
+          transform: const GradientRotation(-math.pi / 2),
+        ).createShader(rect)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.solid, 3),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) =>
+      old.progress != progress || old.color != color;
 }

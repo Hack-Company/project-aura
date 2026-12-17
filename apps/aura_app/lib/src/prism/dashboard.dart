@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:aura_core/aura_core.dart' show LifeKit, QuickNotes, Reminders;
+import 'package:aura_core/aura_core.dart'
+    show LifeKit, Pomodoro, QuickNotes, Reminders;
 import 'package:flutter/foundation.dart';
 
 import '../adapters/connections.dart';
@@ -46,6 +47,12 @@ class Dashboard extends ChangeNotifier {
 
   /// Quick notes, for their panel (set by the app).
   QuickNotes? notes;
+
+  /// Focus sessions: the Pomodoro, and the PC's own focus mode (set by
+  /// the app on the PC).
+  Pomodoro? pomodoro;
+  Future<String> Function(int minutes)? setFocus;
+  DateTime? Function()? focusUntil;
   Reminders? reminders;
 
   /// The first event after today, shown when today is free.
