@@ -1,4 +1,5 @@
-import 'package:aura_app/src/adapters/sys_load.dart';
+import 'package:aura_app/src/adapters/sys_load_stub.dart'
+    if (dart.library.ffi) 'package:aura_app/src/adapters/sys_load.dart';
 import 'package:aura_app/src/adapters/thermal.dart';
 import 'package:aura_app/src/adapters/wifi.dart';
 import 'package:aura_app/src/prism/dashboard.dart';
@@ -125,13 +126,18 @@ void main() {
   });
   test('thermal: zones in tenths of kelvin, fans, throttling', () {
     final r = ThermalReading.parse(
-      'Z|\_TZ.THRM|3652|100\r\nZ|\_TZ.BAD|0|100\nF|Ventola|OK|\nF|Ventola 2|OK|2400\n',
+      [
+        r'Z|\_TZ.THRM|3652|100',
+        r'Z|\_TZ.BAD|0|100',
+        'F|Ventola|OK|',
+        'F|Ventola 2|OK|2400',
+      ].join('\r\n'),
     );
     expect(r.zones.single.name, 'THRM');
     expect(r.hottest!.round(), 92);
     expect(r.throttling, isFalse);
     expect(r.fans.map((f) => f.rpm), [null, 2400]);
-    expect(ThermalReading.parse('Z|\_TZ.X|3400|80').throttling, isTrue);
+    expect(ThermalReading.parse(r'Z|_TZ.X|3400|80').throttling, isTrue);
   });
 
   testWidgets('pc monitor: gauges, heat and battery', (t) async {
@@ -149,7 +155,7 @@ void main() {
       PcPanel(
         dashboard: d,
         palette: _p,
-        readHeat: () async => ThermalReading.parse('Z|\_TZ.THRM|3332|100'),
+        readHeat: () async => ThermalReading.parse(r'Z|_TZ.THRM|3332|100'),
       ),
     );
     expect(find.text('42%'), findsOneWidget);

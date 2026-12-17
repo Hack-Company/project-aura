@@ -35,7 +35,7 @@ class ThermalReading {
         if (tenthK == null || tenthK <= 0) continue;
         final c = tenthK / 10 - 273.15;
         if (c < 5 || c > 130) continue; // a zone that reports nonsense
-        final name = f[1].replaceAll(RegExp(r'^\_TZ\.'), '');
+        final name = f[1].replaceAll(RegExp(r'^\\?_TZ\.'), '');
         zones.add((
           name: name,
           celsius: c,
