@@ -15,6 +15,7 @@ import 'prism/aura_stage.dart';
 import 'prism/home_widgets.dart';
 import 'game_mode.dart';
 import 'prism/aura_mood.dart';
+import 'prism/live_wallpaper.dart';
 import 'prism/look_palette.dart';
 import 'prism/panels.dart';
 import 'prism/widgets_page.dart';
@@ -216,6 +217,7 @@ class _HomePageState extends State<HomePage>
     super.initState();
     _loadWidgets();
     unawaited(_startMood());
+    unawaited(_startWallpaper());
     widget.services.dashboard.ask = _ask;
     unawaited(_loadChat());
     _subs
@@ -515,6 +517,40 @@ class _HomePageState extends State<HomePage>
     return ((a + d * Curves.easeInOut.transform(t)) % 1 + 1) % 1;
   }
 
+  // ---- Aura on the desktop -------------------------------------------
+
+  LiveWallpaper? _wallpaper;
+
+  Future<void> _startWallpaper() async {
+    final s = widget.services;
+    if (s.dashboard.pc == null) return;
+    final w = _wallpaper = LiveWallpaper(
+      s.memory,
+      scene: () {
+        final d = s.dashboard;
+        final now = DateTime.now();
+        final next = d.agenda
+            .where((e) => !e.allDay && e.start.isAfter(now))
+            .firstOrNull;
+        String two(int v) => v.toString().padLeft(2, '0');
+        return WallpaperScene(
+          palette: _palette,
+          now: now,
+          mood: _moodOn ? _mood.label : '',
+          weather: d.weatherText?.split(RegExp(r'[.;]')).first.trim(),
+          next: next == null
+              ? null
+              : 'Prossimo: ${two(next.start.hour)}:${two(next.start.minute)} '
+                    '${next.title}',
+        );
+      },
+    );
+    if (!s.brain.tools.any((t) => t.name == 'sfondo_aura')) {
+      s.brain.tools.addAll(w.tools);
+    }
+    await w.start();
+  }
+
   Future<void> _toggleMood() async {
     _moodOn = !_moodOn;
     await widget.services.memory.remember(_moodKey, '$_moodOn');
@@ -608,10 +644,22 @@ class _HomePageState extends State<HomePage>
           group: 'Voce',
           run: () => services.setMicMuted(!services.micMuted.value),
         ),
+      if (_wallpaper case final w?)
+        PaletteEntry(
+          title: w.on.value
+              ? 'Sfondo di Aura: spegni'
+              : 'Sfondo di Aura sul desktop',
+          subtitle: w.on.value
+              ? 'Torna il tuo sfondo di prima'
+              : 'Il nucleo, il giorno, il meteo e il prossimo impegno, '
+                    "aggiornati ogni quarto d'ora",
+          icon: Icons.wallpaper,
+          keywords: 'sfondo desktop wallpaper schermo',
+          group: 'Aspetto',
+          run: () => unawaited(w.setOn(!w.on.value)),
+        ),
       PaletteEntry(
-        title: _moodOn
-            ? 'Umore di Aura: spegni'
-            : 'Umore di Aura: accendi',
+        title: _moodOn ? 'Umore di Aura: spegni' : 'Umore di Aura: accendi',
         subtitle: _moodOn
             ? 'Ora: ${_mood.label}. Il colore segue quello che succede'
             : 'Il colore resta quello scelto da te',
