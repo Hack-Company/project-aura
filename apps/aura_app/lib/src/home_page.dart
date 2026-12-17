@@ -13,6 +13,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'prism/aura_stage.dart';
 import 'prism/home_widgets.dart';
+import 'game_mode.dart';
+import 'prism/aura_mood.dart';
 import 'prism/look_palette.dart';
 import 'prism/panels.dart';
 import 'prism/widgets_page.dart';
@@ -29,7 +31,8 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage>
+    with SingleTickerProviderStateMixin {
   late final List<AuraWidgetSpec> _specs = builtInWidgets(
     desktop: widget.services.dashboard.pc != null,
   );
@@ -212,6 +215,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _loadWidgets();
+    unawaited(_startMood());
     widget.services.dashboard.ask = _ask;
     unawaited(_loadChat());
     _subs
@@ -273,6 +277,9 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _saveChat?.cancel();
+    _moodTimer?.cancel();
+    _hueCtl.dispose();
+    gameMode.removeListener(_updateMood);
     _layout.dispose();
     for (final s in _subs) {
       s.cancel();
@@ -438,6 +445,83 @@ class _HomePageState extends State<HomePage> {
     await _brain.init();
   }
 
+  // ---- Aura's mood --------------------------------------------------
+
+  static const _moodKey = 'mood:on';
+  bool _moodOn = true;
+  AuraMood _mood = AuraMood.normal;
+  Timer? _moodTimer;
+
+  Future<void> _startMood() async {
+    _moodOn = await widget.services.memory.recall(_moodKey) != 'false';
+    gameMode.addListener(_updateMood);
+    _moodTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => _updateMood(),
+    );
+    _updateMood();
+  }
+
+  void _updateMood() {
+    final d = widget.services.dashboard;
+    final now = DateTime.now();
+    final soon = d.alarms.any(
+      (a) =>
+          !a.timer && a.at.isAfter(now) && a.at.difference(now).inMinutes < 10,
+    );
+    final m = _moodOn
+        ? AuraMood.of(
+            now: now,
+            focus: d.focusUntil?.call() != null,
+            game: gameMode.value,
+            urgent: soon,
+            rain: RegExp(
+              r'pioggia|rovesc|temporal',
+            ).hasMatch(d.weatherText?.toLowerCase() ?? ''),
+          )
+        : AuraMood.normal;
+    if (m != _mood && mounted) setState(() => _mood = m);
+  }
+
+  // The core's colour glides to the mood's in a few seconds.
+  late final _hueCtl = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 3),
+  );
+  double? _hueFrom, _hueTo;
+
+  double _shownHue(double target) {
+    final to = _hueTo;
+    if (to == null) {
+      _hueFrom = _hueTo = target;
+      return target;
+    }
+    if (target != to) {
+      final now = _lerpHue(_hueFrom!, to, _hueCtl.value);
+      _hueFrom = now;
+      _hueTo = target;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _hueCtl.forward(from: 0),
+      );
+      return now;
+    }
+    return _lerpHue(_hueFrom!, to, _hueCtl.value);
+  }
+
+  static double _lerpHue(double a, double b, double t) {
+    var d = b - a;
+    if (d > 0.5) d -= 1;
+    if (d < -0.5) d += 1;
+    return ((a + d * Curves.easeInOut.transform(t)) % 1 + 1) % 1;
+  }
+
+  Future<void> _toggleMood() async {
+    _moodOn = !_moodOn;
+    await widget.services.memory.remember(_moodKey, '$_moodOn');
+    _updateMood();
+    if (mounted) setState(() {});
+  }
+
   /// The look in use, for what opens from a shortcut.
   LookPalette _palette = LookPalette.of(AuraLook.prism, 0);
 
@@ -524,6 +608,18 @@ class _HomePageState extends State<HomePage> {
           group: 'Voce',
           run: () => services.setMicMuted(!services.micMuted.value),
         ),
+      PaletteEntry(
+        title: _moodOn
+            ? 'Umore di Aura: spegni'
+            : 'Umore di Aura: accendi',
+        subtitle: _moodOn
+            ? 'Ora: ${_mood.label}. Il colore segue quello che succede'
+            : 'Il colore resta quello scelto da te',
+        icon: Icons.palette_outlined,
+        keywords: 'colore orb umore mood aspetto',
+        group: 'Aspetto',
+        run: () => unawaited(_toggleMood()),
+      ),
       if (hasAuraFolder)
         PaletteEntry(
           title: 'Cartella di Aura (esportazioni e log)',
@@ -566,7 +662,10 @@ class _HomePageState extends State<HomePage> {
       const SingleActivator(LogicalKeyboardKey.space, control: true): () =>
           _openPalette(context),
     },
-    child: _build(context),
+    child: AnimatedBuilder(
+      animation: _hueCtl,
+      builder: (context, _) => _build(context),
+    ),
   );
 
   Widget _build(BuildContext context) {
@@ -574,6 +673,7 @@ class _HomePageState extends State<HomePage> {
     return ValueListenableBuilder<(AuraLook, double)>(
       valueListenable: services.look,
       builder: (context, look, _) {
+        look = (look.$1, _shownHue(_mood.hueFor(look.$1, look.$2)));
         final palette = LookPalette.of(look.$1, look.$2);
         _palette = palette;
         return LayoutBuilder(
