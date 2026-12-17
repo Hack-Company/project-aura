@@ -57,9 +57,14 @@ class Glass extends StatelessWidget {
           end: Alignment.bottomCenter,
           colors: contrast
               ? const [Color(0xF0000000), Color(0xF0000000)]
+              // Clear glass: a light frost at the top, little tint, so the
+              // scene shows through.
               : [
-                  Color.alphaBlend(const Color(0x1FFFFFFF), palette.panel),
-                  palette.panel.withValues(alpha: palette.panel.a * 0.75),
+                  Color.alphaBlend(
+                    const Color(0x26FFFFFF),
+                    palette.panel.withValues(alpha: palette.panel.a * 0.6),
+                  ),
+                  palette.panel.withValues(alpha: palette.panel.a * 0.4),
                 ],
         ),
       ),
@@ -112,7 +117,7 @@ class _GlassEdge extends CustomPainter {
           end: Alignment.bottomRight,
           colors: contrast
               ? const [Colors.white, Colors.white70]
-              : [const Color(0x8CFFFFFF), edge, const Color(0x14FFFFFF)],
+              : [const Color(0xB3FFFFFF), edge, const Color(0x29FFFFFF)],
           stops: contrast ? null : const [0, 0.45, 1],
         ).createShader(rect),
     );
@@ -125,7 +130,7 @@ class _GlassEdge extends CustomPainter {
         ..shader = const LinearGradient(
           begin: Alignment(-1, -1),
           end: Alignment(0.2, 0.4),
-          colors: [Color(0x14FFFFFF), Color(0x00FFFFFF)],
+          colors: [Color(0x24FFFFFF), Color(0x00FFFFFF)],
         ).createShader(rect),
     );
     canvas.restore();

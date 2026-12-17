@@ -236,7 +236,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
       child: InkWell(
         key: const Key('weather-town'),
         borderRadius: BorderRadius.circular(18),
-        onTap: () => askTown(c, d),
+        onTap: () => openWeatherPanel(c, d, p),
         child: GlassPanel(
           palette: p,
           label: d.town == null ? 'Meteo' : 'Meteo · ${d.town}',
@@ -351,18 +351,7 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
               'Vuota. Di\' "aggiungi il latte alla spesa".',
               style: _muted,
             )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final i in d.shopping.take(8))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text('• $i'),
-                  ),
-                if (d.shopping.length > 8)
-                  Text('e altre ${d.shopping.length - 8}', style: _muted),
-              ],
-            ),
+          : ShoppingColumns(items: d.shopping, palette: p),
     ),
   ),
   AuraWidgetSpec(

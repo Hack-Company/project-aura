@@ -1,14 +1,20 @@
 /// The big glass panels a home panel opens when touched: the calendar
-/// (month, week, day), the shopping list written by hand, alarms and
-/// timers in two tabs.
+/// (month, week, day), the weather forecast, the shopping list written by
+/// hand, alarms and timers with a clock to set them.
 library;
+
+import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../adapters/ics_calendar.dart';
+import '../adapters/weather.dart';
 import 'dashboard.dart';
 import 'glass.dart';
+import 'home_widgets.dart' show askTown;
 import 'look_palette.dart';
+import 'weather_scene.dart';
 
 const _muted = TextStyle(color: Colors.white60);
 const _months = [
@@ -26,28 +32,40 @@ const _months = [
   'dicembre',
 ];
 const _days = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
+const _daysLong = [
+  'Lunedì',
+  'Martedì',
+  'Mercoledì',
+  'Giovedì',
+  'Venerdì',
+  'Sabato',
+  'Domenica',
+];
 String _two(int n) => n.toString().padLeft(2, '0');
 String _hm(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
 DateTime _date(DateTime t) => DateTime(t.year, t.month, t.day);
 
-/// Opens [child] in a glass panel over everything, like the chat.
+/// Opens [child] in a glass panel over everything, like the chat. The
+/// scene stays visible behind: only a light veil, the glass does the rest.
 Future<void> openGlassPanel(
   BuildContext context, {
   required LookPalette palette,
   required String title,
   required IconData icon,
   required Widget Function(BuildContext context) child,
-  Widget? action,
+  Widget Function(BuildContext context)? action,
   double maxWidth = 900,
+  double? maxHeight,
 }) {
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Chiudi',
-    barrierColor: const Color(0x66000000),
+    barrierColor: const Color(0x2A000000),
     transitionDuration: const Duration(milliseconds: 180),
     pageBuilder: (context, _, _) {
       final size = MediaQuery.sizeOf(context);
+      final h = size.height * 0.86;
       return BackdropGroup(
         child: SafeArea(
           child: Center(
@@ -56,8 +74,8 @@ Future<void> openGlassPanel(
               child: Glass(
                 palette: palette,
                 width: size.width < maxWidth + 40 ? size.width - 24 : maxWidth,
-                height: size.height * 0.86,
-                radius: 24,
+                height: maxHeight == null ? h : math.min(h, maxHeight),
+                radius: 26,
                 padding: const EdgeInsets.fromLTRB(20, 14, 12, 16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -76,7 +94,7 @@ Future<void> openGlassPanel(
                             ),
                           ),
                         ),
-                        ?action,
+                        ?action?.call(context),
                         IconButton(
                           tooltip: 'Chiudi',
                           onPressed: () => Navigator.of(context).pop(),
@@ -104,18 +122,40 @@ Future<void> openGlassPanel(
   );
 }
 
-/// A soft plate inside the glass (a day, a row of the list).
+/// A clear plate inside the glass (a day, a row of the list): a lighter
+/// pane with a lit top edge.
 BoxDecoration _plate(LookPalette p, {bool on = false}) => BoxDecoration(
-  color: on
-      ? p.a.withValues(alpha: 0.16)
-      : Colors.white.withValues(alpha: 0.05),
+  gradient: LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: on
+        ? [p.a.withValues(alpha: 0.24), p.a.withValues(alpha: 0.10)]
+        : [
+            Colors.white.withValues(alpha: 0.09),
+            Colors.white.withValues(alpha: 0.03),
+          ],
+  ),
   border: Border.all(
     color: on
-        ? p.a.withValues(alpha: 0.55)
-        : Colors.white.withValues(alpha: 0.10),
+        ? p.a.withValues(alpha: 0.6)
+        : Colors.white.withValues(alpha: 0.13),
   ),
   borderRadius: BorderRadius.circular(12),
 );
+
+/// A row plate that a [ListTile] can ripple on ([Ink], not a box that
+/// would hide the splash).
+class _Plate extends StatelessWidget {
+  const _Plate({super.key, required this.palette, required this.child});
+  final LookPalette palette;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    type: MaterialType.transparency,
+    child: Ink(decoration: _plate(palette), child: child),
+  );
+}
 
 // ---- Calendar ------------------------------------------------------------
 
@@ -224,14 +264,7 @@ class _CalendarPanelState extends State<CalendarPanel> {
     _load();
   }
 
-  List<CalendarEvent> _on(DateTime day) => [
-    for (final e in _events)
-      if (!_date(e.start).isAfter(day) &&
-          (e.allDay
-              ? _date(e.end).isAfter(day) || _date(e.start) == day
-              : !_date(e.end).isBefore(day)))
-        e,
-  ];
+  List<CalendarEvent> _on(DateTime day) => eventsOn(_events, day);
 
   String get _heading {
     final f = _focus;
@@ -321,8 +354,28 @@ class _CalendarPanelState extends State<CalendarPanel> {
           Expanded(
             child: switch (_view) {
               CalendarView.month => _month(p),
-              CalendarView.week => _week(p),
-              CalendarView.day => _dayList(p, _focus),
+              CalendarView.week => TimeGrid(
+                days: [
+                  for (var i = 0; i < 7; i++)
+                    _weekStart(_focus).add(Duration(days: i)),
+                ],
+                events: _events,
+                today: _today,
+                palette: p,
+                onDay: (d) {
+                  setState(() {
+                    _focus = d;
+                    _view = CalendarView.day;
+                  });
+                  _load();
+                },
+              ),
+              CalendarView.day => TimeGrid(
+                days: [_focus],
+                events: _events,
+                today: _today,
+                palette: p,
+              ),
             },
           ),
       ],
@@ -432,101 +485,741 @@ class _CalendarPanelState extends State<CalendarPanel> {
       ),
     );
   }
+}
 
-  Widget _week(LookPalette p) {
-    final start = _weekStart(_focus);
-    return Row(
+/// The events that touch [day] (all-day ones over several days too).
+List<CalendarEvent> eventsOn(List<CalendarEvent> all, DateTime day) => [
+  for (final e in all)
+    if (!_date(e.start).isAfter(day) &&
+        (e.allDay
+            ? _date(e.end).isAfter(day) || _date(e.start) == day
+            : !_date(e.end).isBefore(day)))
+      e,
+];
+
+/// The hours of the day the grid shows: from 8 to 20, widened to the
+/// earliest start and the latest end among [events].
+(int, int) gridHours(Iterable<CalendarEvent> events) {
+  var from = 8, to = 20;
+  for (final e in events) {
+    if (e.allDay) continue;
+    from = math.min(from, e.start.hour);
+    final endH = e.end.hour + (e.end.minute > 0 ? 1 : 0);
+    if (_date(e.end) == _date(e.start)) to = math.max(to, endH);
+  }
+  return (from.clamp(0, 23), to.clamp(from + 1, 24));
+}
+
+/// Week or day: a column per day, the hours down the side and each event
+/// where and as long as it happens. Sized to the panel: no empty strips.
+class TimeGrid extends StatefulWidget {
+  const TimeGrid({
+    super.key,
+    required this.days,
+    required this.events,
+    required this.today,
+    required this.palette,
+    this.onDay,
+  });
+  final List<DateTime> days;
+  final List<CalendarEvent> events;
+  final DateTime today;
+  final LookPalette palette;
+  final ValueChanged<DateTime>? onDay;
+
+  @override
+  State<TimeGrid> createState() => _TimeGridState();
+}
+
+class _TimeGridState extends State<TimeGrid> {
+  Timer? _minute;
+
+  @override
+  void initState() {
+    super.initState();
+    // The "now" line moves.
+    _minute = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _minute?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final days = widget.days;
+    final single = days.length == 1;
+    final perDay = [for (final d in days) eventsOn(widget.events, d)];
+    final timed = [
+      for (final l in perDay)
+        for (final e in l)
+          if (!e.allDay) e,
+    ];
+    final allDay = [
+      for (final l in perDay)
+        [
+          for (final e in l)
+            if (e.allDay) e,
+        ],
+    ];
+    final (from, to) = gridHours(timed);
+    const gutter = 48.0;
+    final hasAllDay = allDay.any((l) => l.isNotEmpty);
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (var i = 0; i < 7; i++)
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.all(3),
-              child: Container(
-                decoration: _plate(
-                  p,
-                  on: start.add(Duration(days: i)) == _today,
-                ),
-                padding: const EdgeInsets.all(8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${_days[i]} ${start.add(Duration(days: i)).day}',
-                      style: const TextStyle(fontWeight: FontWeight.w500),
+        if (!single)
+          Padding(
+            padding: const EdgeInsets.only(left: gutter, bottom: 4),
+            child: Row(
+              children: [
+                for (final d in days)
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: widget.onDay == null
+                          ? null
+                          : () => widget.onDay!(d),
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        decoration: _plate(p, on: d == widget.today),
+                        child: Text(
+                          '${_days[d.weekday - 1]} ${d.day}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontWeight: FontWeight.w500),
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    Expanded(
-                      child: ListView(
+                  ),
+              ],
+            ),
+          ),
+        if (hasAllDay)
+          Padding(
+            padding: const EdgeInsets.only(left: gutter, bottom: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final l in allDay)
+                  Expanded(
+                    child: Column(
+                      children: [
+                        for (final e in l)
+                          _Block(
+                            event: e,
+                            palette: p,
+                            compact: true,
+                            wide: single,
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final hours = to - from;
+              final hourH = math.max(34.0, box.maxHeight / hours);
+              final height = hourH * hours;
+              double y(DateTime t) =>
+                  ((t.hour - from) + t.minute / 60).clamp(0, hours) * hourH;
+              final now = DateTime.now();
+              final grid = SizedBox(
+                height: height,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: gutter,
+                      child: Stack(
                         children: [
-                          for (final e in _on(start.add(Duration(days: i))))
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
+                          for (var h = from; h < to; h++)
+                            Positioned(
+                              top: (h - from) * hourH + 2,
+                              right: 8,
                               child: Text(
-                                e.allDay
-                                    ? e.title
-                                    : '${_hm(e.start)}\n${e.title}',
-                                style: TextStyle(fontSize: 12, color: p.a),
+                                '${_two(h)}:00',
+                                style: _muted.copyWith(fontSize: 11),
                               ),
                             ),
                         ],
                       ),
                     ),
+                    for (var i = 0; i < days.length; i++)
+                      Expanded(
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          decoration: BoxDecoration(
+                            color: days[i] == widget.today
+                                ? p.a.withValues(alpha: 0.06)
+                                : Colors.white.withValues(alpha: 0.025),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: LayoutBuilder(
+                            builder: (context, col) {
+                              final list = [
+                                for (final e in perDay[i])
+                                  if (!e.allDay) e,
+                              ];
+                              final lanes = _lanes(list);
+                              final n = lanes.values.fold(
+                                1,
+                                (a, b) => math.max(a, b + 1),
+                              );
+                              final w = col.maxWidth / n;
+                              double top(CalendarEvent e) =>
+                                  _date(e.start) == days[i] ? y(e.start) : 0;
+                              double bottom(CalendarEvent e) =>
+                                  _date(e.end) == days[i] ? y(e.end) : height;
+                              return Stack(
+                                clipBehavior: Clip.hardEdge,
+                                children: [
+                                  for (var h = 1; h < hours; h++)
+                                    Positioned(
+                                      top: h * hourH,
+                                      left: 0,
+                                      right: 0,
+                                      child: Container(
+                                        height: 1,
+                                        color: Colors.white.withValues(
+                                          alpha: 0.07,
+                                        ),
+                                      ),
+                                    ),
+                                  for (final e in list)
+                                    Positioned(
+                                      top: top(e),
+                                      height: math.max(24, bottom(e) - top(e)),
+                                      left: lanes[e]! * w,
+                                      width: w,
+                                      child: _Block(
+                                        event: e,
+                                        palette: p,
+                                        wide: single,
+                                      ),
+                                    ),
+                                  if (days[i] == _date(now) &&
+                                      now.hour >= from &&
+                                      now.hour < to)
+                                    Positioned(
+                                      top: y(now) - 1,
+                                      left: 0,
+                                      right: 0,
+                                      child: Container(
+                                        key: const Key('calendar-now'),
+                                        height: 2,
+                                        decoration: BoxDecoration(
+                                          color: p.a,
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: p.a,
+                                              blurRadius: 6,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      ),
                   ],
                 ),
-              ),
-            ),
+              );
+              return SingleChildScrollView(child: grid);
+            },
           ),
+        ),
       ],
     );
   }
 
-  Widget _dayList(LookPalette p, DateTime day) {
-    final events = _on(day);
-    if (events.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(12),
-        child: Text('Nessun impegno in questo giorno.', style: _muted),
+  /// Side-by-side lanes for events that overlap.
+  static Map<CalendarEvent, int> _lanes(List<CalendarEvent> list) {
+    final ends = <DateTime>[];
+    final out = <CalendarEvent, int>{};
+    for (final e in [...list]..sort((a, b) => a.start.compareTo(b.start))) {
+      var lane = ends.indexWhere((end) => !end.isAfter(e.start));
+      if (lane < 0) {
+        lane = ends.length;
+        ends.add(e.end);
+      } else {
+        ends[lane] = e.end;
+      }
+      out[e] = lane;
+    }
+    return out;
+  }
+}
+
+class _Block extends StatelessWidget {
+  const _Block({
+    required this.event,
+    required this.palette,
+    this.compact = false,
+    this.wide = false,
+  });
+  final CalendarEvent event;
+  final LookPalette palette;
+  final bool compact, wide;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = event;
+    final p = palette;
+    return Container(
+      margin: const EdgeInsets.all(2),
+      padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [p.a.withValues(alpha: 0.30), p.b.withValues(alpha: 0.16)],
+        ),
+        borderRadius: BorderRadius.circular(8),
+        border: Border(left: BorderSide(color: p.a, width: 3)),
+      ),
+      // A short event shows what fits, cut at the bottom.
+      child: ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topLeft,
+          minHeight: 0,
+          maxHeight: double.infinity,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                e.allDay || compact
+                    ? e.title
+                    : '${_hm(e.start)} – ${_hm(e.end)}  ${e.title}',
+                maxLines: wide ? 2 : 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, height: 1.25),
+              ),
+              if (wide && !compact)
+                if (e.location case final l? when l.isNotEmpty)
+                  Text(
+                    l,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _muted.copyWith(fontSize: 11.5),
+                  ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---- Weather ---------------------------------------------------------------
+
+Future<void> openWeatherPanel(
+  BuildContext context,
+  Dashboard d,
+  LookPalette p,
+) {
+  if (d.town == null) return askTown(context, d);
+  return openGlassPanel(
+    context,
+    palette: p,
+    title: 'Meteo · ${d.town}',
+    icon: Icons.wb_sunny_outlined,
+    maxWidth: 820,
+    maxHeight: 720,
+    action: (c) => TextButton.icon(
+      key: const Key('weather-change-town'),
+      onPressed: () async {
+        Navigator.of(c).pop();
+        await askTown(context, d);
+      },
+      icon: const Icon(Icons.edit_location_alt_outlined, size: 18),
+      label: const Text('Cambia città'),
+    ),
+    child: (_) =>
+        WeatherPanel(load: (d.weather ?? Weather()).outlook, palette: p),
+  );
+}
+
+Sky _skyOf(int code) => WeatherReading.skyOf(Weather.wmo(code));
+
+IconData _skyIcon(Sky s, {bool night = false}) => switch (s) {
+  Sky.clear => night ? Icons.nightlight_round : Icons.wb_sunny,
+  Sky.partly => night ? Icons.nights_stay : Icons.wb_cloudy_outlined,
+  Sky.cloudy => Icons.cloud,
+  Sky.fog => Icons.foggy,
+  Sky.drizzle => Icons.grain,
+  Sky.rain => Icons.umbrella,
+  Sky.snow => Icons.ac_unit,
+  Sky.storm => Icons.thunderstorm,
+};
+
+class WeatherPanel extends StatefulWidget {
+  const WeatherPanel({super.key, required this.load, required this.palette});
+  final Future<WeatherOutlook?> Function() load;
+  final LookPalette palette;
+
+  @override
+  State<WeatherPanel> createState() => _WeatherPanelState();
+}
+
+class _WeatherPanelState extends State<WeatherPanel> {
+  WeatherOutlook? _o;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.load().then(
+      (o) {
+        if (!mounted) return;
+        setState(() {
+          if (o == null) {
+            _error = 'Scegli prima la città.';
+          } else {
+            _o = o;
+          }
+        });
+      },
+      onError: (Object e) {
+        if (mounted) {
+          setState(() => _error = 'Previsioni non disponibili ora ($e).');
+        }
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final o = _o;
+    if (o == null) {
+      return Center(
+        child: _error == null
+            ? const CircularProgressIndicator(strokeWidth: 2)
+            : Text(_error!, style: _muted, textAlign: TextAlign.center),
       );
     }
+    final p = widget.palette;
+    final sky = _skyOf(o.code);
+    final lo = o.days.map((d) => d.min).fold(99.0, math.min);
+    final hi = o.days.map((d) => d.max).fold(-99.0, math.max);
     return ListView(
+      padding: const EdgeInsets.only(right: 8),
       children: [
-        for (final e in events)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: _plate(p),
-            child: Row(
+        Row(
+          children: [
+            WeatherScene(sky: sky, night: !o.day, size: 120),
+            const SizedBox(width: 20),
+            Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(
-                  width: 110,
-                  child: Text(
-                    e.allDay
-                        ? 'tutto il giorno'
-                        : '${_hm(e.start)} – ${_hm(e.end)}',
-                    style: TextStyle(color: p.a),
+                Text(
+                  '${o.temp.round()}°',
+                  key: const Key('forecast-now'),
+                  style: TextStyle(
+                    fontSize: 56,
+                    height: 1,
+                    fontWeight: FontWeight.w200,
+                    color: tempColor(o.temp.round()),
+                    shadows: [
+                      Shadow(
+                        color: tempColor(o.temp.round()).withAlpha(90),
+                        blurRadius: 18,
+                      ),
+                    ],
                   ),
                 ),
-                Expanded(
+                Text(
+                  o.condition[0].toUpperCase() + o.condition.substring(1),
+                  style: TextStyle(
+                    color: skyColor(sky),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            const Spacer(),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _fact(Icons.thermostat, 'percepita ${o.feels.round()}°'),
+                _fact(Icons.water_drop_outlined, 'umidità ${o.humidity}%'),
+                _fact(Icons.air, 'vento ${o.wind.round()} km/h'),
+                if (o.days.firstOrNull case final t?
+                    when t.sunrise != null && t.sunset != null)
+                  _fact(
+                    Icons.wb_twilight,
+                    '${_hm(t.sunrise!)} – ${_hm(t.sunset!)}',
+                  ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        _title('Prossime 24 ore'),
+        SizedBox(
+          height: 112,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final h in o.hours)
+                Container(
+                  width: 62,
+                  margin: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  decoration: _plate(p),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(e.title, style: const TextStyle(fontSize: 15)),
-                      if (e.location case final l? when l.isNotEmpty)
-                        Text(l, style: _muted),
+                      Text(
+                        '${_two(h.at.hour)}:00',
+                        style: _muted.copyWith(fontSize: 11.5),
+                      ),
+                      Icon(
+                        _skyIcon(
+                          _skyOf(h.code),
+                          night: h.at.hour >= 20 || h.at.hour < 7,
+                        ),
+                        size: 22,
+                        color: skyColor(_skyOf(h.code)),
+                      ),
+                      Text(
+                        '${h.temp.round()}°',
+                        style: TextStyle(
+                          fontSize: 15,
+                          color: tempColor(h.temp.round()),
+                        ),
+                      ),
+                      Text(
+                        h.rain >= 10 ? '${h.rain}%' : ' ',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: Color(0xFF7DB8FF),
+                        ),
+                      ),
                     ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        _title('Prossimi 7 giorni'),
+        for (final (i, d) in o.days.indexed)
+          Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: _plate(p),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 96,
+                  child: Text(
+                    i == 0
+                        ? 'Oggi'
+                        : (i == 1 ? 'Domani' : _daysLong[d.day.weekday - 1]),
+                  ),
+                ),
+                Icon(
+                  _skyIcon(_skyOf(d.code)),
+                  size: 22,
+                  color: skyColor(_skyOf(d.code)),
+                ),
+                SizedBox(
+                  width: 52,
+                  child: Text(
+                    d.rain >= 10 ? '${d.rain}%' : '',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF7DB8FF),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                SizedBox(
+                  width: 34,
+                  child: Text(
+                    '${d.min.round()}°',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(color: tempColor(d.min.round())),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _RangeBar(lo: lo, hi: hi, min: d.min, max: d.max),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 34,
+                  child: Text(
+                    '${d.max.round()}°',
+                    style: TextStyle(color: tempColor(d.max.round())),
                   ),
                 ),
               ],
             ),
           ),
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text(
+            'Dati Open-Meteo',
+            style: TextStyle(fontSize: 10.5, color: Colors.white38),
+          ),
+        ),
       ],
     );
   }
+
+  Widget _fact(IconData i, String t) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(t, style: _muted.copyWith(fontSize: 13)),
+        const SizedBox(width: 6),
+        Icon(i, size: 16, color: Colors.white54),
+      ],
+    ),
+  );
+
+  Widget _title(String t) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(
+      t.toUpperCase(),
+      style: const TextStyle(
+        fontSize: 11,
+        letterSpacing: 2.5,
+        color: Colors.white54,
+      ),
+    ),
+  );
+}
+
+/// The day's span on the week's scale, cold to warm.
+class _RangeBar extends StatelessWidget {
+  const _RangeBar({
+    required this.lo,
+    required this.hi,
+    required this.min,
+    required this.max,
+  });
+  final double lo, hi, min, max;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final span = math.max(1.0, hi - lo);
+      final w = math.max(8.0, (max - min) / span * box.maxWidth);
+      final left = math.min((min - lo) / span * box.maxWidth, box.maxWidth - w);
+      return Container(
+        height: 6,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(3),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              left: math.max(0, left),
+              width: w,
+              top: 0,
+              bottom: 0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(3),
+                  gradient: LinearGradient(
+                    colors: [tempColor(min.round()), tempColor(max.round())],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 // ---- Shopping list ---------------------------------------------------------
+
+/// The list in the home panel: in columns, so a long list does not make
+/// the panel tall.
+class ShoppingColumns extends StatelessWidget {
+  const ShoppingColumns({
+    super.key,
+    required this.items,
+    required this.palette,
+    this.max = 12,
+  });
+  final List<String> items;
+  final LookPalette palette;
+  final int max;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final cols = (box.maxWidth / 110).floor().clamp(1, 3);
+      final shown = items.take(max).toList();
+      final rows = (shown.length / cols).ceil();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var c = 0; c < cols; c++)
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var r = 0; r < rows; r++)
+                        if (c * rows + r < shown.length)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 5,
+                                  height: 5,
+                                  margin: const EdgeInsets.only(right: 7),
+                                  decoration: BoxDecoration(
+                                    color: palette.a,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    shown[c * rows + r],
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          if (items.length > max)
+            Text('e altre ${items.length - max}', style: _muted),
+        ],
+      );
+    },
+  );
+}
 
 Future<void> openShoppingPanel(
   BuildContext context,
@@ -537,7 +1230,8 @@ Future<void> openShoppingPanel(
   palette: p,
   title: 'Lista della spesa',
   icon: Icons.shopping_cart_outlined,
-  maxWidth: 620,
+  maxWidth: 760,
+  maxHeight: 680,
   child: (_) => ShoppingPanel(dashboard: d, palette: p),
 );
 
@@ -682,7 +1376,7 @@ class _ShoppingPanelState extends State<ShoppingPanel> {
                 decoration: InputDecoration(
                   hintText: 'Aggiungi (anche più cose: latte, pane e uova)',
                   filled: true,
-                  fillColor: Colors.white.withValues(alpha: 0.06),
+                  fillColor: Colors.white.withValues(alpha: 0.07),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(14),
                     borderSide: BorderSide.none,
@@ -711,32 +1405,46 @@ class _ShoppingPanelState extends State<ShoppingPanel> {
                     textAlign: TextAlign.center,
                   ),
                 )
-              : ListView(
-                  children: [
-                    for (final i in _items)
-                      _Plate(
-                        key: Key('shopping-$i'),
-                        palette: p,
-                        child: ListTile(
-                          dense: true,
-                          leading: IconButton(
-                            tooltip: 'Preso',
-                            onPressed: () => _remove(i),
-                            icon: Icon(
-                              Icons.radio_button_unchecked,
-                              color: p.a,
+              : LayoutBuilder(
+                  builder: (context, box) => GridView(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: box.maxWidth >= 520 ? 2 : 1,
+                      mainAxisExtent: 46,
+                      crossAxisSpacing: 8,
+                      mainAxisSpacing: 6,
+                    ),
+                    children: [
+                      for (final i in _items)
+                        _Plate(
+                          key: Key('shopping-$i'),
+                          palette: p,
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: const EdgeInsets.only(right: 4),
+                            leading: IconButton(
+                              tooltip: 'Preso',
+                              onPressed: () => _remove(i),
+                              icon: Icon(
+                                Icons.radio_button_unchecked,
+                                color: p.a,
+                              ),
+                            ),
+                            title: Text(
+                              i,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 15),
+                            ),
+                            onTap: () => _edit(i),
+                            trailing: IconButton(
+                              tooltip: 'Elimina',
+                              onPressed: () => _remove(i),
+                              icon: const Icon(Icons.close, size: 18),
                             ),
                           ),
-                          title: Text(i, style: const TextStyle(fontSize: 15)),
-                          onTap: () => _edit(i),
-                          trailing: IconButton(
-                            tooltip: 'Elimina',
-                            onPressed: () => _remove(i),
-                            icon: const Icon(Icons.close, size: 18),
-                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
         ),
         if (_items.isNotEmpty)
@@ -765,7 +1473,8 @@ Future<void> openAlarmsPanel(
   palette: p,
   title: 'Sveglie e timer',
   icon: Icons.alarm,
-  maxWidth: 640,
+  maxWidth: 820,
+  maxHeight: 600,
   child: (_) => AlarmsPanel(dashboard: d, palette: p, startOnTimers: timers),
 );
 
@@ -788,17 +1497,27 @@ class _AlarmsPanelState extends State<AlarmsPanel> {
   late bool _timers = widget.startOnTimers;
   List<({String key, DateTime at, String text, bool timer})> _all = const [];
   final _label = TextEditingController();
-  TimeOfDay _time = const TimeOfDay(hour: 7, minute: 0);
+  late TimeOfDay _time = () {
+    // The next round half hour: a sensible start for the clock.
+    final n = DateTime.now().add(const Duration(minutes: 30));
+    return TimeOfDay(hour: n.hour, minute: n.minute < 30 ? 0 : 30);
+  }();
   int _minutes = 10;
+  Timer? _tick;
 
   @override
   void initState() {
     super.initState();
     _reload();
+    // Timers count down live.
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _timers && _all.any((a) => a.timer)) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _tick?.cancel();
     _label.dispose();
     super.dispose();
   }
@@ -827,7 +1546,7 @@ class _AlarmsPanelState extends State<AlarmsPanel> {
     final r = widget.dashboard.reminders;
     if (r == null || _minutes <= 0) return;
     final text = _label.text.trim().isEmpty
-        ? 'timer di $_minutes minut${_minutes == 1 ? 'o' : 'i'}'
+        ? 'timer di ${duration(_minutes)}'
         : _label.text.trim();
     await r.add(
       DateTime.now().add(Duration(minutes: _minutes)),
@@ -838,28 +1557,33 @@ class _AlarmsPanelState extends State<AlarmsPanel> {
     await _reload();
   }
 
+  /// "1 ora e 5 minuti".
+  static String duration(int m) {
+    final h = m ~/ 60, r = m % 60;
+    final hs = h == 0 ? '' : (h == 1 ? '1 ora' : '$h ore');
+    final ms = r == 0 ? '' : (r == 1 ? '1 minuto' : '$r minuti');
+    return [hs, ms].where((s) => s.isNotEmpty).join(' e ');
+  }
+
   Future<void> _cancel(String key) async {
     await widget.dashboard.reminders?.cancel(key);
     await _reload();
   }
 
-  String _when(DateTime at, bool timer) {
-    final now = DateTime.now();
-    if (timer) {
-      final left = at.difference(now);
-      if (left.isNegative) return 'ora';
-      final m = left.inMinutes, s = left.inSeconds % 60;
-      return m >= 60
-          ? '${m ~/ 60} h ${_two(m % 60)} min'
-          : '$m min ${_two(s)} s';
-    }
-    final days = _date(at).difference(_date(now)).inDays;
-    final day = switch (days) {
+  String _left(DateTime at) {
+    final left = at.difference(DateTime.now());
+    if (left.isNegative) return 'ora';
+    final h = left.inHours, m = left.inMinutes % 60, s = left.inSeconds % 60;
+    return h > 0 ? '$h:${_two(m)}:${_two(s)}' : '${_two(m)}:${_two(s)}';
+  }
+
+  String _dayOf(DateTime at) {
+    final days = _date(at).difference(_date(DateTime.now())).inDays;
+    return switch (days) {
       0 => 'oggi',
       1 => 'domani',
       _ => '${_days[at.weekday - 1]} ${at.day}/${_two(at.month)}',
     };
-    return '$day ${_hm(at)}';
   }
 
   @override
@@ -872,6 +1596,8 @@ class _AlarmsPanelState extends State<AlarmsPanel> {
       for (final a in _all)
         if (a.timer == _timers) a,
     ];
+    final setter = _timers ? _timerSetter(p) : _alarmSetter(p);
+    final rows = _list(p, list);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -894,143 +1620,555 @@ class _AlarmsPanelState extends State<AlarmsPanel> {
           onSelectionChanged: (v) => setState(() => _timers = v.first),
         ),
         const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: _plate(p),
-          child: Row(
-            children: [
-              if (!_timers)
-                OutlinedButton.icon(
-                  key: const Key('alarm-time'),
-                  onPressed: () async {
-                    final t = await showTimePicker(
-                      context: context,
-                      initialTime: _time,
-                    );
-                    if (t != null) setState(() => _time = t);
-                  },
-                  icon: const Icon(Icons.schedule, size: 18),
-                  label: Text(
-                    '${_two(_time.hour)}:${_two(_time.minute)}',
-                    style: const TextStyle(fontSize: 18),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) => box.maxWidth >= 600
+                // The list on one half, the clock on the other.
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: rows),
+                      const SizedBox(width: 16),
+                      SizedBox(width: 330, child: setter),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(flex: 3, child: setter),
+                      const SizedBox(height: 12),
+                      Expanded(flex: 2, child: rows),
+                    ],
                   ),
-                )
-              else ...[
-                IconButton(
-                  onPressed: () => setState(
-                    () => _minutes = (_minutes - (_minutes > 10 ? 5 : 1)).clamp(
-                      1,
-                      600,
-                    ),
-                  ),
-                  icon: const Icon(Icons.remove),
-                ),
-                SizedBox(
-                  width: 64,
-                  child: Text(
-                    '$_minutes min',
-                    key: const Key('timer-minutes'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 18),
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => setState(
-                    () => _minutes = (_minutes + (_minutes >= 10 ? 5 : 1))
-                        .clamp(1, 600),
-                  ),
-                  icon: const Icon(Icons.add),
-                ),
-              ],
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: _label,
-                  decoration: InputDecoration(
-                    hintText: _timers
-                        ? 'Per cosa? (pasta, forno…)'
-                        : 'Nome (facoltativo)',
-                    isDense: true,
-                    border: InputBorder.none,
-                  ),
-                  onSubmitted: (_) => _timers ? _addTimer() : _addAlarm(),
-                ),
-              ),
-              FilledButton(
-                key: const Key('alarm-add'),
-                onPressed: _timers ? _addTimer : _addAlarm,
-                child: Text(_timers ? 'Avvia' : 'Imposta'),
-              ),
-            ],
           ),
         ),
-        if (_timers)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Wrap(
-              spacing: 6,
+      ],
+    );
+  }
+
+  Widget _list(
+    LookPalette p,
+    List<({String key, DateTime at, String text, bool timer})> list,
+  ) {
+    if (list.isEmpty) {
+      return Center(
+        child: Text(
+          _timers
+              ? 'Nessun timer attivo.\nAnche a voce: "timer di 10 minuti".'
+              : 'Nessuna sveglia.\nAnche a voce: "svegliami alle 7".',
+          style: _muted,
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
+    return ListView(
+      children: [
+        for (final a in list)
+          Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+            decoration: _plate(p),
+            child: Row(
               children: [
-                for (final m in const [1, 3, 5, 10, 15, 30, 60])
-                  ActionChip(
-                    label: Text(m == 60 ? '1 ora' : '$m min'),
-                    onPressed: () => setState(() => _minutes = m),
+                Text(
+                  a.timer ? _left(a.at) : _hm(a.at),
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w300,
+                    color: p.a,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        a.text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (!a.timer)
+                        Text(
+                          _dayOf(a.at),
+                          style: _muted.copyWith(fontSize: 12),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Annulla',
+                  onPressed: () => _cancel(a.key),
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                ),
               ],
             ),
           ),
-        const SizedBox(height: 12),
+      ],
+    );
+  }
+
+  Widget _nameField(String hint) => TextField(
+    controller: _label,
+    textAlign: TextAlign.center,
+    decoration: InputDecoration(
+      hintText: hint,
+      isDense: true,
+      filled: true,
+      fillColor: Colors.white.withValues(alpha: 0.07),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide.none,
+      ),
+    ),
+    onSubmitted: (_) => _timers ? _addTimer() : _addAlarm(),
+  );
+
+  Widget _alarmSetter(LookPalette p) => Column(
+    children: [
+      Expanded(
+        child: ClockPicker(
+          key: const Key('alarm-clock'),
+          time: _time,
+          palette: p,
+          onChanged: (t) => setState(() => _time = t),
+        ),
+      ),
+      const SizedBox(height: 10),
+      _nameField('Nome (facoltativo)'),
+      const SizedBox(height: 10),
+      SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          key: const Key('alarm-add'),
+          onPressed: _addAlarm,
+          icon: const Icon(Icons.alarm_add),
+          label: Text(
+            'Imposta sveglia alle ${_two(_time.hour)}:${_two(_time.minute)}',
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _timerSetter(LookPalette p) => Column(
+    children: [
+      Expanded(
+        child: TimerDial(
+          minutes: _minutes,
+          palette: p,
+          onChanged: (m) => setState(() => _minutes = m),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        alignment: WrapAlignment.center,
+        children: [
+          for (final m in const [1, 3, 5, 10, 15, 30, 60])
+            ChoiceChip(
+              label: Text(m == 60 ? '1 ora' : '$m min'),
+              selected: _minutes == m,
+              onSelected: (_) => setState(() => _minutes = m),
+            ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      _nameField('Per cosa? (pasta, forno…)'),
+      const SizedBox(height: 10),
+      SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          key: const Key('alarm-add'),
+          onPressed: _addTimer,
+          icon: const Icon(Icons.play_arrow),
+          label: const Text('Avvia'),
+        ),
+      ),
+    ],
+  );
+}
+
+/// An alarm clock face to set the time: drag or tap the hours (outer ring
+/// 0-11, inner 12-23), then the minutes. The digits on top switch between
+/// the two.
+class ClockPicker extends StatefulWidget {
+  const ClockPicker({
+    super.key,
+    required this.time,
+    required this.palette,
+    required this.onChanged,
+  });
+  final TimeOfDay time;
+  final LookPalette palette;
+  final ValueChanged<TimeOfDay> onChanged;
+
+  @override
+  State<ClockPicker> createState() => _ClockPickerState();
+}
+
+class _ClockPickerState extends State<ClockPicker> {
+  bool _hours = true;
+
+  void _pick(Offset local, Size size) {
+    final v = local - size.center(Offset.zero);
+    final r = math.min(size.width, size.height) / 2;
+    // 0 at the top, clockwise.
+    final turn = (math.atan2(v.dx, -v.dy) / (2 * math.pi) + 1) % 1;
+    final t = widget.time;
+    if (_hours) {
+      var h = (turn * 12).round() % 12;
+      if (v.distance < r * 0.65) h += 12;
+      widget.onChanged(TimeOfDay(hour: h, minute: t.minute));
+    } else {
+      widget.onChanged(
+        TimeOfDay(hour: t.hour, minute: (turn * 60).round() % 60),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final t = widget.time;
+    Widget digits(String s, bool on, Key key, VoidCallback tap) => InkWell(
+      key: key,
+      borderRadius: BorderRadius.circular(10),
+      onTap: tap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: on ? p.a.withValues(alpha: 0.18) : null,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(
+          s,
+          style: TextStyle(
+            fontSize: 40,
+            fontWeight: FontWeight.w200,
+            color: on ? p.a : Colors.white,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    );
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            digits(
+              _two(t.hour),
+              _hours,
+              const Key('clock-hours'),
+              () => setState(() => _hours = true),
+            ),
+            const Text(
+              ':',
+              style: TextStyle(fontSize: 36, color: Colors.white54),
+            ),
+            digits(
+              _two(t.minute),
+              !_hours,
+              const Key('clock-minutes'),
+              () => setState(() => _hours = false),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         Expanded(
-          child: list.isEmpty
-              ? Center(
-                  child: Text(
-                    _timers
-                        ? 'Nessun timer attivo. Anche a voce: "timer di 10 '
-                              'minuti".'
-                        : 'Nessuna sveglia. Anche a voce: "svegliami alle 7".',
-                    style: _muted,
-                    textAlign: TextAlign.center,
-                  ),
-                )
-              : ListView(
-                  children: [
-                    for (final a in list)
-                      _Plate(
-                        palette: p,
-                        child: ListTile(
-                          leading: Icon(
-                            a.timer ? Icons.timer_outlined : Icons.alarm,
-                            color: p.a,
-                          ),
-                          title: Text(a.text),
-                          subtitle: Text(_when(a.at, a.timer), style: _muted),
-                          trailing: IconButton(
-                            tooltip: 'Annulla',
-                            onPressed: () => _cancel(a.key),
-                            icon: const Icon(Icons.delete_outline),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+          child: Center(
+            child: AspectRatio(
+              aspectRatio: 1,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final size = box.biggest;
+                  return GestureDetector(
+                    key: const Key('clock-face'),
+                    onPanDown: (d) => _pick(d.localPosition, size),
+                    onPanUpdate: (d) => _pick(d.localPosition, size),
+                    // After the hour, on to the minutes.
+                    onPanEnd: (_) {
+                      if (_hours) setState(() => _hours = false);
+                    },
+                    onTapUp: (_) {
+                      if (_hours) setState(() => _hours = false);
+                    },
+                    child: CustomPaint(
+                      size: size,
+                      painter: _ClockFace(hours: _hours, time: t, palette: p),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
         ),
       ],
     );
   }
 }
 
-/// A row plate that a [ListTile] can ripple on ([Ink], not a box that
-/// would hide the splash).
-class _Plate extends StatelessWidget {
-  const _Plate({super.key, required this.palette, required this.child});
+class _ClockFace extends CustomPainter {
+  _ClockFace({required this.hours, required this.time, required this.palette});
+  final bool hours;
+  final TimeOfDay time;
   final LookPalette palette;
-  final Widget child;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Material(
-      type: MaterialType.transparency,
-      child: Ink(decoration: _plate(palette), child: child),
-    ),
-  );
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = math.min(size.width, size.height) / 2;
+    final face = Rect.fromCircle(center: c, radius: r);
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            Colors.white.withValues(alpha: 0.10),
+            Colors.white.withValues(alpha: 0.03),
+          ],
+        ).createShader(face),
+    );
+    canvas.drawCircle(
+      c,
+      r - 0.5,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..color = Colors.white.withValues(alpha: 0.16),
+    );
+    Offset at(double turn, double radius) => Offset(
+      c.dx + math.sin(turn * 2 * math.pi) * radius,
+      c.dy - math.cos(turn * 2 * math.pi) * radius,
+    );
+    final (turn, len) = hours
+        ? ((time.hour % 12) / 12, time.hour >= 12 ? r * 0.5 : r * 0.8)
+        : (time.minute / 60, r * 0.8);
+    final tip = at(turn, len);
+    canvas.drawLine(
+      c,
+      tip,
+      Paint()
+        ..color = palette.a
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(c, 4, Paint()..color = palette.a);
+    canvas.drawCircle(
+      tip,
+      r * 0.12,
+      Paint()
+        ..color = palette.a.withValues(alpha: 0.85)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.solid, 4),
+    );
+    void label(String s, Offset o, double size, bool on, {bool dim = false}) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: s,
+          style: TextStyle(
+            fontSize: size,
+            color: on
+                ? Colors.black
+                : (dim ? Colors.white54 : Colors.white.withValues(alpha: 0.9)),
+            fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, o - Offset(tp.width / 2, tp.height / 2));
+    }
+
+    final big = r * 0.12;
+    if (hours) {
+      for (var h = 0; h < 12; h++) {
+        label(_two(h), at(h / 12, r * 0.8), big, time.hour == h);
+        label(
+          '${h + 12}',
+          at(h / 12, r * 0.5),
+          big * 0.8,
+          time.hour == h + 12,
+          dim: true,
+        );
+      }
+    } else {
+      for (var m = 0; m < 60; m += 5) {
+        label(_two(m), at(m / 60, r * 0.8), big, time.minute == m);
+      }
+      for (var m = 0; m < 60; m++) {
+        if (m % 5 == 0) continue;
+        canvas.drawCircle(
+          at(m / 60, r * 0.93),
+          1.2,
+          Paint()..color = Colors.white30,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ClockFace old) =>
+      old.hours != hours || old.time != time || old.palette != palette;
+}
+
+/// A ring to set a timer: drag around it for the minutes (a full turn is
+/// an hour), with buttons for the hours.
+class TimerDial extends StatelessWidget {
+  const TimerDial({
+    super.key,
+    required this.minutes,
+    required this.palette,
+    required this.onChanged,
+  });
+  final int minutes;
+  final LookPalette palette;
+  final ValueChanged<int> onChanged;
+
+  void _pick(Offset local, Size size) {
+    final v = local - size.center(Offset.zero);
+    final turn = (math.atan2(v.dx, -v.dy) / (2 * math.pi) + 1) % 1;
+    var m = (turn * 60).round() % 60;
+    final h = minutes ~/ 60;
+    if (h == 0 && m == 0) m = 60;
+    onChanged(h * 60 + m);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final h = minutes ~/ 60;
+    return Center(
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final size = box.biggest;
+            return GestureDetector(
+              key: const Key('timer-dial'),
+              onPanDown: (d) => _pick(d.localPosition, size),
+              onPanUpdate: (d) => _pick(d.localPosition, size),
+              child: CustomPaint(
+                painter: _TimerRing(minutes: minutes, palette: p),
+                child: Center(
+                  child: FittedBox(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          h > 0 ? '$h:${_two(minutes % 60)}' : '$minutes',
+                          key: const Key('timer-minutes'),
+                          style: TextStyle(
+                            fontSize: math.max(24, size.width * 0.17),
+                            fontWeight: FontWeight.w200,
+                            color: p.a,
+                          ),
+                        ),
+                        Text(
+                          h > 0 ? 'ore' : (minutes == 1 ? 'minuto' : 'minuti'),
+                          style: _muted,
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Un\'ora in meno',
+                              onPressed: h > 0
+                                  ? () => onChanged(math.max(1, minutes - 60))
+                                  : null,
+                              icon: const Icon(Icons.remove, size: 18),
+                            ),
+                            Text('ore', style: _muted.copyWith(fontSize: 12)),
+                            IconButton(
+                              tooltip: 'Un\'ora in più',
+                              onPressed: h < 12
+                                  ? () => onChanged(minutes + 60)
+                                  : null,
+                              icon: const Icon(Icons.add, size: 18),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _TimerRing extends CustomPainter {
+  _TimerRing({required this.minutes, required this.palette});
+  final int minutes;
+  final LookPalette palette;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = math.min(size.width, size.height) / 2 - 10;
+    final rect = Rect.fromCircle(center: c, radius: r);
+    canvas.drawCircle(
+      c,
+      r + 10,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            Colors.white.withValues(alpha: 0.09),
+            Colors.white.withValues(alpha: 0.02),
+          ],
+        ).createShader(rect.inflate(10)),
+    );
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 10
+        ..color = Colors.white.withValues(alpha: 0.08),
+    );
+    for (var m = 0; m < 60; m++) {
+      final a = m / 60 * 2 * math.pi;
+      final out = r - 12, inn = r - (m % 5 == 0 ? 22 : 16);
+      canvas.drawLine(
+        Offset(c.dx + math.sin(a) * inn, c.dy - math.cos(a) * inn),
+        Offset(c.dx + math.sin(a) * out, c.dy - math.cos(a) * out),
+        Paint()
+          ..color = Colors.white.withValues(alpha: m % 5 == 0 ? 0.4 : 0.15)
+          ..strokeWidth = m % 5 == 0 ? 2 : 1,
+      );
+    }
+    final part = minutes % 60 == 0 && minutes > 0 ? 1.0 : (minutes % 60) / 60;
+    final sweep = part * 2 * math.pi;
+    canvas.drawArc(
+      rect,
+      -math.pi / 2,
+      sweep,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 10
+        ..strokeCap = StrokeCap.round
+        ..shader = SweepGradient(
+          colors: [palette.b, palette.a],
+          transform: const GradientRotation(-math.pi / 2),
+        ).createShader(rect),
+    );
+    final knob = Offset(c.dx + math.sin(sweep) * r, c.dy - math.cos(sweep) * r);
+    canvas.drawCircle(
+      knob,
+      11,
+      Paint()
+        ..color = palette.a
+        ..maskFilter = const MaskFilter.blur(BlurStyle.solid, 5),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TimerRing old) =>
+      old.minutes != minutes || old.palette != palette;
 }
