@@ -709,6 +709,9 @@ class Visualizer extends StatefulWidget {
   final Uint8List? art;
   final String? artUrl;
 
+  /// The look chosen last, kept while Aura runs.
+  static VisualizerStyle lastStyle = VisualizerStyle.ring;
+
   @override
   State<Visualizer> createState() => _VisualizerState();
 }
@@ -719,6 +722,7 @@ class _VisualizerState extends State<Visualizer>
   final _state = _VizState();
   Duration _last = Duration.zero;
   bool _asking = false;
+  VisualizerStyle _style = Visualizer.lastStyle;
 
   @override
   void initState() {
@@ -745,6 +749,8 @@ class _VisualizerState extends State<Visualizer>
       final v = i < target.length ? target[i] : 0.0;
       _state.bands[i] += (v - _state.bands[i]) * 0.45;
     }
+    _state.history.insert(0, List.of(_state.bands));
+    if (_state.history.length > 26) _state.history.removeLast();
     _state.notify();
   }
 
@@ -772,43 +778,59 @@ class _VisualizerState extends State<Visualizer>
               Positioned.fill(
                 child: CustomPaint(
                   key: const Key('visualizer'),
-                  painter: _RingPainter(_state, p),
+                  painter: switch (_style) {
+                    VisualizerStyle.wave => _WavePainter(_state, p),
+                    VisualizerStyle.sphere => _SpherePainter(_state, p),
+                    VisualizerStyle.tunnel => _TunnelPainter(_state, p),
+                    _ => _RingPainter(_state, p),
+                  },
                 ),
               ),
-              AnimatedBuilder(
-                animation: _state,
-                builder: (context, child) {
-                  final bass =
-                      (_state.bands.take(6).fold(0.0, (a, b) => a + b) / 6);
-                  return Transform.translate(
-                    offset: Offset(0, -side * 0.06),
-                    child: Transform.scale(
-                      scale: 1 + bass * 0.10,
-                      child: child,
-                    ),
-                  );
-                },
-                child: Container(
-                  width: coverSize,
-                  height: coverSize,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: cover == null ? p.gradient : null,
-                    image: cover == null
-                        ? null
-                        : DecorationImage(image: cover, fit: BoxFit.cover),
-                    boxShadow: [
-                      BoxShadow(
-                        color: p.a.withValues(alpha: 0.45),
-                        blurRadius: 40,
-                        spreadRadius: 2,
+              if (_style != VisualizerStyle.wave)
+                AnimatedBuilder(
+                  animation: _state,
+                  builder: (context, child) {
+                    final bass =
+                        (_state.bands.take(6).fold(0.0, (a, b) => a + b) / 6);
+                    return Transform.translate(
+                      offset: Offset(0, -side * 0.06),
+                      child: Transform.scale(
+                        scale: 1 + bass * 0.10,
+                        child: child,
                       ),
-                    ],
-                    border: Border.all(color: Colors.white24, width: 1.5),
+                    );
+                  },
+                  child: Container(
+                    width: coverSize,
+                    height: coverSize,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: cover == null ? p.gradient : null,
+                      image: cover == null
+                          ? null
+                          : DecorationImage(image: cover, fit: BoxFit.cover),
+                      boxShadow: [
+                        BoxShadow(
+                          color: p.a.withValues(alpha: 0.45),
+                          blurRadius: 40,
+                          spreadRadius: 2,
+                        ),
+                      ],
+                      border: Border.all(color: Colors.white24, width: 1.5),
+                    ),
+                    child: cover == null
+                        ? const Icon(Icons.music_note, size: 48)
+                        : null,
                   ),
-                  child: cover == null
-                      ? const Icon(Icons.music_note, size: 48)
-                      : null,
+                ),
+              Positioned(
+                right: 4,
+                bottom: 4,
+                child: _StylePicker(
+                  value: _style,
+                  palette: p,
+                  onChanged: (v) =>
+                      setState(() => _style = Visualizer.lastStyle = v),
                 ),
               ),
             ],
@@ -823,6 +845,9 @@ class _VizState extends ChangeNotifier {
   final bands = List<double>.filled(48, 0);
   Float32List target = Float32List(0);
   double spin = 0, time = 0;
+
+  // The last frames of the bands, newest first, for the landscape.
+  final history = <List<double>>[];
   void notify() => notifyListeners();
 }
 
@@ -913,4 +938,234 @@ class _RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RingPainter old) => old.p != p;
+}
+
+/// The looks of the visualizer.
+enum VisualizerStyle {
+  ring('Anello', Icons.blur_circular),
+  wave('Paesaggio', Icons.terrain),
+  sphere('Sfera', Icons.public),
+  tunnel('Tunnel', Icons.all_out);
+
+  const VisualizerStyle(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+class _StylePicker extends StatelessWidget {
+  const _StylePicker({
+    required this.value,
+    required this.palette,
+    required this.onChanged,
+  });
+  final VisualizerStyle value;
+  final LookPalette palette;
+  final ValueChanged<VisualizerStyle> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(3),
+    decoration: BoxDecoration(
+      color: Colors.black.withValues(alpha: 0.28),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: Colors.white12),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final s in VisualizerStyle.values)
+          Tooltip(
+            message: s.label,
+            child: InkWell(
+              key: Key('viz-${s.name}'),
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => onChanged(s),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: s == value
+                      ? palette.a.withValues(alpha: 0.35)
+                      : Colors.transparent,
+                ),
+                child: Icon(
+                  s.icon,
+                  size: 16,
+                  color: s == value ? Colors.white : Colors.white54,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+/// A landscape of sound: each row is a moment, the newest in front,
+/// rolling away into the distance like hills.
+class _WavePainter extends CustomPainter {
+  _WavePainter(this.s, this.p) : super(repaint: s);
+  final _VizState s;
+  final LookPalette p;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rows = s.history;
+    if (rows.isEmpty) return;
+    final w = size.width, h = size.height;
+    final horizon = h * 0.22;
+    // Far rows first, so the near ones cover them.
+    for (var r = rows.length - 1; r >= 0; r--) {
+      final row = rows[r];
+      final t = r / 26; // 0 near, 1 far
+      final scale = 1 / (1 + t * 3.2);
+      final y0 = horizon + (h * 0.86 - horizon) * scale;
+      final half = w * 0.62 * scale;
+      final n = row.length * 2;
+      final line = Path();
+      for (var i = 0; i < n; i++) {
+        // Low notes in the middle, high notes at both edges.
+        final band = i < row.length ? row.length - 1 - i : i - row.length;
+        final x = w / 2 - half + 2 * half * i / (n - 1);
+        final lift = row[band] * h * 0.42 * scale;
+        final y = y0 - lift;
+        i == 0 ? line.moveTo(x, y) : line.lineTo(x, y);
+      }
+      final fill = Path.from(line)
+        ..lineTo(w / 2 + half, y0 + 2)
+        ..lineTo(w / 2 - half, y0 + 2)
+        ..close();
+      canvas.drawPath(
+        fill,
+        Paint()..color = const Color(0xFF070A14).withValues(alpha: 0.92),
+      );
+      final near = 1 - t;
+      canvas.drawPath(
+        line,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1 + 1.6 * near
+          ..color = Color.lerp(
+            p.b,
+            p.a,
+            near,
+          )!.withValues(alpha: 0.2 + 0.8 * near),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WavePainter old) => old.p != p;
+}
+
+/// A sphere of points turning in space; each latitude swells with its
+/// band, so the low notes push the poles and the high ones the middle.
+class _SpherePainter extends CustomPainter {
+  _SpherePainter(this.s, this.p) : super(repaint: s);
+  final _VizState s;
+  final LookPalette p;
+
+  static final List<(double, double, double)> _points = () {
+    const n = 520;
+    final golden = math.pi * (3 - math.sqrt(5));
+    return [
+      for (var i = 0; i < n; i++)
+        () {
+          final y = 1 - 2 * (i + 0.5) / n;
+          final r = math.sqrt(1 - y * y);
+          final a = golden * i;
+          return (math.cos(a) * r, y, math.sin(a) * r);
+        }(),
+    ];
+  }();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final side = math.min(size.width, size.height);
+    final c = Offset(size.width / 2, size.height / 2 - size.height * 0.06);
+    final radius = side * 0.3;
+    final ca = math.cos(s.spin), sa = math.sin(s.spin);
+    const tilt = 0.35;
+    final ct = math.cos(tilt), st = math.sin(tilt);
+    final bands = s.bands;
+    final dots = <(double, Offset, double, double)>[];
+    for (final (x0, y0, z0) in _points) {
+      final band = ((1 - y0.abs()) * (bands.length - 1)).round();
+      final level = bands[band];
+      final r = 1 + level * 0.45;
+      // Turn around the vertical axis, then tip toward the viewer.
+      final x = x0 * ca - z0 * sa;
+      final z1 = x0 * sa + z0 * ca;
+      final y = y0 * ct - z1 * st;
+      final z = y0 * st + z1 * ct;
+      final scale = 2.8 / (2.8 + z);
+      dots.add((z, c + Offset(x * r, y * r) * radius * scale, scale, level));
+    }
+    dots.sort((a, b) => b.$1.compareTo(a.$1));
+    for (final (z, o, scale, level) in dots) {
+      final near = (1 - z) / 2;
+      canvas.drawCircle(
+        o,
+        (1.2 + level * 2.4) * scale,
+        Paint()
+          ..color = Color.lerp(
+            p.b,
+            p.a,
+            level.clamp(0, 1),
+          )!.withValues(alpha: 0.15 + 0.85 * near),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SpherePainter old) => old.p != p;
+}
+
+/// Rings flying toward you out of the dark, shaped by the sound.
+class _TunnelPainter extends CustomPainter {
+  _TunnelPainter(this.s, this.p) : super(repaint: s);
+  final _VizState s;
+  final LookPalette p;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final side = math.min(size.width, size.height);
+    final c = Offset(size.width / 2, size.height / 2 - size.height * 0.06);
+    const rings = 14;
+    final travel = (s.time * 0.5) % 1;
+    final bass = s.bands.take(6).fold(0.0, (a, b) => a + b) / 6;
+    for (var k = rings - 1; k >= 0; k--) {
+      final z = (k + 1 - travel) / rings; // 1 far, 0 here
+      final scale = 0.08 / (z * z + 0.08);
+      final hist = s.history.isEmpty
+          ? s.bands
+          : s.history[math.min(s.history.length - 1, (z * 25).floor())];
+      final path = Path();
+      final n = hist.length * 2;
+      for (var i = 0; i <= n; i++) {
+        final j = i % n;
+        final band = j < hist.length ? j : n - 1 - j;
+        final a = j / n * 2 * math.pi + s.spin * 0.6 + k * 0.12;
+        final r = side * 0.5 * scale * (1 + hist[band] * 0.35);
+        final o = c + Offset(math.cos(a), math.sin(a)) * r;
+        i == 0 ? path.moveTo(o.dx, o.dy) : path.lineTo(o.dx, o.dy);
+      }
+      final near = 1 - z;
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8 + 2.4 * near + bass * 2 * near
+          ..color = Color.lerp(
+            p.b,
+            p.a,
+            near,
+          )!.withValues(alpha: (near * near).clamp(0.05, 0.9)),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TunnelPainter old) => old.p != p;
 }

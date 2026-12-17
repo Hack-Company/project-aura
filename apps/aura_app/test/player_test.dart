@@ -126,6 +126,13 @@ void main() {
     expect(find.text('Brano bello'), findsOneWidget);
     expect(find.text('Artista'), findsOneWidget);
     expect(find.byKey(const Key('visualizer')), findsOneWidget);
+    // Every look draws without errors.
+    for (final s in ['wave', 'sphere', 'tunnel', 'ring']) {
+      await tester.tap(find.byKey(Key('viz-$s')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byKey(const Key('visualizer')), findsOneWidget);
     expect(find.byKey(const Key('spotify-link-auto')), findsOneWidget);
     await tester.tap(find.byKey(const Key('player-toggle')));
     await tester.pump(const Duration(milliseconds: 50));
