@@ -345,6 +345,18 @@ class AuraBrain {
       } catch (_) {}
     }
 
+    // Practice interview: each sentence is an answer; after the final
+    // summary the practice is over.
+    if (coachFor != null) {
+      if (RegExp(r'^(basta|stop|fine|interrompi|smettiamo)\b',
+              caseSensitive: false)
+          .hasMatch(input)) {
+        coachFor = null;
+      } else if (++_coachAnswers > coachTotal) {
+        coachFor = null;
+      }
+    }
+
     // Asked about reminders: the real list goes in, so the answer cannot
     // say "nessuno" and then "due".
     _pendingLine = null;
@@ -835,6 +847,7 @@ class AuraBrain {
       if (memory != null) _weekTool,
       _briefingTool,
       _freeTalkTool,
+      _coachTool,
       if (memory != null) ..._learnTools,
       ...?reminders?.tools,
       ...?life?.tools,
@@ -991,6 +1004,93 @@ class AuraBrain {
           ? 'fatto: dopo questa frase resto in ascolto, parliamo. Dillo in '
               'mezza frase e fai tu una domanda per cominciare'
           : 'fatto: chiacchierata chiusa. Salutalo in mezza frase';
+    },
+  );
+
+  // --- Interview coach ------------------------------------------------------
+
+  /// While set, Aura plays the interviewer for this job ("sviluppatore da
+  /// Hi-Net") and coaches each answer.
+  String? coachFor;
+  String coachKind = 'conoscitivo';
+  int coachTotal = 6;
+  int _coachAnswers = 0;
+
+  /// Starts a practice interview; Aura asks the first question herself.
+  Future<void> startCoach(String job,
+      {String kind = 'conoscitivo', int questions = 6}) async {
+    coachFor = job.trim().isEmpty ? 'il lavoro che cerca' : job.trim();
+    coachKind = kind;
+    coachTotal = questions.clamp(3, 12);
+    _coachAnswers = 0;
+  }
+
+  /// Started from a button: Aura opens the interview with her first
+  /// question.
+  Future<void> coachFirstQuestion() async {
+    final n = _coachNote();
+    if (n == null) return;
+    await interrupt();
+    final gen = _generation;
+    await _askCloud(ModelTier.fast, gen, task: n);
+    if (gen == _generation) _setPhase(AuraPhase.idle);
+  }
+
+  String? _coachNote() {
+    final job = coachFor;
+    if (job == null) return null;
+    final base = 'allenamento colloquio $coachKind per: $job. Sei il '
+        'selezionatore: realistica, cordiale ma esigente';
+    if (_coachAnswers == 0) {
+      return '$base. Presentati in mezza frase come selezionatore e fai la '
+          'prima domanda (1 di $coachTotal). Solo la domanda.';
+    }
+    if (_coachAnswers >= coachTotal) {
+      return '$base. Era l\'ultima risposta: fai il bilancio finale, '
+          'esci dal ruolo: voto da 1 a 10, i due punti forti, le tre cose '
+          'da migliorare con un esempio di frase migliore. Massimo 6 frasi.';
+    }
+    return '$base. Ha appena risposto alla domanda $_coachAnswers di '
+        '$coachTotal: prima un riscontro in una frase (un punto forte e un '
+        'miglioramento concreto, anche su sicurezza, lunghezza, esempi), poi '
+        'la domanda ${_coachAnswers + 1}, diversa dalle precedenti e '
+        'adatta al ruolo. Niente elenchi.';
+  }
+
+  late final AuraTool _coachTool = FunctionTool(
+    name: 'allenamento_colloquio',
+    description: 'Simula un colloquio di lavoro per allenarsi: Aura fa le '
+        'domande da selezionatore e commenta ogni risposta ("allenami per '
+        'il colloquio da...", "facciamo una prova di colloquio"). Con '
+        'attiva=false lo interrompe.',
+    inputSchema: const {
+      'type': 'object',
+      'properties': {
+        'ruolo': {
+          'type': 'string',
+          'description': 'Lavoro e azienda, es. "tecnico IT da Hi-Net".',
+        },
+        'tipo': {
+          'type': 'string',
+          'enum': ['conoscitivo', 'tecnico', 'motivazionale'],
+        },
+        'domande': {'type': 'integer', 'description': 'Quante, 3-12.'},
+        'attiva': {'type': 'boolean'},
+      },
+    },
+    run: (i) async {
+      if (i['attiva'] == false) {
+        coachFor = null;
+        return 'fatto: prova di colloquio interrotta';
+      }
+      await startCoach('${i['ruolo'] ?? ''}',
+          kind: '${i['tipo'] ?? 'conoscitivo'}',
+          questions: (i['domande'] as num?)?.toInt() ?? 6);
+      // Answers by voice without saying "Aura" each time.
+      final f = onFreeTalk;
+      if (f != null) _afterAnswer(() => f(true));
+      return 'fatto: da ora sei il selezionatore per $coachFor, '
+          '$coachTotal domande. Fai subito la prima domanda.';
     },
   );
 
@@ -2180,7 +2280,9 @@ class AuraBrain {
         'senza senso arrivata così',
       );
     }
-    if (freeTalk) {
+    if (_coachNote() case final c?) {
+      parts.add(c);
+    } else if (freeTalk) {
       parts.add('chiacchierata libera: rispondi come in una conversazione '
           'tra amici, col tuo carattere, 1-3 frasi; ogni tanto fai tu una '
           'domanda o un collegamento, ricordati di cosa ha detto prima; '

@@ -728,6 +728,7 @@ const _toolHints = <String, List<String>>{
     'compagnia',
     'conversazione libera',
   ],
+  'allenamento_colloquio': ['colloquio', 'intervista', 'selezion'],
   'backup_memoria': ['backup', 'copia di sicurezza'],
   'cancella_promemoria': ['cancella', 'togli', 'elimina', 'annulla'],
   'briefing': [

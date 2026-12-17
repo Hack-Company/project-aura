@@ -15,6 +15,7 @@ import 'prism/aura_stage.dart';
 import 'prism/home_widgets.dart';
 import 'game_mode.dart';
 import 'prism/aura_mood.dart';
+import 'prism/coach_dialog.dart';
 import 'prism/free_talk_pill.dart';
 import 'prism/guided_tour.dart';
 import 'prism/live_wallpaper.dart';
@@ -691,6 +692,20 @@ class _HomePageState extends State<HomePage>
         icon: Icons.delete_sweep_outlined,
         group: 'Chat',
         run: _clearChat,
+      ),
+      PaletteEntry(
+        title: 'Allenamento colloquio',
+        subtitle: 'Faccio io il selezionatore e commento le risposte',
+        icon: Icons.work_outline,
+        keywords: 'colloquio lavoro intervista prova selezione coach',
+        group: 'Voce',
+        run: () async {
+          final s = await askCoachSetup(context);
+          if (s == null) return;
+          await _brain.startCoach(s.$1, kind: s.$2, questions: s.$3);
+          await _brain.coachFirstQuestion();
+          await services.voice?.startFreeTalk();
+        },
       ),
       if (services.voice case final v?)
         PaletteEntry(
