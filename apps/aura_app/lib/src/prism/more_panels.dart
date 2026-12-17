@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../adapters/ics_calendar.dart';
 import '../adapters/pc_tools.dart';
+import '../adapters/screen_text.dart';
 import '../adapters/thermal.dart';
 import '../adapters/weather.dart';
 import 'command_palette.dart';
@@ -78,6 +79,15 @@ List<PaletteEntry> morePanels(
       keywords: 'trova file documenti pdf cartelle',
       group: 'Pannelli',
       run: () => unawaited(openFilesPanel(context, d, p)),
+    ),
+  if (d.pc != null && Ocr.supported)
+    PaletteEntry(
+      title: 'Lettura dello schermo',
+      subtitle: 'Il testo che hai sullo schermo: copialo, traducilo, salvalo',
+      icon: Icons.document_scanner_outlined,
+      keywords: 'ocr leggi testo schermata cosa scritto',
+      group: 'Pannelli',
+      run: () => unawaited(openScreenPanel(context, d, p)),
     ),
   if (d.pomodoro != null)
     PaletteEntry(
@@ -2177,4 +2187,191 @@ abstract final class PcToolsKinds {
     'audio': Icons.audiotrack_outlined,
     'testo': Icons.notes,
   };
+}
+
+// ---- Screen reading ------------------------------------------------------------
+
+Future<void> openScreenPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Lettura dello schermo',
+      icon: Icons.document_scanner_outlined,
+      maxWidth: 900,
+      maxHeight: 700,
+      child: (_) => ScreenPanel(
+        read: () => readScreen(d.pc!.screenshot),
+        palette: p,
+        notes: d.notes,
+        ask: d.ask,
+      ),
+    );
+
+class ScreenPanel extends StatefulWidget {
+  const ScreenPanel({
+    super.key,
+    required this.read,
+    required this.palette,
+    this.notes,
+    this.ask,
+  });
+  final Future<ScreenText?> Function() read;
+  final LookPalette palette;
+  final QuickNotes? notes;
+  final Future<void> Function(String text)? ask;
+
+  @override
+  State<ScreenPanel> createState() => _ScreenPanelState();
+}
+
+class _ScreenPanelState extends State<ScreenPanel> {
+  ScreenText? _text;
+  bool _busy = false;
+  String? _note;
+  int _wait = 0;
+
+  Future<void> _read({int delay = 0}) async {
+    setState(() {
+      _busy = true;
+      _note = null;
+    });
+    for (_wait = delay; _wait > 0; _wait--) {
+      setState(() {});
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (!mounted) return;
+    }
+    ScreenText? t;
+    try {
+      t = await widget.read();
+    } catch (e) {
+      _note = 'Non riesco a leggere lo schermo: $e';
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _text = t;
+      if (t == null && _note == null) {
+        _note = 'Lettura non disponibile su questo PC.';
+      }
+    });
+  }
+
+  void _askAbout(String what) {
+    final t = _text?.text ?? '';
+    if (t.isEmpty || widget.ask == null) return;
+    Navigator.of(context).pop();
+    unawaited(
+      widget.ask!('$what\n\n${t.length > 3000 ? t.substring(0, 3000) : t}'),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final t = _text;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            FilledButton.icon(
+              key: const Key('screen-read'),
+              onPressed: _busy ? null : _read,
+              icon: const Icon(Icons.document_scanner_outlined, size: 18),
+              label: const Text('Leggi lo schermo'),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : () => _read(delay: 3),
+              icon: const Icon(Icons.timer_outlined, size: 18),
+              label: Text(_wait > 0 ? 'Tra $_wait…' : 'Tra 3 secondi'),
+            ),
+            const Spacer(),
+            if (_busy && _wait == 0)
+              const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Leggo quello che c\'è dietro di me: questa finestra non compare. '
+          'Tutto resta sul PC. A voce: "cosa c\'è scritto qui?".',
+          style: _muted.copyWith(fontSize: 12),
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: glassPlate(p),
+            child: t == null || t.text.isEmpty
+                ? Center(
+                    child: Text(
+                      _note ??
+                          (t == null
+                              ? 'Premi "Leggi lo schermo".'
+                              : 'Non vedo testo sullo schermo.'),
+                      style: _muted,
+                    ),
+                  )
+                : SingleChildScrollView(
+                    child: SelectableText(
+                      t.text,
+                      key: const Key('screen-text'),
+                    ),
+                  ),
+          ),
+        ),
+        if (t != null && t.text.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: t.text));
+                  setState(() => _note = 'Copiato.');
+                },
+                icon: const Icon(Icons.copy, size: 18),
+                label: const Text('Copia tutto'),
+              ),
+              if (widget.notes != null)
+                OutlinedButton.icon(
+                  key: const Key('screen-note'),
+                  onPressed: () async {
+                    await widget.notes!.add(t.text);
+                    if (mounted) setState(() => _note = 'Salvato nelle note.');
+                  },
+                  icon: const Icon(Icons.sticky_note_2_outlined, size: 18),
+                  label: const Text('Salva nelle note'),
+                ),
+              if (widget.ask != null) ...[
+                OutlinedButton.icon(
+                  onPressed: () => _askAbout(
+                    'Spiegami in breve questo testo che ho sullo schermo:',
+                  ),
+                  icon: const Icon(Icons.lightbulb_outline, size: 18),
+                  label: const Text('Spiegamelo'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _askAbout(
+                    'Traduci in italiano questo testo che ho sullo schermo:',
+                  ),
+                  icon: const Icon(Icons.translate, size: 18),
+                  label: const Text('Traducilo'),
+                ),
+              ],
+              if (_note case final n?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(n, style: _muted),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
 }

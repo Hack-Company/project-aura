@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:aura_app/src/adapters/screen_text.dart';
 import 'package:aura_app/src/adapters/sys_load_stub.dart'
     if (dart.library.ffi) 'package:aura_app/src/adapters/sys_load.dart';
 import 'package:aura_app/src/adapters/thermal.dart';
@@ -8,6 +9,7 @@ import 'package:aura_app/src/prism/dashboard.dart';
 import 'package:aura_app/src/prism/look_palette.dart';
 import 'package:aura_app/src/prism/more_panels.dart';
 import 'package:aura_core/aura_core.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -219,5 +221,43 @@ void main() {
     expect(find.textContaining('700 euro'), findsOneWidget);
     await t.tap(find.byKey(const Key('file-0')));
     expect(opened, [pdf.path]);
+  });
+  testWidgets('screen: read, copy to notes', (t) async {
+    final notes = QuickNotes(InMemoryStore());
+    await _show(
+      t,
+      ScreenPanel(
+        read: () async => ScreenText.fromMap({
+          'text': 'Errore 0x80070005\nAccesso negato',
+          'lines': [
+            {'text': 'Errore 0x80070005', 'x': 1, 'y': 2, 'w': 3, 'h': 4},
+          ],
+        }),
+        palette: _p,
+        notes: notes,
+      ),
+    );
+    await t.tap(find.byKey(const Key('screen-read')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Accesso negato'), findsOneWidget);
+    await t.tap(find.byKey(const Key('screen-note')));
+    await t.pumpAndSettle();
+    expect((await notes.all()).single.text, contains('0x80070005'));
+  });
+
+  test('ocr channel: start then poll the result', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const ch = MethodChannel('aura/ocr-test');
+    var polls = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(ch, (c) async {
+          if (c.method == 'start') return 7;
+          if (c.method == 'result') {
+            return ++polls < 2 ? null : {'text': ' Ciao \n', 'language': 'it'};
+          }
+          return null;
+        });
+    final r = await Ocr(channel: ch).read(Uint8List(4));
+    expect((r!.text, r.language, polls), ('Ciao', 'it', 2));
   });
 }

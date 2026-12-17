@@ -11,6 +11,8 @@ import 'dart:io';
 import 'package:aura_core/aura_core.dart';
 import 'package:http/http.dart' as http;
 
+import 'screen_text.dart';
+
 /// Runs a PowerShell [script]; [arg] is readable there as `$env:AURA_ARG`.
 typedef PowerShell = Future<String> Function(String script, {String arg});
 
@@ -354,12 +356,24 @@ class PcTools {
       r"$small.Save($env:AURA_ARG, [System.Drawing.Imaging.ImageFormat]::Jpeg); "
       r"$w.ToString() + 'x' + $h";
 
-  /// A picture of the main screen, at most 1280 pixels wide, as JPEG.
-  Future<List<int>> screenshot() async {
+  static const _screenFullScript =
+      r'''Add-Type -Namespace Aura -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; '''
+      r"[void][Aura.Dpi]::SetProcessDPIAware(); "
+      r"Add-Type -AssemblyName System.Windows.Forms, System.Drawing; "
+      r"$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+      r"$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; "
+      r"$g = [System.Drawing.Graphics]::FromImage($bmp); "
+      r"$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
+      r"$bmp.Save($env:AURA_ARG, [System.Drawing.Imaging.ImageFormat]::Png); "
+      r"$b.Width.ToString() + 'x' + $b.Height";
+
+  /// A picture of the main screen: at most 1280 pixels wide as JPEG, or
+  /// [full] size as PNG (to read its text).
+  Future<List<int>> screenshot({bool full = false}) async {
     final file = File(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}aura_schermo.jpg',
+      '${Directory.systemTemp.path}${Platform.pathSeparator}aura_schermo.${full ? 'png' : 'jpg'}',
     );
-    await _ps(_screenScript, arg: file.path);
+    await _ps(full ? _screenFullScript : _screenScript, arg: file.path);
     final bytes = await file.readAsBytes();
     await file.delete().catchError((Object _) => file);
     return bytes;
@@ -696,6 +710,23 @@ class PcTools {
       run: (_) => _safe(
         () async => '$toolImagePrefix${base64.encode(await screenshot())}',
       ),
+    ),
+    FunctionTool(
+      name: 'leggi_schermo',
+      description:
+          "Legge il testo che c'è ora sullo schermo (riconoscimento del "
+          "testo, senza internet): \"cosa c'è scritto qui?\", un errore, un "
+          'codice, un indirizzo. Aura stessa non compare nella lettura.',
+      inputSchema: const {'type': 'object', 'properties': {}},
+      run: (_) => _safe(() async {
+        final t = await readScreen(screenshot);
+        if (t == null) return 'lettura dello schermo non disponibile';
+        if (t.text.isEmpty) return 'non vedo testo sullo schermo';
+        final s = t.text.length > 4000
+            ? '${t.text.substring(0, 4000)}…'
+            : t.text;
+        return 'testo sullo schermo:\n$s';
+      }),
     ),
     FunctionTool(
       name: 'stato_pc',

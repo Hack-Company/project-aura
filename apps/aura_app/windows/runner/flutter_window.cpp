@@ -44,6 +44,9 @@ bool FlutterWindow::OnCreate() {
   // What the PC's players are playing, and its loudness for the visualizer.
   media_ = std::make_unique<MediaBridge>(
       flutter_controller_->engine()->messenger());
+  // Offline text recognition for "cosa c'è scritto qui?".
+  ocr_ = std::make_unique<OcrBridge>(
+      flutter_controller_->engine()->messenger(), GetHandle());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -117,6 +120,7 @@ void FlutterWindow::OnDestroy() {
   UnregisterHotKey(GetHandle(), kAuraHotkeyId);
   hotkey_channel_ = nullptr;
   media_ = nullptr;
+  ocr_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
