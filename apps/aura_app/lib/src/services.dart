@@ -1027,7 +1027,9 @@ class AuraServices {
         ..clipboard = f.clipboard
         ..docIndex = (() => f.docs.index)
         ..setFocus = f.focus
-        ..focusUntil = (() => f.focusUntil);
+        ..focusUntil = (() => f.focusUntil)
+        ..interests = f.interests
+        ..setInterests = f.setInterests;
     }
     dashboard.reminders = rem;
     final life = brain.life;

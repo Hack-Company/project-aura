@@ -480,6 +480,54 @@ class PcTools {
     _ => t,
   };
 
+  /// The latest news on [topic] (main ones when empty) with their links,
+  /// for the news panel.
+  Future<List<NewsItem>> newsItems(String topic, {int max = 20}) async {
+    final t = topic.trim();
+    final uri = t.isEmpty
+        ? Uri.https('news.google.com', '/rss', _newsEdition)
+        : Uri.https('news.google.com', '/rss/search', {
+            'q': '${newsTopic(t)} when:3d',
+            ..._newsEdition,
+          });
+    final res = await _http
+        .get(uri, headers: _agent)
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) throw StateError('notizie non raggiungibili');
+    return parseNewsItems(utf8.decode(res.bodyBytes), max: max);
+  }
+
+  static List<NewsItem> parseNewsItems(String xml, {int max = 20}) {
+    String clean(String s) => s
+        .replaceAll(RegExp(r'<!\[CDATA\[|\]\]>'), '')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+        .trim();
+    final out = <NewsItem>[];
+    for (final m in RegExp(r'<item>([\s\S]*?)</item>').allMatches(xml)) {
+      final item = m[1]!;
+      String? tag(String name) =>
+          RegExp('<$name[^>]*>([\\s\\S]*?)</$name>').firstMatch(item)?[1];
+      var title = clean(tag('title') ?? '');
+      final source = clean(tag('source') ?? '');
+      if (title.isEmpty) continue;
+      if (source.isNotEmpty && title.endsWith(' - $source')) {
+        title = title.substring(0, title.length - source.length - 3);
+      }
+      DateTime? at;
+      try {
+        at = HttpDate.parse((tag('pubDate') ?? '').trim()).toLocal();
+      } catch (_) {}
+      out.add(NewsItem(title, source, clean(tag('link') ?? ''), at));
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
   /// RSS items as "- title (source, when)" lines.
   static List<String> parseNews(String xml, {int max = 6}) {
     String clean(String s) => s
@@ -822,4 +870,11 @@ class PcStatus {
       frozen: frozen,
     );
   }
+}
+
+/// One headline with where to read it.
+class NewsItem {
+  const NewsItem(this.title, this.source, this.link, this.at);
+  final String title, source, link;
+  final DateTime? at;
 }

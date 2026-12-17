@@ -121,6 +121,15 @@ List<PaletteEntry> morePanels(
       group: 'Pannelli',
       run: () => unawaited(openRoutinesPanel(context, d, p)),
     ),
+  if (d.pc != null)
+    PaletteEntry(
+      title: 'Notizie',
+      subtitle: 'Le principali e quelle sui tuoi temi',
+      icon: Icons.newspaper,
+      keywords: 'news giornale attualità titoli notiziario',
+      group: 'Pannelli',
+      run: () => unawaited(openNewsPanel(context, d, p)),
+    ),
   if (d.pomodoro != null)
     PaletteEntry(
       title: 'Focus',
@@ -3476,6 +3485,275 @@ class _RoutinesPanelState extends State<RoutinesPanel> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ---- News ------------------------------------------------------------------
+
+Future<void> openNewsPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Notizie',
+      icon: Icons.newspaper,
+      maxWidth: 980,
+      child: (_) => NewsPanel(
+        load: d.pc!.newsItems,
+        interests: d.interests,
+        setInterests: d.setInterests,
+        ask: d.ask,
+        palette: p,
+      ),
+    );
+
+class NewsPanel extends StatefulWidget {
+  const NewsPanel({
+    super.key,
+    required this.load,
+    required this.palette,
+    this.interests,
+    this.setInterests,
+    this.ask,
+    this.open = openWithWindows,
+  });
+  final Future<List<NewsItem>> Function(String topic) load;
+  final Future<List<String>> Function()? interests;
+  final Future<void> Function(List<String> topics)? setInterests;
+  final Future<void> Function(String text)? ask;
+  final Future<void> Function(String uri) open;
+  final LookPalette palette;
+
+  @override
+  State<NewsPanel> createState() => _NewsPanelState();
+}
+
+class _NewsPanelState extends State<NewsPanel> {
+  List<String> _topics = const [];
+  String _topic = '';
+  List<NewsItem> _items = const [];
+  bool _loading = false;
+  String? _error;
+  final _cache = <String, (DateTime, List<NewsItem>)>{};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_init());
+  }
+
+  Future<void> _init() async {
+    final t = await widget.interests?.call() ?? const <String>[];
+    if (mounted) setState(() => _topics = t);
+    await _show('');
+  }
+
+  Future<void> _show(String topic) async {
+    setState(() {
+      _topic = topic;
+      _loading = true;
+      _error = null;
+    });
+    final c = _cache[topic];
+    if (c != null && DateTime.now().difference(c.$1).inMinutes < 10) {
+      setState(() {
+        _items = c.$2;
+        _loading = false;
+      });
+      return;
+    }
+    try {
+      final items = await widget.load(topic);
+      _cache[topic] = (DateTime.now(), items);
+      if (mounted && _topic == topic) {
+        setState(() {
+          _items = items;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _items = const [];
+          _loading = false;
+          _error = 'Notizie non raggiungibili ora.';
+        });
+      }
+    }
+  }
+
+  Future<void> _addTopic() async {
+    final ctl = TextEditingController();
+    final t = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Segui un tema'),
+        content: TextField(
+          key: const Key('news-topic-field'),
+          controller: ctl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'es. Inter, intelligenza artificiale, Rimini',
+          ),
+          onSubmitted: (v) => Navigator.pop(c, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            key: const Key('news-topic-ok'),
+            onPressed: () => Navigator.pop(c, ctl.text),
+            child: const Text('Segui'),
+          ),
+        ],
+      ),
+    );
+    ctl.dispose();
+    final topic = t?.trim() ?? '';
+    if (topic.isEmpty || _topics.contains(topic)) return;
+    setState(() => _topics = [..._topics, topic]);
+    await widget.setInterests?.call(_topics);
+    await _show(topic);
+  }
+
+  Future<void> _removeTopic(String t) async {
+    setState(() => _topics = [..._topics]..remove(t));
+    await widget.setInterests?.call(_topics);
+    if (_topic == t) await _show('');
+  }
+
+  static String _age(DateTime? at) {
+    if (at == null) return '';
+    final ago = DateTime.now().difference(at);
+    if (ago.inMinutes < 60) return '${ago.inMinutes.clamp(1, 59)} min fa';
+    if (ago.inHours < 24) return '${ago.inHours} ore fa';
+    return '${at.day}/${at.month}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ChoiceChip(
+              key: const Key('news-main'),
+              label: const Text('Principali'),
+              selected: _topic.isEmpty,
+              onSelected: (_) => _show(''),
+            ),
+            for (final t in _topics)
+              InputChip(
+                key: Key('news-topic-$t'),
+                label: Text(t),
+                selected: _topic == t,
+                onPressed: () => _show(t),
+                onDeleted: widget.setInterests == null
+                    ? null
+                    : () => _removeTopic(t),
+              ),
+            if (widget.setInterests != null)
+              ActionChip(
+                key: const Key('news-add'),
+                avatar: const Icon(Icons.add, size: 16),
+                label: const Text('Segui un tema'),
+                onPressed: _addTopic,
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+              ? Center(child: Text(_error!, style: _muted))
+              : _items.isEmpty
+              ? Center(child: Text('Nessuna notizia recente.', style: _muted))
+              : LayoutBuilder(
+                  builder: (context, box) {
+                    final cols = box.maxWidth > 760 ? 2 : 1;
+                    return GridView.builder(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: cols,
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                        mainAxisExtent: 104,
+                      ),
+                      itemCount: _items.length,
+                      itemBuilder: (context, i) {
+                        final n = _items[i];
+                        return InkWell(
+                          key: Key('news-item-$i'),
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: n.link.isEmpty
+                              ? null
+                              : () => widget.open(n.link),
+                          child: Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: glassPlate(p, on: i == 0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    n.title,
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: i == 0 ? 16 : 14.5,
+                                      fontWeight: FontWeight.w500,
+                                      height: 1.3,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  [
+                                    if (n.source.isNotEmpty) n.source,
+                                    _age(n.at),
+                                  ].where((s) => s.isNotEmpty).join(' · '),
+                                  style: TextStyle(fontSize: 12, color: p.a),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+        ),
+        if (widget.ask != null) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              FilledButton.tonalIcon(
+                key: const Key('news-brief'),
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  unawaited(
+                    widget.ask!(
+                      _topic.isEmpty
+                          ? 'Fammi il notiziario'
+                          : 'Riassumimi le ultime notizie su $_topic',
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.record_voice_over, size: 18),
+                label: const Text('Raccontamele a voce'),
+              ),
+              const SizedBox(width: 10),
+              Text('Tocca un titolo per leggerlo.', style: _muted),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:aura_app/src/adapters/dictation_key.dart';
 import 'package:aura_app/src/adapters/live_subtitles.dart';
+import 'package:aura_app/src/adapters/pc_tools.dart';
 import 'package:aura_app/src/adapters/routines.dart';
 import 'package:aura_app/src/adapters/screen_text.dart';
 import 'package:aura_app/src/adapters/sys_load_stub.dart'
@@ -372,5 +373,55 @@ void main() {
     expect(steps, hasLength(4));
     final w = await t.runAsync(() => r.when('lavoro'));
     expect(w?.hour, 8);
+  });
+
+  test('news items: title, source, link and date from the feed', () {
+    const xml = '<rss><channel><item><title>Grande notizia - La Fonte</title>'
+        '<link>https://news.example/a</link>'
+        '<pubDate>Thu, 17 Dec 2026 08:00:00 GMT</pubDate>'
+        '<source url="x">La Fonte</source></item></channel></rss>';
+    final n = PcTools.parseNewsItems(xml).single;
+    expect((n.title, n.source, n.link), (
+      'Grande notizia',
+      'La Fonte',
+      'https://news.example/a',
+    ));
+    expect(n.at, isNotNull);
+  });
+
+  testWidgets('news panel: main news, follow a topic, open a headline', (
+    t,
+  ) async {
+    final opened = <String>[];
+    var saved = <String>[];
+    await _show(
+      t,
+      NewsPanel(
+        load: (topic) async => [
+          NewsItem('Titolo ${topic.isEmpty ? 'principale' : topic}', 'Fonte',
+              'https://n/$topic', DateTime.now()),
+        ],
+        interests: () async => ['tecnologia'],
+        setInterests: (l) async => saved = l,
+        open: (u) async => opened.add(u),
+        palette: _p,
+      ),
+    );
+    await t.pump();
+    await t.pump();
+    expect(find.text('Titolo principale'), findsOneWidget);
+    await t.tap(find.byKey(const Key('news-topic-tecnologia')));
+    await t.pump();
+    await t.pump();
+    expect(find.text('Titolo tecnologia'), findsOneWidget);
+    await t.tap(find.byKey(const Key('news-item-0')));
+    expect(opened, ['https://n/tecnologia']);
+    await t.tap(find.byKey(const Key('news-add')));
+    await t.pump();
+    await t.enterText(find.byKey(const Key('news-topic-field')), 'Inter');
+    await t.tap(find.byKey(const Key('news-topic-ok')));
+    await t.pump();
+    await t.pump();
+    expect(saved, ['tecnologia', 'Inter']);
   });
 }

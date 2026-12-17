@@ -162,7 +162,8 @@ class PcFeatures {
   /// Topics the user cares about, from what Aura learned ("tifa Inter",
   /// "appassionato di tecnologia"), plus the ones asked with
   /// "mi interessa ...".
-  Future<List<String>> _interests() async {
+  /// The topics the user follows (saved, plus what Aura learned).
+  Future<List<String>> interests() async {
     final out = <String>[];
     final saved = await _mem.recall('interests');
     if (saved != null) out.addAll(saved.split('|').where((e) => e.isNotEmpty));
@@ -177,6 +178,12 @@ class PcFeatures {
     }
     return out.toSet().take(3).toList();
   }
+
+  /// Replaces the saved topics (from the news panel).
+  Future<void> setInterests(List<String> topics) => _mem.remember(
+    'interests',
+    topics.where((t) => t.trim().isNotEmpty).join('|'),
+  );
 
   late final _newsTool = FunctionTool(
     name: 'notiziario',
@@ -206,7 +213,7 @@ class PcFeatures {
       try {
         parts.add('principali: ${await pc.news('principali')}');
       } catch (_) {}
-      for (final t in await _interests()) {
+      for (final t in await interests()) {
         try {
           parts.add('$t: ${await pc.news(t)}');
         } catch (_) {}

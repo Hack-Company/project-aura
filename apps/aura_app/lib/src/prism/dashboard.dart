@@ -69,6 +69,10 @@ class Dashboard extends ChangeNotifier {
   /// Hold a key to dictate in any program (Windows).
   DictationService? dictation;
 
+  /// News topics the user follows, and saving them (PC).
+  Future<List<String>> Function()? interests;
+  Future<void> Function(List<String> topics)? setInterests;
+
   /// Named lists of actions run with one sentence (PC).
   Routines? routines;
 
