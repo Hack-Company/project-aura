@@ -430,7 +430,8 @@ class AuraServices {
         dashboard =
             Dashboard(calendar: calendar, mail: mail, weather: weather, pc: pc)
               ..media = MediaBridge.supported ? MediaBridge() : null
-              ..spotify = Spotify();
+              ..spotify = Spotify()
+              ..routines = routines;
         features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef)
           ..onGameMode = (on) async {
             glassBlur.value = !on;
@@ -438,6 +439,9 @@ class AuraServices {
             // while a game runs, back on the card afterwards.
             await selfRef?._localLlm?.dispose();
           };
+        routines.onAutoRun = (name, r) =>
+            brain.notice('Routine "$name" partita da sola: $r');
+        routines.startClock();
         brain.tools.addAll([
           if (brain.memory != null)
             voiceDocsFor(brain.memory!, openOnPc: pc.openPath).tool,

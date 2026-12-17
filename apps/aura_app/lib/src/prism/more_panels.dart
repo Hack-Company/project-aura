@@ -25,6 +25,7 @@ import '../adapters/screen_text.dart';
 import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
 import '../adapters/live_subtitles.dart';
+import '../adapters/routines.dart';
 import '../adapters/thermal.dart';
 import '../adapters/weather.dart';
 import 'command_palette.dart';
@@ -110,6 +111,15 @@ List<PaletteEntry> morePanels(
       keywords: 'traduttore traduci video film chiamata inglese lingua',
       group: 'Pannelli',
       run: () => unawaited(openSubtitlesPanel(context, d, p)),
+    ),
+  if (d.routines != null)
+    PaletteEntry(
+      title: 'Routine',
+      subtitle: 'Più azioni con una frase, anche a un orario',
+      icon: Icons.auto_awesome_motion_outlined,
+      keywords: 'modalità lavoro mattina sera automatico sequenza',
+      group: 'Pannelli',
+      run: () => unawaited(openRoutinesPanel(context, d, p)),
     ),
   if (d.pomodoro != null)
     PaletteEntry(
@@ -2993,6 +3003,476 @@ class _SubtitlesPanelState extends State<SubtitlesPanel> {
                 label: const Text('Pulisci'),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---- Routines ------------------------------------------------------------
+
+Future<void> openRoutinesPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Routine',
+      icon: Icons.auto_awesome_motion_outlined,
+      maxWidth: 940,
+      child: (_) => RoutinesPanel(routines: d.routines!, palette: p),
+    );
+
+/// The actions a step can do, with the hint for its value.
+const routineActions = <(String, String, String, IconData)>[
+  ('apri_app', 'Apri programma', 'es. Outlook', Icons.apps),
+  ('apri_sito', 'Apri sito', 'es. github.com', Icons.language),
+  ('media', 'Musica', 'play_pausa, avanti, indietro', Icons.music_note),
+  ('imposta_volume', 'Volume', '0-100', Icons.volume_up_outlined),
+  ('luminosita', 'Luminosità', '0-100', Icons.brightness_6_outlined),
+  ('non_disturbare', 'Non disturbare', 'on / off', Icons.do_not_disturb_on),
+  ('concentrazione', 'Focus', 'minuti, es. 50', Icons.center_focus_strong),
+  ('meteo', 'Meteo', '', Icons.wb_sunny_outlined),
+  ('notiziario', 'Notizie', '', Icons.newspaper),
+  ('leggi_ad_alta_voce', 'Dimmi', 'una frase da dire', Icons.record_voice_over),
+];
+
+class RoutinesPanel extends StatefulWidget {
+  const RoutinesPanel({
+    super.key,
+    required this.routines,
+    required this.palette,
+  });
+  final Routines routines;
+  final LookPalette palette;
+
+  @override
+  State<RoutinesPanel> createState() => _RoutinesPanelState();
+}
+
+class _RoutinesPanelState extends State<RoutinesPanel> {
+  List<String> _names = const [];
+  String? _open;
+  List<(String, TextEditingController)> _steps = [];
+  RoutineTime? _when;
+  String? _note;
+  bool _running = false;
+
+  Routines get _r => widget.routines;
+
+  static const _ideas = {
+    'lavoro': [
+      'apri_app: Outlook',
+      'apri_sito: calendar.google.com',
+      'non_disturbare: on',
+    ],
+    'mattina': ['meteo', 'notiziario', 'imposta_volume: 40'],
+    'sera': ['non_disturbare: off', 'luminosita: 40', 'media: play_pausa'],
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    for (final (_, c) in _steps) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _reload() async {
+    final n = (await _r.names())..sort();
+    if (!mounted) return;
+    setState(() => _names = n);
+    if (_open == null && n.isNotEmpty) await _select(n.first);
+  }
+
+  Future<void> _select(String name) async {
+    final s = await _r.steps(name);
+    final w = await _r.when(name);
+    if (!mounted) return;
+    setState(() {
+      for (final (_, c) in _steps) {
+        c.dispose();
+      }
+      _open = name;
+      _when = w;
+      _note = null;
+      _steps = [
+        for (final step in s)
+          () {
+            final i = step.indexOf(':');
+            return (
+              (i < 0 ? step : step.substring(0, i)).trim(),
+              TextEditingController(
+                text: i < 0 ? '' : step.substring(i + 1).trim(),
+              ),
+            );
+          }(),
+      ];
+    });
+  }
+
+  List<String> get _asText => [
+    for (final (a, c) in _steps)
+      c.text.trim().isEmpty ? a : '$a: ${c.text.trim()}',
+  ];
+
+  Future<void> _save() async {
+    final n = _open;
+    if (n == null) return;
+    if (_steps.isEmpty) {
+      setState(() => _note = 'Aggiungi almeno un passo.');
+      return;
+    }
+    await _r.save(n, _asText);
+    await _r.setWhen(n, _when);
+    if (mounted) setState(() => _note = 'Salvata.');
+  }
+
+  Future<void> _new([String? name, List<String>? steps]) async {
+    var n = name;
+    if (n == null) {
+      final ctl = TextEditingController();
+      n = await showDialog<String>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Nuova routine'),
+          content: TextField(
+            key: const Key('routine-name'),
+            controller: ctl,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: 'es. lavoro, palestra'),
+            onSubmitted: (v) => Navigator.pop(c, v),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Annulla'),
+            ),
+            FilledButton(
+              key: const Key('routine-name-ok'),
+              onPressed: () => Navigator.pop(c, ctl.text),
+              child: const Text('Crea'),
+            ),
+          ],
+        ),
+      );
+      ctl.dispose();
+    }
+    n = n?.trim().toLowerCase();
+    if (n == null || n.isEmpty) return;
+    await _r.save(n, steps ?? ['meteo']);
+    _open = null;
+    await _reload();
+    await _select(n);
+  }
+
+  Future<void> _runNow() async {
+    final n = _open;
+    if (n == null) return;
+    await _save();
+    setState(() => _running = true);
+    final r = await _r.run(n);
+    if (mounted) {
+      setState(() {
+        _running = false;
+        _note = r;
+      });
+    }
+  }
+
+  Future<void> _delete() async {
+    final n = _open;
+    if (n == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Cancellare la routine "$n"?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Cancella'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _r.remove(n);
+    setState(() {
+      _open = null;
+      _steps = [];
+    });
+    await _reload();
+  }
+
+  Future<void> _pickTime() async {
+    final t = await showTimePicker(
+      context: context,
+      initialTime: _when == null
+          ? const TimeOfDay(hour: 8, minute: 0)
+          : TimeOfDay(hour: _when!.hour, minute: _when!.minute),
+    );
+    if (t == null) return;
+    setState(
+      () =>
+          _when = RoutineTime(t.hour, t.minute, _when?.days ?? {1, 2, 3, 4, 5}),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final list = SizedBox(
+      width: 220,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FilledButton.tonalIcon(
+            key: const Key('routine-new'),
+            onPressed: _new,
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Nuova routine'),
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: ListView(
+              children: [
+                for (final n in _names)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: InkWell(
+                      key: Key('routine-$n'),
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _select(n),
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: glassPlate(p, on: n == _open),
+                        child: Text(
+                          'Modalità $n',
+                          style: const TextStyle(fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_names.isEmpty) ...[
+                  Text('Qualche idea per iniziare:', style: _muted),
+                  const SizedBox(height: 6),
+                  for (final e in _ideas.entries)
+                    TextButton(
+                      key: Key('routine-idea-${e.key}'),
+                      onPressed: () => _new(e.key, e.value),
+                      child: Text('Modalità ${e.key}'),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    final open = _open;
+    final editor = open == null
+        ? Center(
+            child: Text(
+              'Una routine fa più cose con una frase:\n'
+              '"Aura, modalità lavoro".',
+              textAlign: TextAlign.center,
+              style: _muted,
+            ),
+          )
+        : ListView(
+            children: [
+              Text(
+                'Modalità $open',
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                'Dilla così: "Aura, modalità $open".',
+                style: _muted.copyWith(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              for (var i = 0; i < _steps.length; i++) _stepRow(p, i),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const Key('routine-add-step'),
+                  onPressed: () => setState(
+                    () => _steps.add(('apri_app', TextEditingController())),
+                  ),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Aggiungi un passo'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: glassPlate(p),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Switch(
+                          key: const Key('routine-auto'),
+                          value: _when != null,
+                          onChanged: (v) => setState(
+                            () => _when = v
+                                ? const RoutineTime(8, 0, {1, 2, 3, 4, 5})
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const Text('Parte da sola'),
+                        const Spacer(),
+                        if (_when case final w?)
+                          TextButton(
+                            onPressed: _pickTime,
+                            child: Text(
+                              '${w.hour.toString().padLeft(2, '0')}:'
+                              '${w.minute.toString().padLeft(2, '0')}',
+                              style: const TextStyle(fontSize: 18),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (_when case final w?)
+                      Wrap(
+                        spacing: 4,
+                        children: [
+                          for (var d = 1; d <= 7; d++)
+                            FilterChip(
+                              label: Text(
+                                const [
+                                  'lun',
+                                  'mar',
+                                  'mer',
+                                  'gio',
+                                  'ven',
+                                  'sab',
+                                  'dom',
+                                ][d - 1],
+                              ),
+                              selected: w.days.contains(d),
+                              onSelected: (on) => setState(
+                                () => _when = RoutineTime(w.hour, w.minute, {
+                                  ...w.days.where((x) => x != d),
+                                  if (on) d,
+                                }),
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    key: const Key('routine-save'),
+                    onPressed: _save,
+                    icon: const Icon(Icons.check, size: 18),
+                    label: const Text('Salva'),
+                  ),
+                  FilledButton.tonalIcon(
+                    key: const Key('routine-run'),
+                    onPressed: _running ? null : _runNow,
+                    icon: const Icon(Icons.play_arrow, size: 18),
+                    label: const Text('Avvia ora'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _delete,
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('Cancella'),
+                  ),
+                ],
+              ),
+              if (_note case final n?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(n, key: const Key('routine-note'), style: _muted),
+                ),
+            ],
+          );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        list,
+        const SizedBox(width: 16),
+        Expanded(child: editor),
+      ],
+    );
+  }
+
+  Widget _stepRow(LookPalette p, int i) {
+    final (action, ctl) = _steps[i];
+    final known = routineActions.where((a) => a.$1 == action).firstOrNull;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+      decoration: glassPlate(p),
+      child: Row(
+        children: [
+          Text('${i + 1}', style: TextStyle(color: p.a)),
+          const SizedBox(width: 10),
+          DropdownButton<String>(
+            value: action,
+            underline: const SizedBox(),
+            items: [
+              for (final (id, label, _, icon) in routineActions)
+                DropdownMenuItem(
+                  value: id,
+                  child: Row(
+                    children: [
+                      Icon(icon, size: 16),
+                      const SizedBox(width: 8),
+                      Text(label),
+                    ],
+                  ),
+                ),
+              if (known == null)
+                DropdownMenuItem(value: action, child: Text(action)),
+            ],
+            onChanged: (v) => setState(() => _steps[i] = (v ?? action, ctl)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
+              controller: ctl,
+              decoration: InputDecoration(
+                hintText: known?.$3 ?? 'valore',
+                isDense: true,
+                border: InputBorder.none,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Su',
+            onPressed: i == 0
+                ? null
+                : () => setState(() {
+                    final s = _steps.removeAt(i);
+                    _steps.insert(i - 1, s);
+                  }),
+            icon: const Icon(Icons.arrow_upward, size: 16),
+          ),
+          IconButton(
+            tooltip: 'Togli',
+            onPressed: () => setState(() => _steps.removeAt(i).$2.dispose()),
+            icon: const Icon(Icons.close, size: 16),
           ),
         ],
       ),

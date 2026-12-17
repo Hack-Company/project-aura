@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:aura_app/src/adapters/dictation_key.dart';
 import 'package:aura_app/src/adapters/live_subtitles.dart';
+import 'package:aura_app/src/adapters/routines.dart';
 import 'package:aura_app/src/adapters/screen_text.dart';
 import 'package:aura_app/src/adapters/sys_load_stub.dart'
     if (dart.library.ffi) 'package:aura_app/src/adapters/sys_load.dart';
@@ -310,5 +311,66 @@ void main() {
     await t.pump();
     expect(find.textContaining('manca il modello'), findsOneWidget);
     expect(subs.active.value, isFalse);
+  });
+
+  test('routines: run by themselves at their time, once a minute', () async {
+    final ran = <String>[];
+    final tool = FunctionTool(
+      name: 'imposta_volume',
+      description: '',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'livello': {'type': 'integer'},
+        },
+        'required': ['livello'],
+      },
+      run: (i) async {
+        ran.add('${i['livello']}');
+        return 'volume ${i['livello']}';
+      },
+    );
+    final r = Routines(InMemoryStore(), () => [tool]);
+    await r.save('mattina', ['imposta_volume: 40']);
+    final tools = {for (final t in r.tools) t.name: t};
+    expect(
+      await tools['orario_routine']!.run({
+        'nome': 'mattina',
+        'ora': '08:30',
+        'giorni': 'feriali',
+      }),
+      contains('nei giorni feriali'),
+    );
+    final results = <String>[];
+    r.onAutoRun = (n, s) => results.add('$n $s');
+    await r.tick(DateTime(2026, 12, 17, 8, 30)); // Thursday
+    await r.tick(DateTime(2026, 12, 17, 8, 30, 40)); // same minute
+    await r.tick(DateTime(2026, 12, 19, 8, 30)); // Saturday
+    expect(ran, ['40']);
+    expect(results, ['mattina volume 40']);
+    await tools['elimina_routine']!.run({'nome': 'mattina'});
+    expect(await r.names(), isEmpty);
+  });
+
+  testWidgets('routines panel: idea, edit, save', (t) async {
+    final r = Routines(InMemoryStore(), () => const []);
+    await _show(t, RoutinesPanel(routines: r, palette: _p));
+    await t.runAsync(() => Future<void>.delayed(Duration.zero));
+    await t.pump();
+    await t.tap(find.byKey(const Key('routine-idea-lavoro')));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.pump();
+    expect(find.text('Modalità lavoro'), findsWidgets);
+    await t.tap(find.byKey(const Key('routine-add-step')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('routine-auto')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('routine-save')));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.pump();
+    final steps = await t.runAsync(() => r.steps('lavoro'));
+    expect(steps, hasLength(4));
+    final w = await t.runAsync(() => r.when('lavoro'));
+    expect(w?.hour, 8);
   });
 }
