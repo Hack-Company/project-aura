@@ -87,14 +87,34 @@ class PcTools {
 
   // --- Files ---------------------------------------------------------------
 
-  /// Files in the user's folders whose name contains every word of [query].
-  Future<List<File>> findFiles(String query, {int limit = 8}) async {
+  /// Kinds of file the search can keep to ("il PDF", "un foglio Excel").
+  static const kinds = {
+    'pdf': {'pdf'},
+    'word': {'doc', 'docx', 'odt', 'rtf'},
+    'excel': {'xls', 'xlsx', 'ods', 'csv'},
+    'presentazione': {'ppt', 'pptx', 'odp'},
+    'immagine': {'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'bmp'},
+    'video': {'mp4', 'mkv', 'mov', 'avi', 'webm'},
+    'audio': {'mp3', 'wav', 'flac', 'm4a', 'ogg'},
+    'testo': {'txt', 'md'},
+  };
+
+  /// Files in the user's folders whose name contains every word of [query]
+  /// (any name when empty but a kind or a date is given), of one [kind] of
+  /// [kinds], changed after [since]; newest first when a date is asked.
+  Future<List<File>> findFiles(
+    String query, {
+    int limit = 8,
+    String? kind,
+    DateTime? since,
+  }) async {
+    final exts = kinds[kind];
     final words = query
         .toLowerCase()
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .toList();
-    if (words.isEmpty) return const [];
+    if (words.isEmpty && exts == null && since == null) return const [];
     final found = <File>[];
     final deadline = DateTime.now().add(const Duration(seconds: 6));
     for (final dir in _folders) {
@@ -104,7 +124,16 @@ class PcTools {
           if (DateTime.now().isAfter(deadline) || found.length >= limit) break;
           if (e is! File) continue;
           final name = e.uri.pathSegments.last.toLowerCase();
-          if (words.every(name.contains)) found.add(e);
+          if (!words.every(name.contains)) continue;
+          if (exts != null && !exts.contains(name.split('.').last)) continue;
+          if (since != null) {
+            try {
+              if (e.lastModifiedSync().isBefore(since)) continue;
+            } catch (_) {
+              continue;
+            }
+          }
+          found.add(e);
         }
       } catch (_) {
         // A folder Windows keeps locked: skip the rest of it.
@@ -128,8 +157,14 @@ class PcTools {
     );
   }
 
-  Future<String> _findText(String query) async {
-    final files = await findFiles(query);
+  Future<String> _findText(String query, {String? kind, int? days}) async {
+    final files = await findFiles(
+      query,
+      kind: kinds.containsKey(kind) ? kind : null,
+      since: days == null
+          ? null
+          : DateTime.now().subtract(Duration(days: days.clamp(1, 3650))),
+    );
     if (files.isEmpty) return 'nessun file trovato per "$query"';
     return files.map((f) => f.path).join('\n');
   }
@@ -533,8 +568,27 @@ class PcTools {
           'Cerca file per nome nelle cartelle dell\'utente (Desktop, '
           'Documenti, Download, Immagini, Musica, Video, OneDrive). '
           'Restituisce i percorsi.',
-      inputSchema: _schema({'nome': 'parole del nome del file'}),
-      run: (i) => _safe(() => _findText('${i['nome'] ?? ''}')),
+      inputSchema: {
+        'type': 'object',
+        'properties': {
+          'nome': {
+            'type': 'string',
+            'description': 'parole del nome del file (anche vuoto)',
+          },
+          'tipo': {'type': 'string', 'enum': kinds.keys.toList()},
+          'giorni': {
+            'type': 'integer',
+            'description': 'modificato negli ultimi N giorni (ieri = 2)',
+          },
+        },
+      },
+      run: (i) => _safe(
+        () => _findText(
+          '${i['nome'] ?? ''}',
+          kind: i['tipo'] as String?,
+          days: (i['giorni'] as num?)?.toInt(),
+        ),
+      ),
     ),
     FunctionTool(
       name: 'apri_file',

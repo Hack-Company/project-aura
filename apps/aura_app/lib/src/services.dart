@@ -1010,6 +1010,7 @@ class AuraServices {
     if (features case final f?) {
       dashboard
         ..clipboard = f.clipboard
+        ..docIndex = (() => f.docs.index)
         ..setFocus = f.focus
         ..focusUntil = (() => f.focusUntil);
     }

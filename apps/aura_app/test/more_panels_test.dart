@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:aura_app/src/adapters/sys_load_stub.dart'
     if (dart.library.ffi) 'package:aura_app/src/adapters/sys_load.dart';
 import 'package:aura_app/src/adapters/thermal.dart';
@@ -183,5 +185,39 @@ void main() {
     await t.enterText(find.byKey(const Key('clip-find')), 'esempio');
     await t.pumpAndSettle();
     expect(find.text('Indirizzo: via Roma 1'), findsNothing);
+  });
+  testWidgets('files: by name with a kind, and inside documents', (t) async {
+    final dir = Directory.systemTemp.createTempSync('aura-files');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final pdf = File('${dir.path}/Contratto affitto.pdf')
+      ..writeAsStringSync('x');
+    final asked = <(String, String?)>[];
+    final opened = <String>[];
+    final idx = DocIndex()
+      ..addDocument(pdf.path, 'Il canone di affitto è di 700 euro al mese.');
+    await _show(
+      t,
+      FilesPanel(
+        find: (q, {int limit = 8, String? kind, DateTime? since}) async {
+          asked.add((q, kind));
+          return [pdf];
+        },
+        open: (p) async {
+          opened.add(p);
+          return 'ok';
+        },
+        index: () => idx,
+        palette: _p,
+      ),
+    );
+    await t.tap(find.text('PDF'));
+    await t.enterText(find.byKey(const Key('files-query')), 'affitto');
+    await t.tap(find.byKey(const Key('files-go')));
+    await t.pumpAndSettle();
+    expect(asked.last, ('affitto', 'pdf'));
+    expect(find.text('Contratto affitto.pdf'), findsNWidgets(2));
+    expect(find.textContaining('700 euro'), findsOneWidget);
+    await t.tap(find.byKey(const Key('file-0')));
+    expect(opened, [pdf.path]);
   });
 }

@@ -7,11 +7,19 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:aura_core/aura_core.dart'
-    show ClipboardHistory, LifeKit, Pomodoro, QuickNote, QuickNotes;
+    show
+        ClipboardHistory,
+        DocChunk,
+        DocIndex,
+        LifeKit,
+        Pomodoro,
+        QuickNote,
+        QuickNotes;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../adapters/ics_calendar.dart';
+import '../adapters/pc_tools.dart';
 import '../adapters/thermal.dart';
 import '../adapters/weather.dart';
 import 'command_palette.dart';
@@ -61,6 +69,15 @@ List<PaletteEntry> morePanels(
       keywords: 'clipboard copia incolla ctrl+c cronologia',
       group: 'Pannelli',
       run: () => unawaited(openClipboardPanel(context, d, p)),
+    ),
+  if (d.pc != null)
+    PaletteEntry(
+      title: 'Cerca nei miei file',
+      subtitle: 'Per nome, tipo, data e dentro il testo dei documenti',
+      icon: Icons.manage_search,
+      keywords: 'trova file documenti pdf cartelle',
+      group: 'Pannelli',
+      run: () => unawaited(openFilesPanel(context, d, p)),
     ),
   if (d.pomodoro != null)
     PaletteEntry(
@@ -1827,4 +1844,337 @@ class _ClipboardPanelState extends State<ClipboardPanel> {
       ],
     );
   }
+}
+
+// ---- Find my files ---------------------------------------------------------------
+
+Future<void> openFilesPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Cerca nei miei file',
+      icon: Icons.manage_search,
+      maxWidth: 1000,
+      maxHeight: 700,
+      child: (_) => FilesPanel(
+        find: d.pc!.findFiles,
+        open: d.pc!.openPath,
+        index: d.docIndex,
+        palette: p,
+      ),
+    );
+
+class FilesPanel extends StatefulWidget {
+  const FilesPanel({
+    super.key,
+    required this.find,
+    required this.open,
+    required this.palette,
+    this.index,
+  });
+  final Future<List<File>> Function(
+    String q, {
+    int limit,
+    String? kind,
+    DateTime? since,
+  })
+  find;
+  final Future<String> Function(String path) open;
+  final DocIndex? Function()? index;
+  final LookPalette palette;
+
+  @override
+  State<FilesPanel> createState() => _FilesPanelState();
+}
+
+class _FilesPanelState extends State<FilesPanel> {
+  final _q = TextEditingController();
+  String? _kind;
+  int? _days;
+  List<File> _files = const [];
+  List<DocChunk> _inside = const [];
+  bool _busy = false, _searched = false;
+
+  static const _kindLabels = {
+    'pdf': 'PDF',
+    'word': 'Word',
+    'excel': 'Excel',
+    'presentazione': 'Presentazioni',
+    'immagine': 'Immagini',
+    'video': 'Video',
+    'audio': 'Audio',
+  };
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final q = _q.text.trim();
+    if (q.isEmpty && _kind == null && _days == null) return;
+    setState(() => _busy = true);
+    final since = _days == null
+        ? null
+        : DateTime.now().subtract(Duration(days: _days!));
+    final files = await widget.find(q, limit: 40, kind: _kind, since: since);
+    final idx = widget.index?.call();
+    final inside = q.isEmpty || idx == null
+        ? const <DocChunk>[]
+        : idx.search(q, limit: 8);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _searched = true;
+      _files = files;
+      _inside = inside;
+    });
+  }
+
+  static String _name(String path) => path.split(RegExp(r'[\\/]')).last;
+  static String _folder(String path) {
+    final parts = path.split(RegExp(r'[\\/]'));
+    return parts.length < 2 ? '' : parts[parts.length - 2];
+  }
+
+  static IconData _icon(String name) {
+    final ext = name.split('.').last.toLowerCase();
+    for (final e in PcToolsKinds.icons.entries) {
+      if (PcTools.kinds[e.key]!.contains(ext)) return e.value;
+    }
+    return Icons.insert_drive_file_outlined;
+  }
+
+  Future<void> _reveal(String path) async {
+    if (!Platform.isWindows) return;
+    await Process.start('explorer.exe', ['/select,', path]);
+  }
+
+  Widget _fileRow(File f, int i) {
+    String when = '';
+    String size = '';
+    try {
+      final s = f.statSync();
+      final m = s.modified;
+      when =
+          '${m.day.toString().padLeft(2, '0')}/${m.month.toString().padLeft(2, '0')}/${m.year}';
+      final kb = s.size / 1024;
+      size = kb > 1024
+          ? '${(kb / 1024).toStringAsFixed(1)} MB'
+          : '${kb.round()} KB';
+    } catch (_) {}
+    final name = _name(f.path);
+    return ListTile(
+      key: Key('file-$i'),
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+      leading: Icon(_icon(name), color: widget.palette.a),
+      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        [_folder(f.path), when, size].where((s) => s.isNotEmpty).join(' · '),
+        style: _muted.copyWith(fontSize: 11.5),
+      ),
+      onTap: () => widget.open(f.path),
+      trailing: IconButton(
+        tooltip: 'Mostra nella cartella',
+        iconSize: 18,
+        onPressed: () => _reveal(f.path),
+        icon: const Icon(Icons.folder_open_outlined),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final byName = Container(
+      padding: const EdgeInsets.all(10),
+      decoration: glassPlate(p),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'PER NOME',
+            style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2.2),
+          ),
+          Expanded(
+            child: _files.isEmpty
+                ? Center(
+                    child: Text(
+                      _searched
+                          ? 'Nessun file trovato.'
+                          : 'Scrivi qualche parola del nome.',
+                      style: _muted,
+                    ),
+                  )
+                : ListView(
+                    children: [
+                      for (final (i, f) in _files.indexed) _fileRow(f, i),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+    final byContent = Container(
+      padding: const EdgeInsets.all(10),
+      decoration: glassPlate(p),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'NEL CONTENUTO',
+            style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2.2),
+          ),
+          Expanded(
+            child: widget.index?.call() == null
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Text(
+                        'Leggo i tuoi documenti mentre il PC riposa: la ricerca nel testo arriva appena ho finito.',
+                        style: _muted,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : _inside.isEmpty
+                ? Center(
+                    child: Text(
+                      _searched ? 'Niente nel testo dei documenti.' : '',
+                      style: _muted,
+                    ),
+                  )
+                : ListView(
+                    children: [
+                      for (final c in _inside)
+                        ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                          ),
+                          leading: Icon(_icon(_name(c.path)), color: p.b),
+                          title: Text(
+                            _name(c.path),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            c.text.replaceAll(RegExp(r'\s+'), ' '),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: _muted.copyWith(fontSize: 11.5),
+                          ),
+                          onTap: () => widget.open(c.path),
+                        ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const Key('files-query'),
+                controller: _q,
+                autofocus: true,
+                decoration: glassField(
+                  'Es. contratto affitto',
+                  icon: Icons.search,
+                ),
+                onSubmitted: (_) => _search(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              key: const Key('files-go'),
+              onPressed: _busy ? null : _search,
+              child: _busy
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Cerca'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final e in _kindLabels.entries)
+              FilterChip(
+                label: Text(e.value),
+                selected: _kind == e.key,
+                onSelected: (on) {
+                  setState(() => _kind = on ? e.key : null);
+                  _search();
+                },
+              ),
+            const SizedBox(width: 10),
+            for (final (d, l) in const [
+              (2, 'Da ieri'),
+              (7, 'Settimana'),
+              (30, 'Mese'),
+            ])
+              FilterChip(
+                label: Text(l),
+                selected: _days == d,
+                onSelected: (on) {
+                  setState(() => _days = on ? d : null);
+                  _search();
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Anche a voce: "trova il PDF del contratto di ieri".',
+          style: _muted.copyWith(fontSize: 12),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) => box.maxWidth >= 700
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: byName),
+                      const SizedBox(width: 12),
+                      Expanded(child: byContent),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      Expanded(child: byName),
+                      const SizedBox(height: 10),
+                      Expanded(child: byContent),
+                    ],
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Icons for the kinds of [PcTools.kinds].
+abstract final class PcToolsKinds {
+  static const icons = {
+    'pdf': Icons.picture_as_pdf_outlined,
+    'word': Icons.description_outlined,
+    'excel': Icons.table_chart_outlined,
+    'presentazione': Icons.slideshow_outlined,
+    'immagine': Icons.image_outlined,
+    'video': Icons.movie_outlined,
+    'audio': Icons.audiotrack_outlined,
+    'testo': Icons.notes,
+  };
 }

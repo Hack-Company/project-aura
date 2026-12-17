@@ -1,7 +1,14 @@
 import 'dart:async';
 
 import 'package:aura_core/aura_core.dart'
-    show ClipboardHistory, Diary, LifeKit, Pomodoro, QuickNotes, Reminders;
+    show
+        ClipboardHistory,
+        Diary,
+        DocIndex,
+        LifeKit,
+        Pomodoro,
+        QuickNotes,
+        Reminders;
 import 'package:flutter/foundation.dart';
 
 import '../adapters/connections.dart';
@@ -55,6 +62,9 @@ class Dashboard extends ChangeNotifier {
 
   /// What the user copied (PC), for its panel.
   ClipboardHistory? clipboard;
+
+  /// The index of the user's documents (PC), searched by content.
+  DocIndex? Function()? docIndex;
 
   /// The diary, and a way to ask Aura as if typed (set by the app).
   Diary? diary;
