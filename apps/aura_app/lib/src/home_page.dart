@@ -15,6 +15,7 @@ import 'prism/aura_stage.dart';
 import 'prism/home_widgets.dart';
 import 'game_mode.dart';
 import 'prism/aura_mood.dart';
+import 'prism/guided_tour.dart';
 import 'prism/live_wallpaper.dart';
 import 'prism/look_palette.dart';
 import 'prism/panels.dart';
@@ -217,6 +218,10 @@ class _HomePageState extends State<HomePage>
     super.initState();
     _loadWidgets();
     unawaited(_startMood());
+    _tourTimer = Timer(
+      const Duration(seconds: 4),
+      () => unawaited(_maybeTour()),
+    );
     unawaited(_startWallpaper());
     widget.services.dashboard.ask = _ask;
     unawaited(_loadChat());
@@ -249,7 +254,17 @@ class _HomePageState extends State<HomePage>
       )
       ..add(_brain.guestChanges.listen((_) => setState(() {})))
       // "Nuova conversazione" (button, voice or after a full reset).
-      ..add(_brain.conversationResets.listen((_) => _clearChat()))
+      ..add(
+        _brain.conversationResets.listen((_) {
+          _clearChat();
+          // After a full reset the memory is empty: the tour again.
+          _tourTimer?.cancel();
+          _tourTimer = Timer(
+            const Duration(seconds: 2),
+            () => unawaited(_maybeTour()),
+          );
+        }),
+      )
       ..add(
         _brain.outputs.listen((o) {
           // Urgent things for the wrist only: a guest may see the screen.
@@ -282,6 +297,7 @@ class _HomePageState extends State<HomePage>
   void dispose() {
     _saveChat?.cancel();
     _moodTimer?.cancel();
+    _tourTimer?.cancel();
     _hueCtl.dispose();
     gameMode.removeListener(_updateMood);
     _layout.dispose();
@@ -532,6 +548,32 @@ class _HomePageState extends State<HomePage>
     return ((a + d * Curves.easeInOut.transform(t)) % 1 + 1) % 1;
   }
 
+  // ---- Guided tour after a full reset ----------------------------------
+
+  static const _tourKey = 'tour:done';
+  Timer? _tourTimer;
+  bool _touring = false;
+
+  Future<void> _maybeTour() async {
+    final mem = widget.services.memory;
+    if (_touring || !mounted) return;
+    if (await mem.recall(AuraBrain.meetKey) == null) return;
+    if (await mem.recall(_tourKey) != null) return;
+    await _tour();
+  }
+
+  Future<void> _tour() async {
+    if (_touring || !mounted) return;
+    _touring = true;
+    await openGuidedTour(
+      context,
+      _palette,
+      desktop: widget.services.dashboard.pc != null,
+    );
+    _touring = false;
+    await widget.services.memory.remember(_tourKey, 'true');
+  }
+
   // ---- Aura on the desktop -------------------------------------------
 
   LiveWallpaper? _wallpaper;
@@ -659,6 +701,14 @@ class _HomePageState extends State<HomePage>
           group: 'Voce',
           run: () => services.setMicMuted(!services.micMuted.value),
         ),
+      PaletteEntry(
+        title: 'Tour guidato di Aura',
+        subtitle: 'Cosa so fare, in un minuto',
+        icon: Icons.tour_outlined,
+        keywords: 'aiuto guida tour cosa sai fare istruzioni',
+        group: 'Aiuto',
+        run: () => unawaited(_tour()),
+      ),
       if (_wallpaper case final w?)
         PaletteEntry(
           title: w.on.value
