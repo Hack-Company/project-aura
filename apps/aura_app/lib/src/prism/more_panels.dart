@@ -22,6 +22,8 @@ import '../adapters/ics_calendar.dart';
 import '../adapters/dictation_key.dart';
 import '../adapters/pc_tools.dart';
 import '../adapters/screen_text.dart';
+import '../adapters/sys_load_stub.dart'
+    if (dart.library.ffi) '../adapters/sys_load.dart';
 import '../adapters/thermal.dart';
 import '../adapters/weather.dart';
 import 'command_palette.dart';
@@ -1347,11 +1349,12 @@ class PcPanel extends StatefulWidget {
 }
 
 class _PcPanelState extends State<PcPanel> {
-  final _cpu = <double>[], _ram = <double>[];
+  final _cpu = <double>[], _ram = <double>[], _gpu = <double>[];
   ThermalReading? _heat;
   Timer? _tick;
   String? _check;
   bool _checking = false;
+  SysSample? _lastSample;
 
   @override
   void initState() {
@@ -1369,17 +1372,20 @@ class _PcPanelState extends State<PcPanel> {
     super.dispose();
   }
 
+  static void _push(List<double> l, double v) {
+    l.add(v);
+    if (l.length > 60) l.removeAt(0);
+  }
+
   void _sample() {
-    final s = widget.dashboard.sys;
-    if (s == null) return;
-    if (_cpu.isEmpty || _cpu.length < 2 || _cpu.last != s.cpu) {
-      _cpu.add(s.cpu);
-      _ram.add(s.ramPercent);
-      if (_cpu.length > 60) {
-        _cpu.removeAt(0);
-        _ram.removeAt(0);
-      }
-    }
+    final d = widget.dashboard;
+    final s = d.sys;
+    if (s == null || identical(s, _lastSample)) return;
+    _lastSample = s;
+    _push(_cpu, s.cpu);
+    _push(_ram, s.ramPercent);
+    final g = d.gpus.firstOrNull;
+    if (g != null) _push(_gpu, g.load);
     if (mounted) setState(() {});
   }
 
@@ -1402,64 +1408,15 @@ class _PcPanelState extends State<PcPanel> {
     }
   }
 
-  Color _heatColor(double c) => c >= 90
-      ? const Color(0xFFFF6B6B)
-      : c >= 75
-      ? const Color(0xFFFFB454)
-      : widget.palette.a;
+  static const _cool = Color(0xFF5EE7FF),
+      _warm = Color(0xFFFFB454),
+      _hot = Color(0xFFFF5C7A);
 
-  Widget _gauge(
-    String label,
-    double value,
-    String big,
-    String small,
-    Color color, {
-    Key? key,
-  }) => Container(
-    key: key,
-    padding: const EdgeInsets.all(12),
-    decoration: glassPlate(widget.palette),
-    child: Column(
-      children: [
-        Text(
-          label.toUpperCase(),
-          style: const TextStyle(
-            fontSize: 10.5,
-            letterSpacing: 2.2,
-            color: Colors.white70,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Expanded(
-          child: AspectRatio(
-            aspectRatio: 1,
-            child: CustomPaint(
-              painter: _RingPainter(value / 100, color),
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      big,
-                      style: const TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.w300,
-                      ),
-                    ),
-                    Text(
-                      small,
-                      style: _muted.copyWith(fontSize: 11),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
+  static Color _heatColor(double c) => c >= 90
+      ? _hot
+      : c >= 75
+      ? Color.lerp(_warm, _hot, (c - 75) / 15)!
+      : Color.lerp(_cool, _warm, ((c - 40) / 35).clamp(0, 1))!;
 
   @override
   Widget build(BuildContext context) {
@@ -1467,136 +1424,121 @@ class _PcPanelState extends State<PcPanel> {
     final d = widget.dashboard;
     final s = d.sys;
     final h = _heat;
-    final tiles = <Widget>[
-      if (s != null) ...[
-        _gauge(
-          'Processore',
-          s.cpu,
-          '${s.cpu.round()}%',
-          h?.hottest == null ? 'in uso' : '${h!.hottest!.round()}°',
-          h?.hottest == null ? p.a : _heatColor(h!.hottest!),
+    final gpu = d.gpus.firstOrNull;
+    final cards = <Widget>[
+      if (s != null)
+        _MetricCard(
           key: const Key('pc-cpu'),
+          label: 'Processore',
+          icon: Icons.memory,
+          value: '${s.cpu.round()}%',
+          detail: h?.hottest == null
+              ? 'in uso'
+              : '${h!.hottest!.round()}° · in uso',
+          history: _cpu,
+          color: p.a,
+          palette: p,
         ),
-        _gauge(
-          'Memoria',
-          s.ramPercent,
-          '${s.ramPercent.round()}%',
-          '${s.ramUsedGb.toStringAsFixed(1)} di ${s.ramTotalGb.toStringAsFixed(0)} GB',
-          p.b,
+      if (s != null)
+        _MetricCard(
+          label: 'Memoria',
+          icon: Icons.developer_board,
+          value: '${s.ramPercent.round()}%',
+          detail:
+              '${s.ramUsedGb.toStringAsFixed(1)} di ${s.ramTotalGb.toStringAsFixed(0)} GB',
+          history: _ram,
+          color: p.b,
+          palette: p,
         ),
-      ],
-      for (final g in d.gpus.take(2))
-        _gauge(
-          g.dedicated ? 'Scheda video' : 'Grafica integrata',
-          g.load,
-          '${g.load.round()}%',
-          [g.shortName, if (g.tempC != null) '${g.tempC}°'].join(' · '),
-          g.tempC == null ? p.a : _heatColor(g.tempC!.toDouble()),
+      if (gpu != null)
+        _MetricCard(
+          label: gpu.dedicated ? 'Scheda video' : 'Grafica',
+          icon: Icons.videogame_asset_outlined,
+          value: '${gpu.load.round()}%',
+          detail: [
+            gpu.shortName,
+            if (gpu.tempC != null) '${gpu.tempC}°',
+          ].join(' · '),
+          history: _gpu,
+          color: const Color(0xFF7CFFB2),
+          palette: p,
         ),
-      if (s?.battery case final b?)
-        _gauge(
-          'Batteria',
-          b.toDouble(),
-          '$b%',
-          s!.onAc ? 'in carica' : 'a batteria',
-          b <= 20 && !s.onAc
-              ? const Color(0xFFFF6B6B)
-              : const Color(0xFF7CFFB2),
-        ),
+      if (s != null) _PowerCard(sample: s, palette: p),
     ];
-    final cpuLine = _cpu.length < 2
-        ? const SizedBox.shrink()
-        : Container(
-            height: 110,
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            decoration: glassPlate(p),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      'ULTIMI MINUTI',
-                      style: _muted.copyWith(
-                        fontSize: 10.5,
-                        letterSpacing: 2.2,
-                      ),
-                    ),
-                    const Spacer(),
-                    Icon(Icons.circle, size: 8, color: p.a),
-                    const Text(' processore  ', style: TextStyle(fontSize: 11)),
-                    Icon(Icons.circle, size: 8, color: p.b),
-                    const Text(' memoria', style: TextStyle(fontSize: 11)),
-                  ],
+    final sensors = <(String, double)>[
+      if (h != null)
+        for (final z in h.zones) ('Processore (${z.name})', z.celsius),
+      for (final g in d.gpus)
+        if (g.tempC != null) (g.shortName, g.tempC!.toDouble()),
+    ];
+    final heat = Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: glassPlate(p),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.thermostat, size: 18, color: p.a),
+              const SizedBox(width: 8),
+              Text(
+                'TEMPERATURE',
+                style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2.2),
+              ),
+              const Spacer(),
+              if (h != null && h.zones.isNotEmpty)
+                _Chip(
+                  h.throttling
+                      ? 'Rallentato dal calore'
+                      : 'Nessun rallentamento',
+                  h.throttling ? _hot : const Color(0xFF7CFFB2),
                 ),
-                Expanded(
-                  child: CustomPaint(
-                    painter: _LinesPainter([_cpu, _ram], [p.a, p.b]),
-                    size: Size.infinite,
-                  ),
+              if (h != null && h.fans.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                _Chip(
+                  'Ventole: ${h.fans.length} ${h.fans.any((f) => f.rpm != null) ? h.fans.map((f) => f.rpm ?? '-').join('/') : 'attive'}',
+                  Colors.white70,
                 ),
               ],
-            ),
-          );
-    final heatLines = <String>[
-      if (h != null)
-        for (final z in h.zones)
-          'Sensore ${z.name}: ${z.celsius.round()}°${z.passiveLimit < 100 ? ' · rallentato al ${z.passiveLimit}%' : ''}',
-      if (h != null && h.fans.isNotEmpty)
-        'Ventole: ${h.fans.length} (${h.fans.map((f) => f.rpm != null
-            ? '${f.rpm} giri'
-            : f.status == 'OK'
-            ? 'attive'
-            : f.status).join(', ')})',
-      if (h != null && h.zones.isNotEmpty)
-        h.throttling
-            ? 'Windows sta rallentando il processore per il calore.'
-            : 'Nessun rallentamento per il calore.',
-      if (h == null) 'Lettura delle temperature in corso…',
-    ];
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (sensors.isEmpty)
+            Text(
+              h == null ? 'Leggo i sensori…' : 'Nessun sensore disponibile.',
+              style: _muted,
+            )
+          else
+            for (final (name, c) in sensors)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _HeatBar(name: name, celsius: c, color: _heatColor(c)),
+              ),
+          Text(
+            'Se scalda troppo te lo dico io.',
+            style: _muted.copyWith(fontSize: 12),
+          ),
+        ],
+      ),
+    );
     return LayoutBuilder(
       builder: (context, box) {
-        final cols = (box.maxWidth / 220).floor().clamp(2, 4);
+        final cols = box.maxWidth >= 860 ? 4 : 2;
         return ListView(
           children: [
             GridView.count(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               crossAxisCount: cols,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 0.95,
-              children: tiles,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: cols == 4 ? 0.92 : 1.5,
+              children: cards,
             ),
-            const SizedBox(height: 10),
-            cpuLine,
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: glassPlate(p),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'CALORE E VENTOLE',
-                    style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2.2),
-                  ),
-                  const SizedBox(height: 6),
-                  for (final l in heatLines)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: Text(l),
-                    ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Se scalda troppo te lo dico io.',
-                    style: _muted.copyWith(fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
+            const SizedBox(height: 12),
+            heat,
             if (d.pc != null) ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   FilledButton.tonalIcon(
@@ -1627,34 +1569,286 @@ class _PcPanelState extends State<PcPanel> {
   }
 }
 
-class _LinesPainter extends CustomPainter {
-  _LinesPainter(this.series, this.colors);
-  final List<List<double>> series;
-  final List<Color> colors;
+/// A live figure: big value, label, and its last minute as a glowing area.
+class _MetricCard extends StatelessWidget {
+  const _MetricCard({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.value,
+    required this.detail,
+    required this.history,
+    required this.color,
+    required this.palette,
+  });
+  final String label, value, detail;
+  final IconData icon;
+  final List<double> history;
+  final Color color;
+  final LookPalette palette;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    clipBehavior: Clip.antiAlias,
+    decoration: glassPlate(palette),
+    child: Stack(
+      children: [
+        Positioned.fill(
+          top: 60,
+          child: CustomPaint(painter: _AreaPainter(List.of(history), color)),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, size: 16, color: color),
+                  const SizedBox(width: 6),
+                  Text(
+                    label.toUpperCase(),
+                    style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 40,
+                  fontWeight: FontWeight.w200,
+                  height: 1.1,
+                  color: Colors.white,
+                  shadows: [
+                    Shadow(color: color.withValues(alpha: 0.6), blurRadius: 18),
+                  ],
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              Text(
+                detail,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _muted.copyWith(fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Battery and power: a battery that fills, or "alimentazione di rete".
+class _PowerCard extends StatelessWidget {
+  const _PowerCard({required this.sample, required this.palette});
+  final SysSample sample;
+  final LookPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = sample.battery;
+    final low = b != null && b <= 20 && !sample.onAc;
+    final color = low ? const Color(0xFFFF5C7A) : const Color(0xFF7CFFB2);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      decoration: glassPlate(palette),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                sample.onAc ? Icons.power : Icons.battery_std,
+                size: 16,
+                color: color,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                b == null ? 'ALIMENTAZIONE' : 'BATTERIA',
+                style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            b == null ? 'Rete' : '$b%',
+            style: TextStyle(
+              fontSize: 40,
+              fontWeight: FontWeight.w200,
+              height: 1.1,
+              shadows: [
+                Shadow(color: color.withValues(alpha: 0.6), blurRadius: 18),
+              ],
+            ),
+          ),
+          Text(
+            b == null ? 'PC fisso' : (sample.onAc ? 'in carica' : 'a batteria'),
+            style: _muted.copyWith(fontSize: 12),
+          ),
+          const Spacer(),
+          if (b != null)
+            Container(
+              height: 16,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.white38),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: (b / 100).clamp(0.02, 1),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(3),
+                    gradient: LinearGradient(
+                      colors: [color.withValues(alpha: 0.5), color],
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: color.withValues(alpha: 0.5),
+                        blurRadius: 8,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One sensor: name, degrees, and a bar from cool to hot up to 100°.
+class _HeatBar extends StatelessWidget {
+  const _HeatBar({
+    required this.name,
+    required this.celsius,
+    required this.color,
+  });
+  final String name;
+  final double celsius;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          Text(
+            '${celsius.round()}°',
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w600,
+              fontSize: 16,
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 6),
+      LayoutBuilder(
+        builder: (context, box) {
+          final f = (celsius / 100).clamp(0.02, 1.0);
+          return Stack(
+            children: [
+              Container(
+                height: 8,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              Container(
+                width: box.maxWidth * f,
+                height: 8,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(4),
+                  gradient: const LinearGradient(
+                    colors: [
+                      _PcPanelState._cool,
+                      _PcPanelState._warm,
+                      _PcPanelState._hot,
+                    ],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: color.withValues(alpha: 0.55),
+                      blurRadius: 10,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    ],
+  );
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip(this.text, this.color);
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.12),
+      border: Border.all(color: color.withValues(alpha: 0.4)),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Text(text, style: TextStyle(fontSize: 11.5, color: color)),
+  );
+}
+
+/// The last minute of a percentage, as a line over a fading area.
+class _AreaPainter extends CustomPainter {
+  _AreaPainter(this.values, this.color);
+  final List<double> values;
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    for (var k = 0; k < series.length; k++) {
-      final s = series[k];
-      if (s.length < 2) continue;
-      final path = Path();
-      for (var i = 0; i < s.length; i++) {
-        final x = size.width * i / 59;
-        final y = size.height * (1 - s[i].clamp(0, 100) / 100);
-        i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
-      }
-      canvas.drawPath(
-        path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
-          ..color = colors[k],
-      );
+    if (values.length < 2) return;
+    final path = Path();
+    for (var i = 0; i < values.length; i++) {
+      final x = size.width * i / (values.length - 1);
+      final y = size.height * (1 - values[i].clamp(0, 100) / 100 * 0.9);
+      i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
     }
+    final area = Path.from(path)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+      area,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [color.withValues(alpha: 0.35), color.withValues(alpha: 0)],
+        ).createShader(Offset.zero & size),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = color
+        ..maskFilter = const MaskFilter.blur(BlurStyle.solid, 2),
+    );
   }
 
   @override
-  bool shouldRepaint(_LinesPainter old) => true;
+  bool shouldRepaint(_AreaPainter old) => true;
 }
 
 // ---- Clipboard history --------------------------------------------------------
