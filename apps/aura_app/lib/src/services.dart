@@ -316,9 +316,17 @@ class AuraServices {
     if (muted) {
       await brain.interrupt();
       await voice?.stop();
+      // Really let go of the microphone: when it is shared with the
+      // offline recognizer, stop() alone keeps it open (Android then still
+      // shows it in use), and the screen-off listening service holds it too.
+      await wake?.close();
+      if (_android) await _listenService('stop');
     } else {
       try {
         await voice?.start();
+        if (_android && await AudioRecorder().hasPermission(request: false)) {
+          await _listenService('start');
+        }
       } catch (e) {
         // No microphone (unplugged, or a PC without one): the switch still
         // works, the typed chat too.
@@ -1168,10 +1176,19 @@ class AuraServices {
   /// Android: keeps "Aura" listening with the screen off (a microphone
   /// foreground service and a CPU wake lock), and asks once to be left out
   /// of battery optimization, which on Samsung stops background apps.
-  Future<void> _listenWithScreenOff() async {
+  static bool get _android =>
+      defaultTargetPlatform == TargetPlatform.android && !kIsWeb;
+
+  static Future<void> _listenService(String method) async {
     try {
-      await const MethodChannel('aura/listen').invokeMethod<bool>('start');
+      await const MethodChannel('aura/listen').invokeMethod<bool>(method);
     } catch (_) {}
+  }
+
+  Future<void> _listenWithScreenOff() async {
+    // Paused by the user: the service starts again when they resume.
+    if (micMuted.value) return;
+    await _listenService('start');
     try {
       final settings = await AuraSettings.load(memory);
       if (!settings.batteryAsked) {
