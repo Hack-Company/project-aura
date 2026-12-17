@@ -7,7 +7,9 @@ import '../adapters/connections.dart';
 import '../adapters/ics_calendar.dart';
 import '../adapters/imap_mail.dart';
 import '../adapters/local_llm.dart';
+import '../adapters/media_bridge.dart';
 import '../adapters/pc_tools.dart';
+import '../adapters/spotify.dart';
 import '../adapters/gpu_load_stub.dart'
     if (dart.library.ffi) '../adapters/gpu_load.dart';
 import '../adapters/sys_load_stub.dart'
@@ -57,6 +59,12 @@ class Dashboard extends ChangeNotifier {
   List<GpuReading> gpus = const [];
   String? playing;
 
+  /// Every player on the PC through Windows (set on Windows), the player in
+  /// front, and the user's Spotify for the player panel.
+  MediaBridge? media;
+  MediaSession? session;
+  Spotify? spotify;
+
   /// Lines of "Mentre riposavo" (label, value), from the self-improvement.
   List<(String, String)> rested = const [];
 
@@ -77,7 +85,7 @@ class Dashboard extends ChangeNotifier {
     }
     if (calendar != null) _every(const Duration(minutes: 10), _agenda);
     if (mail != null) _every(const Duration(minutes: 5), _mail);
-    if (pc != null) _every(const Duration(seconds: 45), _playing);
+    if (pc != null) _every(const Duration(seconds: 5), _playing);
   }
 
   /// Right click › Aggiorna: reads that panel's data again now.
@@ -224,7 +232,26 @@ class Dashboard extends ChangeNotifier {
     notifyListeners();
   }
 
+  int _slow = 0;
+
   Future<void> _playing() async {
+    // Windows media sessions: title, artist and player, every few seconds
+    // at no cost. The window titles are the fallback.
+    if (media case final m?) {
+      final all = await m.sessions();
+      final s = all.firstOrNull;
+      if (s != null || MediaBridge.supported) {
+        final text = s == null
+            ? null
+            : [s.title, if (s.artist.isNotEmpty) s.artist].join(' · ');
+        if (text == playing && s?.status == session?.status) return;
+        session = s;
+        playing = text;
+        notifyListeners();
+        return;
+      }
+    }
+    if (_slow++ % 9 != 0) return;
     final out = await pc!.nowPlaying();
     final next = out.startsWith('non sta suonando') ? null : out;
     if (next == playing) return;

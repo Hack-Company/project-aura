@@ -9,9 +9,11 @@ import 'dart:convert';
 import 'package:aura_core/aura_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../adapters/media_bridge.dart';
 import 'dashboard.dart';
 import 'look_palette.dart';
 import 'panel_dialogs.dart';
+import 'player_panel.dart';
 import 'panels.dart';
 import 'weather_scene.dart';
 
@@ -453,18 +455,64 @@ List<AuraWidgetSpec> builtInWidgets({required bool desktop}) => [
       side: WidgetSide.right,
       desktopOnly: true,
       pinBottom: true,
+      open: openPlayerPanel,
       build: (c, d, p) => GlassPanel(
         palette: p,
-        label: 'In riproduzione',
-        child: Text(
-          d.playing ?? 'Niente in riproduzione.',
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-          style: d.playing == null ? _muted : null,
-        ),
+        label: d.session == null
+            ? 'In riproduzione'
+            : 'In riproduzione · ${d.session!.player}',
+        child: d.session != null
+            ? _playingRow(d, d.session!, p)
+            : Text(
+                d.playing ?? 'Niente in riproduzione. Tocca per il lettore.',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: d.playing == null ? _muted : null,
+              ),
       ),
     ),
 ];
+
+/// What plays, in the home panel: title, artist and play/pause.
+Widget _playingRow(Dashboard d, MediaSession s, LookPalette p) => Row(
+  children: [
+    Icon(
+      s.playing ? Icons.graphic_eq : Icons.pause_circle_outline,
+      color: p.a,
+      size: 26,
+    ),
+    const SizedBox(width: 10),
+    Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            s.title.isEmpty ? 'Senza titolo' : s.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          if (s.artist.isNotEmpty)
+            Text(
+              s.artist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _muted,
+            ),
+        ],
+      ),
+    ),
+    IconButton(
+      tooltip: s.playing ? 'Pausa' : 'Riproduci',
+      onPressed: () async {
+        await d.media?.control(s.app, 'toggle');
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await d.refresh('musica');
+      },
+      icon: Icon(s.playing ? Icons.pause : Icons.play_arrow),
+    ),
+  ],
+);
 
 /// Time and date, redrawn once a minute (nothing in between).
 class ClockText extends StatefulWidget {

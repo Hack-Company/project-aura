@@ -46,6 +46,8 @@ import 'adapters/phone_reader.dart';
 import 'adapters/quick_replies.dart';
 import 'adapters/receipt_reader.dart';
 import 'adapters/self_help.dart';
+import 'adapters/media_bridge.dart';
+import 'adapters/spotify.dart';
 import 'adapters/traffic.dart';
 import 'adapters/travel_watch.dart';
 import 'adapters/voice_docs_files.dart';
@@ -417,7 +419,9 @@ class AuraServices {
           mail: mail,
           weather: weather,
           pc: pc,
-        );
+        )
+          ..media = MediaBridge.supported ? MediaBridge() : null
+          ..spotify = Spotify();
         features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef)
           ..onGameMode = (on) async {
             glassBlur.value = !on;

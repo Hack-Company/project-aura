@@ -41,6 +41,9 @@ bool FlutterWindow::OnCreate() {
   RegisterHotKey(GetHandle(), kAuraHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
                  'A');
   AddTrayIcon();
+  // What the PC's players are playing, and its loudness for the visualizer.
+  media_ = std::make_unique<MediaBridge>(
+      flutter_controller_->engine()->messenger());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -113,6 +116,7 @@ void FlutterWindow::OnDestroy() {
   RemoveTrayIcon();
   UnregisterHotKey(GetHandle(), kAuraHotkeyId);
   hotkey_channel_ = nullptr;
+  media_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

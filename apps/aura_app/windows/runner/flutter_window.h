@@ -8,6 +8,7 @@
 
 #include <memory>
 
+#include "media_bridge.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -35,6 +36,9 @@ class FlutterWindow : public Win32Window {
   static constexpr int kAuraHotkeyId = 0xA0A;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       hotkey_channel_;
+
+  // Channel "aura/media": players, controls and loudness.
+  std::unique_ptr<MediaBridge> media_;
 
   // Icon in the system tray: Aura stays there when the window is closed.
   static constexpr UINT kTrayMessage = WM_APP + 0x41;
