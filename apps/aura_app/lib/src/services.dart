@@ -16,6 +16,7 @@ import 'package:record/record.dart';
 
 import 'adapters/speaker_id.dart';
 import 'adapters/trimmed_tools.dart';
+import 'features/auto_backup.dart';
 import 'adapters/audio_devices.dart';
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
@@ -1104,6 +1105,13 @@ class AuraServices {
     final life = brain.life;
     dashboard.life = life;
     if (life != null) dashboard.readShopping = () => life.listItems('spesa');
+    if (!kIsWeb && brain.memory != null && dashboard.backup == null) {
+      final b = AutoBackup(brain.memory!)..onRestored = brain.reloadMemory;
+      // Not in tests (no secure store there).
+      if (autoInstall) b.start();
+      dashboard.backup = b;
+      brain.tools.addAll(b.tools);
+    }
     if (brain.memory case final m?) {
       final notes = QuickNotes(m);
       dashboard.notes = notes;

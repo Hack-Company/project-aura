@@ -104,8 +104,13 @@ class _PrivacyPageState extends State<PrivacyPage> {
         ),
       ),
     );
-    a.dispose();
-    b.dispose();
+    // After the dialog's closing animation, which still shows the fields.
+    unawaited(
+      Future<void>.delayed(const Duration(seconds: 1), () {
+        a.dispose();
+        b.dispose();
+      }),
+    );
     return out;
   }
 
@@ -190,7 +195,9 @@ class _PrivacyPageState extends State<PrivacyPage> {
           : '${(await getApplicationDocumentsDirectory()).path}'
                 '${Platform.pathSeparator}AuraOS';
       await Directory(base).create(recursive: true);
-      final f = File('$base${Platform.pathSeparator}${DataExport.fileName(now)}');
+      final f = File(
+        '$base${Platform.pathSeparator}${DataExport.fileName(now)}',
+      );
       await f.writeAsString(text);
       if (mobile) {
         await SharePlus.instance.share(
@@ -211,10 +218,18 @@ class _PrivacyPageState extends State<PrivacyPage> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Cancellare tutto?'),
-        content: const Text('Aura dimenticherà tutto quello che sa di te, poi si ripresenterà e ti farà qualche domanda per conoscerti da capo. Non si può annullare.'),
+        content: const Text(
+          'Aura dimenticherà tutto quello che sa di te, poi si ripresenterà e ti farà qualche domanda per conoscerti da capo. Non si può annullare.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annulla')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Cancella')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Cancella'),
+          ),
         ],
       ),
     );
@@ -232,10 +247,11 @@ class _PrivacyPageState extends State<PrivacyPage> {
 
   @override
   Widget build(BuildContext context) {
-    final facts = _data.entries
-        .where((e) => e.key.startsWith(AuraBrain.factPrefix))
-        .toList()
-      ..sort((a, b) => b.key.compareTo(a.key));
+    final facts =
+        _data.entries
+            .where((e) => e.key.startsWith(AuraBrain.factPrefix))
+            .toList()
+          ..sort((a, b) => b.key.compareTo(a.key));
     final avoided = (_data[AuraBrain.avoidKey] ?? '')
         .split('\n')
         .where((t) => t.trim().isNotEmpty)
@@ -261,69 +277,82 @@ class _PrivacyPageState extends State<PrivacyPage> {
               ),
             ),
           const SizedBox(height: 16),
-          Text('Cose che ricordo (${facts.length})',
-              style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            'Cose che ricordo (${facts.length})',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           if (facts.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text('Niente. Di\' "Aura, ricordati che..." per insegnarmi qualcosa.'),
+              child: Text(
+                'Niente. Di\' "Aura, ricordati che..." per insegnarmi qualcosa.',
+              ),
             ),
           for (final f in facts)
             ListTile(
               title: Text(f.value),
               trailing: IconButton(
-                  tooltip: 'Dimentica',
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () => _delete(f.key)),
+                tooltip: 'Dimentica',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: () => _delete(f.key),
+              ),
             ),
           if (avoided.isNotEmpty) ...[
             const SizedBox(height: 16),
-            Text('Argomenti di cui non parlo',
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Argomenti di cui non parlo',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             for (final t in avoided)
               ListTile(
                 title: Text(t),
                 trailing: IconButton(
-                    tooltip: 'Puoi riparlarne',
-                    icon: const Icon(Icons.undo),
-                    onPressed: () => _allow(t)),
+                  tooltip: 'Puoi riparlarne',
+                  icon: const Icon(Icons.undo),
+                  onPressed: () => _allow(t),
+                ),
               ),
           ],
           const Divider(height: 32),
           if (!kIsWeb) ...[
             OutlinedButton.icon(
-                key: const Key('backup'),
-                onPressed: _backup,
-                icon: const Icon(Icons.lock_outline),
-                label: const Text('Backup cifrato della memoria')),
+              key: const Key('backup'),
+              onPressed: _backup,
+              icon: const Icon(Icons.lock_outline),
+              label: const Text('Backup cifrato della memoria'),
+            ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
-                key: const Key('restore'),
-                onPressed: _restore,
-                icon: const Icon(Icons.settings_backup_restore),
-                label: const Text('Ripristina da un backup')),
+              key: const Key('restore'),
+              onPressed: _restore,
+              icon: const Icon(Icons.settings_backup_restore),
+              label: const Text('Ripristina da un backup'),
+            ),
             const SizedBox(height: 8),
           ],
           OutlinedButton.icon(
-              key: const Key('export'),
-              onPressed: _export,
-              icon: const Icon(Icons.download_outlined),
-              label: const Text('Esporta i miei dati')),
+            key: const Key('export'),
+            onPressed: _export,
+            icon: const Icon(Icons.download_outlined),
+            label: const Text('Esporta i miei dati'),
+          ),
           const SizedBox(height: 8),
           if (hasAuraFolder) ...[
             OutlinedButton.icon(
-                key: const Key('open-folder'),
-                onPressed: () async => _tell(await openAuraFolder()),
-                icon: const Icon(Icons.folder_open_outlined),
-                label: const Text('Apri cartella esportazioni e log')),
+              key: const Key('open-folder'),
+              onPressed: () async => _tell(await openAuraFolder()),
+              icon: const Icon(Icons.folder_open_outlined),
+              label: const Text('Apri cartella esportazioni e log'),
+            ),
             const SizedBox(height: 8),
           ],
           FilledButton.icon(
-              key: const Key('erase'),
-              style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-              onPressed: _eraseAll,
-              icon: const Icon(Icons.delete_forever),
-              label: const Text('Reset completo: cancella tutto e ripresentati')),
+            key: const Key('erase'),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: _eraseAll,
+            icon: const Icon(Icons.delete_forever),
+            label: const Text('Reset completo: cancella tutto e ripresentati'),
+          ),
         ],
       ),
     );

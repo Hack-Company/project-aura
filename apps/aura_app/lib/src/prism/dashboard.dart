@@ -15,6 +15,7 @@ import '../adapters/connections.dart';
 import '../adapters/dictation_key.dart';
 import '../adapters/live_subtitles.dart';
 import '../adapters/routines.dart';
+import '../features/auto_backup.dart';
 import '../features/wellbeing.dart';
 import '../adapters/ics_calendar.dart';
 import '../adapters/imap_mail.dart';
@@ -76,6 +77,9 @@ class Dashboard extends ChangeNotifier {
 
   /// Eyes, water, posture and screen time (PC).
   Wellbeing? wellbeing;
+
+  /// Automatic encrypted backup of the memory.
+  AutoBackup? backup;
 
   /// Named lists of actions run with one sentence (PC).
   Routines? routines;

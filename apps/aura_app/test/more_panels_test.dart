@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:aura_app/src/adapters/dictation_key.dart';
 import 'package:aura_app/src/adapters/live_subtitles.dart';
+import 'package:aura_app/src/features/auto_backup.dart';
 import 'package:aura_app/src/features/wellbeing.dart';
 import 'package:aura_app/src/adapters/pc_tools.dart';
 import 'package:aura_app/src/adapters/routines.dart';
@@ -360,7 +361,9 @@ void main() {
     await t.runAsync(() => Future<void>.delayed(Duration.zero));
     await t.pump();
     await t.tap(find.byKey(const Key('routine-idea-lavoro')));
-    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
     await t.pump();
     expect(find.text('Modalità lavoro'), findsWidgets);
     await t.tap(find.byKey(const Key('routine-add-step')));
@@ -368,7 +371,9 @@ void main() {
     await t.tap(find.byKey(const Key('routine-auto')));
     await t.pump();
     await t.tap(find.byKey(const Key('routine-save')));
-    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
     await t.pump();
     final steps = await t.runAsync(() => r.steps('lavoro'));
     expect(steps, hasLength(4));
@@ -377,16 +382,16 @@ void main() {
   });
 
   test('news items: title, source, link and date from the feed', () {
-    const xml = '<rss><channel><item><title>Grande notizia - La Fonte</title>'
+    const xml =
+        '<rss><channel><item><title>Grande notizia - La Fonte</title>'
         '<link>https://news.example/a</link>'
         '<pubDate>Thu, 17 Dec 2026 08:00:00 GMT</pubDate>'
         '<source url="x">La Fonte</source></item></channel></rss>';
     final n = PcTools.parseNewsItems(xml).single;
-    expect((n.title, n.source, n.link), (
-      'Grande notizia',
-      'La Fonte',
-      'https://news.example/a',
-    ));
+    expect(
+      (n.title, n.source, n.link),
+      ('Grande notizia', 'La Fonte', 'https://news.example/a'),
+    );
     expect(n.at, isNotNull);
   });
 
@@ -399,8 +404,12 @@ void main() {
       t,
       NewsPanel(
         load: (topic) async => [
-          NewsItem('Titolo ${topic.isEmpty ? 'principale' : topic}', 'Fonte',
-              'https://n/$topic', DateTime.now()),
+          NewsItem(
+            'Titolo ${topic.isEmpty ? 'principale' : topic}',
+            'Fonte',
+            'https://n/$topic',
+            DateTime.now(),
+          ),
         ],
         interests: () async => ['tecnologia'],
         setInterests: (l) async => saved = l,
@@ -468,7 +477,9 @@ void main() {
       ),
     );
     await _show(t, FinancesPanel(life: life, palette: _p));
-    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
     await t.pump();
     expect(find.text('Netflix'), findsOneWidget);
     await t.enterText(find.byKey(const Key('fin-amount')), '12,50');
@@ -524,10 +535,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     });
     await t.pump();
-    expect(
-      (t.widget(find.byKey(const Key('wb-glasses'))) as Text).data,
-      '1',
-    );
+    expect((t.widget(find.byKey(const Key('wb-glasses'))) as Text).data, '1');
     await t.runAsync(() async {
       await t.tap(find.byKey(const Key('wb-water')));
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -538,5 +546,39 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(find.text('19'), findsOneWidget);
     await t.pump(const Duration(seconds: 20));
+  });
+
+  testWidgets('backup panel: password first, then a backup now', (t) async {
+    final dir = Directory.systemTemp.createTempSync('aura_bkp');
+    String? pw;
+    final b = AutoBackup(
+      InMemoryStore(),
+      dir: () async => dir,
+      readPassword: () async => pw,
+      writePassword: (p) async => pw = p,
+    );
+    await _show(t, BackupPanel(backup: b, palette: _p));
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await t.pump();
+    expect(find.text('Nessun backup ancora'), findsOneWidget);
+    await t.tap(find.byKey(const Key('backup-now')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('backup-pw')), 'segreta1');
+    await t.enterText(find.byKey(const Key('backup-pw2')), 'segreta1');
+    await t.tap(find.byKey(const Key('backup-pw-ok')));
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await t.pumpAndSettle();
+    expect(pw, 'segreta1');
+    await t.runAsync(() async {
+      await t.tap(find.byKey(const Key('backup-now')));
+      await Future<void>.delayed(const Duration(seconds: 2));
+    });
+    await t.pumpAndSettle();
+    expect(find.text('Ultimo backup: oggi'), findsOneWidget);
+    dir.deleteSync(recursive: true);
   });
 }

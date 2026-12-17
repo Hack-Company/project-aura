@@ -26,6 +26,7 @@ import '../adapters/sys_load_stub.dart'
     if (dart.library.ffi) '../adapters/sys_load.dart';
 import '../adapters/live_subtitles.dart';
 import '../adapters/routines.dart';
+import '../features/auto_backup.dart';
 import '../features/wellbeing.dart';
 import '../adapters/thermal.dart';
 import '../adapters/weather.dart';
@@ -157,6 +158,15 @@ List<PaletteEntry> morePanels(
       keywords: 'salute pausa occhi acqua bere postura schiena schermo',
       group: 'Pannelli',
       run: () => unawaited(openWellbeingPanel(context, d, p)),
+    ),
+  if (d.backup != null)
+    PaletteEntry(
+      title: 'Backup della memoria',
+      subtitle: 'Cifrato, automatico, da rimettere quando serve',
+      icon: Icons.shield_outlined,
+      keywords: 'backup copia sicurezza ripristina memoria cifrato',
+      group: 'Pannelli',
+      run: () => unawaited(openBackupPanel(context, d, p)),
     ),
   if (d.pomodoro != null)
     PaletteEntry(
@@ -4841,4 +4851,378 @@ class _WellbeingPanelState extends State<WellbeingPanel> {
       ],
     );
   }
+}
+
+// ---- Backup ------------------------------------------------------------------
+
+Future<void> openBackupPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Backup della memoria',
+      icon: Icons.shield_outlined,
+      maxWidth: 760,
+      child: (_) => BackupPanel(backup: d.backup!, palette: p),
+    );
+
+class BackupPanel extends StatefulWidget {
+  const BackupPanel({super.key, required this.backup, required this.palette});
+  final AutoBackup backup;
+  final LookPalette palette;
+
+  @override
+  State<BackupPanel> createState() => _BackupPanelState();
+}
+
+class _BackupPanelState extends State<BackupPanel> {
+  bool _hasPw = false, _auto = true, _busy = false;
+  int _every = 7;
+  DateTime? _last;
+  List<File> _files = const [];
+  String? _msg;
+
+  AutoBackup get _b => widget.backup;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final pw = await _b.hasPassword().catchError((Object _) => false);
+    final auto = await _b.auto();
+    final every = await _b.every();
+    final last = await _b.last();
+    final files = await _b.list();
+    if (!mounted) return;
+    setState(() {
+      _hasPw = pw;
+      _auto = auto;
+      _every = every;
+      _last = last;
+      _files = files;
+    });
+  }
+
+  Future<String?> _askPassword(String title, {bool twice = false}) =>
+      showDialog<String>(
+        context: context,
+        builder: (_) => _PasswordDialog(title: title, twice: twice),
+      );
+
+  Future<void> _do(Future<String> Function() job) async {
+    setState(() => _busy = true);
+    String msg;
+    try {
+      msg = await job();
+    } catch (e) {
+      msg = 'Non riesco: ${e is FormatException ? e.message : e}.';
+    }
+    await _load();
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _msg = msg;
+      });
+    }
+  }
+
+  Future<void> _setPassword() async {
+    final pw = await _askPassword('Password dei backup', twice: true);
+    if (pw == null) return;
+    await _do(() async {
+      await _b.setPassword(pw);
+      return 'Password salvata in modo sicuro su questo dispositivo. '
+          'Scrivila anche da qualche parte: senza, i backup non si aprono.';
+    });
+  }
+
+  Future<void> _restore(File f) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rimettere questo backup?'),
+        content: Text(
+          'Le voci con lo stesso nome tornano come nel backup del '
+          '${_dmyFile(f)}; le altre restano.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Rimetti'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _do(() async {
+      try {
+        return 'Rimesse ${await _b.restore(f)} voci.';
+      } on FormatException {
+        if (!mounted) rethrow;
+        final pw = await _askPassword('Password di quel backup');
+        if (pw == null) return 'Lasciato com\'era.';
+        return 'Rimesse ${await _b.restore(f, password: pw)} voci.';
+      }
+    });
+  }
+
+  static String _dmyFile(File f) {
+    final t = f.lastModifiedSync();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(t.day)}/${two(t.month)}/${t.year} alle '
+        '${two(t.hour)}:${two(t.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final last = _last;
+    final days = last == null ? null : DateTime.now().difference(last).inDays;
+    final ok = days != null && days <= _every;
+    return ListView(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: glassPlate(p, on: ok),
+          child: Row(
+            children: [
+              Icon(
+                ok ? Icons.verified_user_outlined : Icons.shield_moon_outlined,
+                size: 42,
+                color: ok ? p.a : Colors.amberAccent,
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      last == null
+                          ? 'Nessun backup ancora'
+                          : days == 0
+                          ? 'Ultimo backup: oggi'
+                          : 'Ultimo backup: $days giorni fa',
+                      key: const Key('backup-status'),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w300,
+                      ),
+                    ),
+                    Text(
+                      'Cifrato con la tua password (AES-256). Nella '
+                      'cartella Documenti › AuraOS.',
+                      style: _muted.copyWith(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              FilledButton.icon(
+                key: const Key('backup-now'),
+                onPressed: _busy
+                    ? null
+                    : _hasPw
+                    ? () => _do(() async {
+                        final f = await _b.runNow();
+                        return 'Fatto: ${f.uri.pathSegments.last}';
+                      })
+                    : _setPassword,
+                icon: _busy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.backup_outlined, size: 18),
+                label: Text(_hasPw ? 'Fai ora' : 'Imposta password'),
+              ),
+            ],
+          ),
+        ),
+        if (_msg case final m?)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(m, key: const Key('backup-msg')),
+          ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 6, 8, 10),
+          decoration: glassPlate(p, on: _auto && _hasPw),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Backup automatico',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  Switch(
+                    key: const Key('backup-auto'),
+                    value: _auto && _hasPw,
+                    onChanged: _hasPw
+                        ? (v) async {
+                            await _b.setAuto(v);
+                            await _load();
+                          }
+                        : null,
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final (n, label) in const [
+                    (1, 'Ogni giorno'),
+                    (7, 'Ogni settimana'),
+                    (30, 'Ogni mese'),
+                  ])
+                    ChoiceChip(
+                      label: Text(label),
+                      selected: _every == n,
+                      onSelected: _hasPw && _auto
+                          ? (_) async {
+                              await _b.setEvery(n);
+                              await _load();
+                            }
+                          : null,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _hasPw
+                    ? 'Tengo gli ultimi ${AutoBackup.keep} automatici; i tuoi '
+                          'restano tutti.'
+                    : 'Prima scegli una password: resta solo su questo '
+                          'dispositivo, nel suo archivio sicuro.',
+                style: _muted.copyWith(fontSize: 12),
+              ),
+              if (_hasPw)
+                TextButton(
+                  onPressed: _setPassword,
+                  child: const Text('Cambia password'),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          'BACKUP NELLA CARTELLA',
+          style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2),
+        ),
+        const SizedBox(height: 6),
+        if (_files.isEmpty)
+          Text('Ancora nessuno.', style: _muted)
+        else
+          for (final f in _files.take(12))
+            Container(
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+              decoration: glassPlate(p),
+              child: Row(
+                children: [
+                  Icon(
+                    f.path.contains('aura-backup-auto-')
+                        ? Icons.schedule
+                        : Icons.person_outline,
+                    size: 18,
+                    color: Colors.white54,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(_dmyFile(f))),
+                  Text(
+                    '${(f.lengthSync() / 1024).ceil()} KB',
+                    style: _muted.copyWith(fontSize: 12),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : () => _restore(f),
+                    child: const Text('Rimetti'),
+                  ),
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+/// Asks a password (twice to set one); owns its fields, so they live as
+/// long as the dialog's closing animation.
+class _PasswordDialog extends StatefulWidget {
+  const _PasswordDialog({required this.title, this.twice = false});
+  final String title;
+  final bool twice;
+
+  @override
+  State<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends State<_PasswordDialog> {
+  final _a = TextEditingController(), _b = TextEditingController();
+  String? _err;
+
+  @override
+  void dispose() {
+    _a.dispose();
+    _b.dispose();
+    super.dispose();
+  }
+
+  void _ok() {
+    if (_a.text.length < 6) {
+      setState(() => _err = 'Almeno 6 caratteri.');
+    } else if (widget.twice && _a.text != _b.text) {
+      setState(() => _err = 'Le due password non coincidono.');
+    } else {
+      Navigator.pop(context, _a.text);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          key: const Key('backup-pw'),
+          controller: _a,
+          obscureText: true,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Password'),
+        ),
+        if (widget.twice)
+          TextField(
+            key: const Key('backup-pw2'),
+            controller: _b,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Ripetila'),
+          ),
+        if (_err case final e?)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(e, style: const TextStyle(color: Colors.redAccent)),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Annulla'),
+      ),
+      FilledButton(
+        key: const Key('backup-pw-ok'),
+        onPressed: _ok,
+        child: const Text('OK'),
+      ),
+    ],
+  );
 }
