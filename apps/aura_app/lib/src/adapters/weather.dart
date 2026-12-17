@@ -352,16 +352,28 @@ class Weather {
     FunctionTool(
       name: 'meteo',
       description:
-          'Meteo di oggi nella città dell\'utente, o in un\'altra città '
-          'se indicata.',
+          'Meteo di oggi (o di domani, con "quando") nella città '
+          'dell\'utente, o in un\'altra città se indicata.',
       inputSchema: const {
         'type': 'object',
         'properties': {
           'citta': {'type': 'string'},
+          'quando': {
+            'type': 'string',
+            'enum': ['oggi', 'domani'],
+          },
         },
       },
       run: (i) async {
         try {
+          if (i['quando'] == 'domani' && i['citta'] == null) {
+            final o = await outlook();
+            final d = o != null && o.days.length > 1 ? o.days[1] : null;
+            if (d == null) return 'meteo di domani non disponibile';
+            return 'domani a ${o!.town}: ${Weather.wmo(d.code)}, '
+                'minima ${d.min.round()} e massima ${d.max.round()} gradi'
+                '${d.rain >= 30 ? ', pioggia al ${d.rain}%' : ''}';
+          }
           return await forecast(town: i['citta'] as String?);
         } catch (e) {
           return 'meteo non disponibile ora';

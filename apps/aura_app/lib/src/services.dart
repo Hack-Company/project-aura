@@ -1006,6 +1006,7 @@ class AuraServices {
     final rem = brain.reminders;
     if (rem != null) dashboard.pendingReminders = rem.pending;
     if (rem != null) dashboard.pomodoro = Pomodoro(rem);
+    dashboard.diary = brain.diary;
     if (features case final f?) {
       dashboard
         ..setFocus = f.focus

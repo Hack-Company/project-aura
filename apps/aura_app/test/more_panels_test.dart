@@ -101,4 +101,24 @@ void main() {
     expect(focus, [55, 0]);
     await t.pumpWidget(const SizedBox());
   });
+  testWidgets('evening: pending things, diary line saved', (t) async {
+    final m = InMemoryStore();
+    final now = DateTime.now();
+    final d = Dashboard()
+      ..diary = Diary(m)
+      ..pendingReminders = (() async => [
+        (
+          key: 'k',
+          at: now.add(const Duration(minutes: 30)),
+          text: 'Chiama mamma',
+          timer: false,
+        ),
+      ]);
+    await _show(t, EveningPanel(dashboard: d, palette: _p));
+    expect(find.textContaining('Chiama mamma'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('evening-diary')), 'Giornata piena');
+    await t.tap(find.byKey(const Key('evening-diary-save')));
+    await t.pumpAndSettle();
+    expect(await Diary(m).read(now), contains('Giornata piena'));
+  });
 }

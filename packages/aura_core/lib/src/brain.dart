@@ -1019,6 +1019,15 @@ class AuraBrain {
         }
       } catch (_) {}
     }
+    for (final t in tools) {
+      if (t.name != 'meteo') continue;
+      try {
+        final w = (await t.run({'quando': 'domani'})
+                .timeout(const Duration(seconds: 15)))
+            .trim();
+        if (w.startsWith('domani')) parts.add(w);
+      } catch (_) {}
+    }
     return parts.isEmpty
         ? task
         : '$task\nDati veri da usare (non inventare altro): '

@@ -212,6 +212,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _loadWidgets();
+    widget.services.dashboard.ask = _ask;
     unawaited(_loadChat());
     _subs
       ..add(

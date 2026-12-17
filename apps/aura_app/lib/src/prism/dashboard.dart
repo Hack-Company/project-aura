@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:aura_core/aura_core.dart'
-    show LifeKit, Pomodoro, QuickNotes, Reminders;
+    show Diary, LifeKit, Pomodoro, QuickNotes, Reminders;
 import 'package:flutter/foundation.dart';
 
 import '../adapters/connections.dart';
@@ -51,6 +51,10 @@ class Dashboard extends ChangeNotifier {
   /// Focus sessions: the Pomodoro, and the PC's own focus mode (set by
   /// the app on the PC).
   Pomodoro? pomodoro;
+
+  /// The diary, and a way to ask Aura as if typed (set by the app).
+  Diary? diary;
+  Future<void> Function(String text)? ask;
   Future<String> Function(int minutes)? setFocus;
   DateTime? Function()? focusUntil;
   Reminders? reminders;

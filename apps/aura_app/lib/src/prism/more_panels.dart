@@ -11,6 +11,8 @@ import 'package:aura_core/aura_core.dart'
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../adapters/ics_calendar.dart';
+import '../adapters/weather.dart';
 import 'command_palette.dart';
 import 'dashboard.dart';
 import 'look_palette.dart';
@@ -33,6 +35,14 @@ List<PaletteEntry> morePanels(
       group: 'Pannelli',
       run: () => unawaited(openNotesPanel(context, d, p)),
     ),
+  PaletteEntry(
+    title: 'Riepilogo della sera',
+    subtitle: 'Com\'è andata oggi, cosa resta, domani e il meteo',
+    icon: Icons.nights_stay_outlined,
+    keywords: 'giornata domani diario serata',
+    group: 'Pannelli',
+    run: () => unawaited(openEveningPanel(context, d, p)),
+  ),
   if (d.pomodoro != null)
     PaletteEntry(
       title: 'Focus',
@@ -969,4 +979,285 @@ class _RingPainter extends CustomPainter {
   @override
   bool shouldRepaint(_RingPainter old) =>
       old.progress != progress || old.color != color;
+}
+
+// ---- Evening summary --------------------------------------------------------
+
+Future<void> openEveningPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Riepilogo della sera',
+      icon: Icons.nights_stay_outlined,
+      maxWidth: 940,
+      maxHeight: 700,
+      child: (_) => EveningPanel(dashboard: d, palette: p),
+    );
+
+class EveningPanel extends StatefulWidget {
+  const EveningPanel({
+    super.key,
+    required this.dashboard,
+    required this.palette,
+  });
+  final Dashboard dashboard;
+  final LookPalette palette;
+
+  @override
+  State<EveningPanel> createState() => _EveningPanelState();
+}
+
+class _EveningPanelState extends State<EveningPanel> {
+  List<CalendarEvent> _today = const [], _tomorrow = const [];
+  DayCast? _weather;
+  List<String> _pending = const [], _facts = const [], _notes = const [];
+  String? _diary;
+  bool _loading = true;
+  final _write = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _write.dispose();
+    super.dispose();
+  }
+
+  Future<T?> _safe<T>(Future<T>? f) async {
+    if (f == null) return null;
+    try {
+      return await f.timeout(const Duration(seconds: 12));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _load() async {
+    final d = widget.dashboard;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final tomorrow = today.add(const Duration(days: 1));
+    final after = today.add(const Duration(days: 2));
+    final results = await Future.wait<Object?>([
+      _safe(d.calendar?.events(today, tomorrow)),
+      _safe(d.calendar?.events(tomorrow, after)),
+      _safe<Object?>(d.weather?.outlook()),
+      _safe(d.pendingReminders?.call()),
+      _safe(d.life?.eveningFacts()),
+      _safe(d.notes?.all()),
+      _safe<Object?>(d.diary?.read(now)),
+    ]);
+    if (!mounted) return;
+    final outlook = results[2] as WeatherOutlook?;
+    final pending =
+        results[3]
+            as List<({String key, DateTime at, String text, bool timer})>?;
+    setState(() {
+      _loading = false;
+      _today = (results[0] as List<CalendarEvent>?) ?? const [];
+      _tomorrow = (results[1] as List<CalendarEvent>?) ?? const [];
+      _weather = outlook?.days
+          .where(
+            (x) =>
+                x.day.year == tomorrow.year &&
+                x.day.month == tomorrow.month &&
+                x.day.day == tomorrow.day,
+          )
+          .firstOrNull;
+      _pending = [
+        for (final r in pending ?? const [])
+          if (r.at.isBefore(after))
+            '${_hm(r.at)}${r.at.isBefore(tomorrow) ? '' : ' (domani)'} · ${r.text}',
+      ];
+      _facts = (results[4] as List<String>?) ?? const [];
+      _notes = [
+        for (final n in (results[5] as List<QuickNote>?) ?? const <QuickNote>[])
+          if (!n.at.isBefore(today)) n.text,
+      ];
+      _diary = results[6] as String?;
+    });
+  }
+
+  static String _hm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  Widget _section(
+    String title,
+    IconData icon,
+    List<String> lines,
+    String empty,
+  ) => Container(
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+    decoration: glassPlate(widget.palette),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 18, color: widget.palette.a),
+            const SizedBox(width: 8),
+            Text(
+              title.toUpperCase(),
+              style: const TextStyle(
+                fontSize: 10.5,
+                letterSpacing: 2.2,
+                color: Colors.white70,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (lines.isEmpty)
+          Text(empty, style: _muted)
+        else
+          for (final l in lines.take(8))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 3),
+              child: Text(l, maxLines: 2, overflow: TextOverflow.ellipsis),
+            ),
+      ],
+    ),
+  );
+
+  String _event(CalendarEvent e) => e.allDay
+      ? 'tutto il giorno · ${e.title}'
+      : '${_hm(e.start)} · ${e.title}';
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final d = widget.dashboard;
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    final w = _weather;
+    final left = ListView(
+      children: [
+        _section('Oggi', Icons.today, [
+          for (final e in _today) _event(e),
+          ..._notes.map((n) => 'nota · $n'),
+        ], 'Nessun impegno in agenda oggi.'),
+        _section('Ancora in sospeso', Icons.pending_actions, [
+          ..._pending,
+          ..._facts,
+        ], 'Niente in sospeso. Serata libera.'),
+      ],
+    );
+    final right = ListView(
+      children: [
+        _section('Domani', Icons.event, [
+          for (final e in _tomorrow) _event(e),
+        ], 'Domani l\'agenda è vuota.'),
+        if (w != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(14),
+            decoration: glassPlate(p),
+            child: Row(
+              children: [
+                Icon(Icons.wb_twilight, color: p.a),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Meteo di domani: ${Weather.wmo(w.code)}, '
+                    '${w.min.round()}–${w.max.round()}°'
+                    '${w.rain >= 30 ? ', pioggia ${w.rain}%' : ''}',
+                    key: const Key('evening-weather'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (d.diary != null)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: glassPlate(p),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Com\'è andata oggi?',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                if (_diary != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      _diary!,
+                      style: _muted,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('evening-diary'),
+                  controller: _write,
+                  minLines: 2,
+                  maxLines: 4,
+                  decoration: glassField('Due righe per il diario'),
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.tonal(
+                    key: const Key('evening-diary-save'),
+                    onPressed: () async {
+                      if (_write.text.trim().isEmpty) return;
+                      await d.diary!.write(_write.text);
+                      _write.clear();
+                      await _load();
+                    },
+                    child: const Text('Salva nel diario'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) => box.maxWidth >= 640
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: left),
+                      const SizedBox(width: 14),
+                      Expanded(child: right),
+                    ],
+                  )
+                : ListView(
+                    children: [
+                      SizedBox(height: 400, child: left),
+                      SizedBox(height: 500, child: right),
+                    ],
+                  ),
+          ),
+        ),
+        if (d.ask != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () {
+                Navigator.of(context).pop();
+                unawaited(
+                  d.ask!(
+                    'Fammi il riepilogo della sera, con il meteo di domani',
+                  ),
+                );
+              },
+              icon: const Icon(Icons.record_voice_over_outlined, size: 18),
+              label: const Text('Dimmelo a voce'),
+            ),
+          ),
+      ],
+    );
+  }
 }
