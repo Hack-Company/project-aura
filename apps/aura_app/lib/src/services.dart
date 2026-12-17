@@ -15,6 +15,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
 import 'adapters/speaker_id.dart';
+import 'adapters/trimmed_tools.dart';
 import 'adapters/audio_devices.dart';
 import 'adapters/aura_wake_word.dart'
     if (dart.library.js_interop) 'adapters/aura_wake_word_web.dart';
@@ -653,7 +654,9 @@ class AuraServices {
     }
     final claude = _online;
     final realCloud = _gateway.isNotEmpty || claude != null;
-    final cloud = _gateway.isEmpty ? (claude ?? cloudLlm) : cloudLlm;
+    final rawCloud = _gateway.isEmpty ? (claude ?? cloudLlm) : cloudLlm;
+    // Only the tools the question hints at: a free daily budget lasts.
+    final cloud = rawCloud == null ? null : TrimmedToolsLlm(rawCloud);
     brain.briefings = realCloud;
     if (brainLlm != null && cloud != null) {
       final model = await _brainModel(s, m);
