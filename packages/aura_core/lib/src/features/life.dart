@@ -362,47 +362,133 @@ class LifeKit {
 
   // ---- Reminders tied to a place --------------------------------------
 
+  /// Set by the app on the PC: the Wi-Fi network in use (its name), so
+  /// "quando arrivo a casa" works where there is no GPS.
+  Future<String?> Function()? currentWifi;
+
+  /// Places known by their Wi-Fi network: place → network name.
+  Future<Map<String, String>> wifiPlaces() async {
+    final d = await _doc('wifi').read();
+    return {
+      for (final e in (d['places'] as Map? ?? const {}).entries)
+        '${e.key}': '${e.value}',
+    };
+  }
+
+  /// "Questa rete è casa": ties [place] to [network] (the one in use when
+  /// null). Returns what to say.
+  Future<String> setWifiPlace(String place, [String? network]) async {
+    final name = _norm(place);
+    if (name.isEmpty) return 'dimmi il nome del posto';
+    final net = network ?? await currentWifi?.call();
+    if (net == null || net.isEmpty) return 'non sei collegato a una rete Wi-Fi';
+    final all = await wifiPlaces()
+      ..[name] = net;
+    await _doc('wifi').write({'places': all});
+    return 'ok: la rete "$net" per me è $name';
+  }
+
+  Future<void> removeWifiPlace(String place) async {
+    final all = await wifiPlaces()
+      ..remove(_norm(place));
+    await _doc('wifi').write({'places': all});
+  }
+
   Future<String> addPlaceReminder(
     String place,
     String text,
     bool leaving,
   ) async {
+    final wifi = (await wifiPlaces())[_norm(place)];
     final at = await findPlace?.call(place);
-    if (at == null) return 'non trovo "$place": dimmi un indirizzo';
+    if (at == null && wifi == null) {
+      return currentWifi == null
+          ? 'non trovo "$place": dimmi un indirizzo'
+          : 'non so ancora quale sia la rete Wi-Fi di $place: quando ci sei '
+                'dimmi "questa rete è $place", oppure scegli la rete nel '
+                'pannello Luoghi';
+    }
     final d = await _doc('places').read();
     final items = [
       ...(d['items'] as List? ?? const []),
       {
         'place': place,
-        'lat': at.$1,
-        'lon': at.$2,
+        if (at != null) 'lat': at.$1,
+        if (at != null) 'lon': at.$2,
         'text': text,
         'leave': leaving,
       },
     ];
     await _doc('places').write({'items': items});
+    final how = whereAmI != null
+        ? ''
+        : wifi != null
+        ? ' (lo capisco dalla rete Wi-Fi "$wifi")'
+        : currentWifi != null
+        ? ' (dimmi "questa rete è $place" quando ci sei)'
+        : ' (serve il telefono con la posizione)';
     return 'fatto: te lo ricordo quando ${leaving ? 'esci da' : 'arrivi a'} '
-        '$place${whereAmI == null ? ' (serve il telefono con la posizione)' : ''}';
+        '$place$how';
+  }
+
+  /// The reminders waiting for a place: (place, text, leaving).
+  Future<List<({String place, String text, bool leave})>>
+  placeReminders() async {
+    final d = await _doc('places').read();
+    return [
+      for (final p in (d['items'] as List? ?? const []))
+        if (p is Map)
+          (
+            place: '${p['place']}',
+            text: '${p['text']}',
+            leave: p['leave'] == true,
+          ),
+    ];
+  }
+
+  Future<void> removePlaceReminder(int index) async {
+    final d = await _doc('places').read();
+    final items = [...(d['items'] as List? ?? const [])];
+    if (index < 0 || index >= items.length) return;
+    items.removeAt(index);
+    _inside.clear();
+    await _doc('places').write({'items': items});
   }
 
   final _inside = <int, bool>{};
 
-  /// Checks where the user is; returns the reminders that fire now.
+  /// Checks where the user is (position, or Wi-Fi network on the PC);
+  /// returns the reminders that fire now.
   Future<List<String>> checkPlaces() async {
     final here = await whereAmI?.call();
-    if (here == null) return const [];
+    final net = here == null ? await currentWifi?.call() : null;
+    if (here == null && currentWifi == null) return const [];
     final d = await _doc('places').read();
     final items = [...(d['items'] as List? ?? const [])];
+    if (items.isEmpty) return const [];
+    final nets = net == null && here != null
+        ? const <String, String>{}
+        : await wifiPlaces();
     final fired = <String>[];
     final keep = <Object?>[];
     for (var i = 0; i < items.length; i++) {
       final p = items[i] as Map;
-      final inside =
-          _meters(here, (
-            (p['lat'] as num).toDouble(),
-            (p['lon'] as num).toDouble(),
-          )) <
-          200;
+      bool? inside;
+      if (here != null && p['lat'] is num && p['lon'] is num) {
+        inside =
+            _meters(here, (
+              (p['lat'] as num).toDouble(),
+              (p['lon'] as num).toDouble(),
+            )) <
+            200;
+      } else if (here == null) {
+        final want = nets[_norm('${p['place']}')];
+        if (want != null) inside = net == want;
+      }
+      if (inside == null) {
+        keep.add(p);
+        continue;
+      }
       final before = _inside[i];
       _inside[i] = inside;
       final leave = p['leave'] == true;
@@ -781,6 +867,21 @@ class LifeKit {
         '${i['testo'] ?? ''}'.trim(),
         i['uscita'] == true,
       ),
+    ),
+    FunctionTool(
+      name: 'rete_luogo',
+      description:
+          'Sul PC i luoghi si riconoscono dalla rete Wi-Fi: "questa rete '
+          'è casa" (o lavoro, palestra...) lega la rete in uso a quel posto, '
+          'per i promemoria "quando arrivo a...".',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'luogo': {'type': 'string'},
+        },
+        'required': ['luogo'],
+      },
+      run: (i) => setWifiPlace('${i['luogo'] ?? ''}'),
     ),
     FunctionTool(
       name: 'traccia_pacco',

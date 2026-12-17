@@ -1,3 +1,4 @@
+import 'package:aura_app/src/adapters/wifi.dart';
 import 'package:aura_app/src/prism/look_palette.dart';
 import 'package:aura_app/src/prism/more_panels.dart';
 import 'package:aura_core/aura_core.dart';
@@ -45,5 +46,33 @@ void main() {
     await t.tap(find.byTooltip('Elimina'));
     await t.pumpAndSettle();
     expect(await notes.all(), hasLength(1));
+  });
+  testWidgets('places: tie the Wi-Fi to home, add a reminder', (t) async {
+    final m = InMemoryStore();
+    final life = LifeKit(m, Reminders(m))
+      ..currentWifi = (() async => 'Rete-Casa');
+    await _show(t, PlacesPanel(life: life, palette: _p));
+    expect(find.text('Rete-Casa'), findsOneWidget);
+    await t.tap(find.byKey(const Key('places-tie-casa')));
+    await t.pumpAndSettle();
+    expect(await life.wifiPlaces(), {'casa': 'Rete-Casa'});
+    expect(find.text('Sei a: casa'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('places-text')), 'Innaffia');
+    await t.tap(find.byKey(const Key('places-add')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('places-item-0')), findsOneWidget);
+    expect((await life.placeReminders()).single.place, 'casa');
+  });
+
+  test('wifi name from netsh', () {
+    expect(
+      WifiName.parse(
+        '    Nome                   : Wi-Fi\n'
+        '    SSID                   : Casa Rossi 5G\n'
+        '    BSSID                  : aa:bb:cc:dd:ee:ff\n',
+      ),
+      'Casa Rossi 5G',
+    );
+    expect(WifiName.parse('    Stato : disconnesso\n'), isNull);
   });
 }

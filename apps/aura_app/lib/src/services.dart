@@ -48,6 +48,7 @@ import 'adapters/receipt_reader.dart';
 import 'adapters/self_help.dart';
 import 'adapters/media_bridge.dart';
 import 'adapters/spotify.dart';
+import 'adapters/wifi.dart';
 import 'adapters/traffic.dart';
 import 'adapters/travel_watch.dart';
 import 'adapters/voice_docs_files.dart';
@@ -337,7 +338,8 @@ class AuraServices {
     final brain = _brain(tts: tts, llm: llm);
     brain.life
       ?..findPlace = Weather().coords
-      ..whereAmI = _mobile ? _whereAmI : null;
+      ..whereAmI = _mobile ? _whereAmI : null
+      ..currentWifi = _desktop ? WifiName.current : null;
     final models = ModelStore();
     if (_desktop) {
       // PC: same wake word and loop; Linux has no system recognizer, so

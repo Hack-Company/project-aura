@@ -4,7 +4,7 @@ library;
 
 import 'dart:async';
 
-import 'package:aura_core/aura_core.dart' show QuickNote, QuickNotes;
+import 'package:aura_core/aura_core.dart' show LifeKit, QuickNote, QuickNotes;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -29,6 +29,15 @@ List<PaletteEntry> morePanels(
       keywords: 'appunti annota promemoria',
       group: 'Pannelli',
       run: () => unawaited(openNotesPanel(context, d, p)),
+    ),
+  if (d.life != null)
+    PaletteEntry(
+      title: 'Luoghi e promemoria',
+      subtitle: 'Ricordami quando arrivo a casa (rete Wi-Fi)',
+      icon: Icons.place_outlined,
+      keywords: 'posizione casa lavoro wifi arrivo esco',
+      group: 'Pannelli',
+      run: () => unawaited(openPlacesPanel(context, d, p)),
     ),
 ];
 
@@ -312,6 +321,327 @@ class _NotesPanelState extends State<NotesPanel> {
                 ),
         ),
       ],
+    );
+  }
+}
+
+// ---- Places (reminders on arrival, Wi-Fi networks) -------------------------
+
+Future<void> openPlacesPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Luoghi e promemoria',
+      icon: Icons.place_outlined,
+      maxWidth: 900,
+      maxHeight: 640,
+      child: (_) => PlacesPanel(life: d.life!, palette: p),
+    );
+
+class PlacesPanel extends StatefulWidget {
+  const PlacesPanel({super.key, required this.life, required this.palette});
+  final LifeKit life;
+  final LookPalette palette;
+
+  @override
+  State<PlacesPanel> createState() => _PlacesPanelState();
+}
+
+class _PlacesPanelState extends State<PlacesPanel> {
+  String? _net;
+  Map<String, String> _places = const {};
+  List<({String place, String text, bool leave})> _items = const [];
+  final _text = TextEditingController();
+  final _name = TextEditingController();
+  String? _place;
+  bool _leave = false;
+  String? _note;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final l = widget.life;
+    final net = await l.currentWifi?.call();
+    final places = await l.wifiPlaces();
+    final items = await l.placeReminders();
+    if (!mounted) return;
+    setState(() {
+      _net = net;
+      _places = places;
+      _items = items;
+      if (_place == null || !places.containsKey(_place)) {
+        _place = places.keys.firstOrNull;
+      }
+    });
+  }
+
+  Future<void> _tie(String place) async {
+    if (place.trim().isEmpty) return;
+    final r = await widget.life.setWifiPlace(place, _net);
+    _name.clear();
+    setState(() => _note = r);
+    await _load();
+  }
+
+  Future<void> _add() async {
+    final place = _place;
+    if (place == null || _text.text.trim().isEmpty) return;
+    final r = await widget.life.addPlaceReminder(
+      place,
+      _text.text.trim(),
+      _leave,
+    );
+    _text.clear();
+    setState(() => _note = r);
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final here = _places.entries
+        .where((e) => e.value == _net)
+        .map((e) => e.key)
+        .firstOrNull;
+    final left = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: glassPlate(p, on: here != null),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(_net == null ? Icons.wifi_off : Icons.wifi, color: p.a),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _net == null ? 'Nessuna rete Wi-Fi' : _net!,
+                      key: const Key('places-net'),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                here != null
+                    ? 'Sei a: $here'
+                    : _net == null
+                    ? 'Il PC riconosce i luoghi dalla rete Wi-Fi.'
+                    : 'Questa rete è…',
+                style: _muted,
+              ),
+              if (_net != null && here == null) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final s in const [
+                      'casa',
+                      'lavoro',
+                      'scuola',
+                      'palestra',
+                    ])
+                      ActionChip(
+                        key: Key('places-tie-$s'),
+                        label: Text(s),
+                        onPressed: () => _tie(s),
+                      ),
+                    SizedBox(
+                      width: 140,
+                      child: TextField(
+                        controller: _name,
+                        decoration: glassField('altro…'),
+                        onSubmitted: _tie,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'LUOGHI CONOSCIUTI',
+          style: TextStyle(
+            fontSize: 10.5,
+            letterSpacing: 2.5,
+            color: Colors.white54,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Expanded(
+          child: _places.isEmpty
+              ? const Text('Ancora nessuno.', style: _muted)
+              : ListView(
+                  children: [
+                    for (final e in _places.entries)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          e.key == 'casa'
+                              ? Icons.home_outlined
+                              : Icons.place_outlined,
+                          color: e.value == _net ? p.a : null,
+                        ),
+                        title: Text(e.key),
+                        subtitle: Text('Wi-Fi: ${e.value}', style: _muted),
+                        trailing: IconButton(
+                          tooltip: 'Dimentica',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () async {
+                            await widget.life.removeWifiPlace(e.key);
+                            await _load();
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+    final right = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'NUOVO PROMEMORIA',
+          style: TextStyle(
+            fontSize: 10.5,
+            letterSpacing: 2.5,
+            color: Colors.white54,
+          ),
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          key: const Key('places-text'),
+          controller: _text,
+          decoration: glassField(
+            'Cosa ricordarti',
+            icon: Icons.notifications_none,
+          ),
+          onSubmitted: (_) => _add(),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('Arrivo a')),
+                ButtonSegment(value: true, label: Text('Esco da')),
+              ],
+              selected: {_leave},
+              showSelectedIcon: false,
+              onSelectionChanged: (s) => setState(() => _leave = s.first),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: DropdownButton<String>(
+                isExpanded: true,
+                value: _place,
+                hint: const Text('scegli il luogo'),
+                items: [
+                  for (final k in _places.keys)
+                    DropdownMenuItem(value: k, child: Text(k)),
+                ],
+                onChanged: (v) => setState(() => _place = v),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        FilledButton(
+          key: const Key('places-add'),
+          onPressed: _place == null ? null : _add,
+          child: const Text('Ricordamelo'),
+        ),
+        if (_note case final n?)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(n, style: _muted.copyWith(fontSize: 12.5)),
+          ),
+        const SizedBox(height: 12),
+        const Text(
+          'IN ATTESA',
+          style: TextStyle(
+            fontSize: 10.5,
+            letterSpacing: 2.5,
+            color: Colors.white54,
+          ),
+        ),
+        Expanded(
+          child: _items.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Nessun promemoria. Puoi anche dire: "quando arrivo a casa '
+                    'ricordami di…".',
+                    style: _muted,
+                  ),
+                )
+              : ListView(
+                  children: [
+                    for (final (i, r) in _items.indexed)
+                      ListTile(
+                        key: Key('places-item-$i'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          r.leave ? Icons.logout : Icons.login,
+                          color: p.a,
+                        ),
+                        title: Text(r.text),
+                        subtitle: Text(
+                          '${r.leave ? 'quando esci da' : 'quando arrivi a'} ${r.place}',
+                          style: _muted,
+                        ),
+                        trailing: IconButton(
+                          tooltip: 'Elimina',
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          onPressed: () async {
+                            await widget.life.removePlaceReminder(i);
+                            await _load();
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, box) => box.maxWidth >= 640
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: left),
+                const SizedBox(width: 20),
+                Expanded(child: right),
+              ],
+            )
+          : Column(
+              children: [
+                Expanded(child: left),
+                Expanded(child: right),
+              ],
+            ),
     );
   }
 }
