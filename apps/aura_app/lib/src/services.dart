@@ -474,7 +474,12 @@ class AuraServices {
           BatterySource(),
           if (windows) PcMonitor(),
           ?calendar,
-          if (mail != null) MailWatcher(mail, onMail: brain.emailArrived),
+          if (mail != null)
+            MailWatcher(
+              mail,
+              onMail: brain.emailArrived,
+              onParcel: (s, t) async => brain.life?.parcelFromMail(s, t),
+            ),
         ],
         models: models,
         tts: tts,
@@ -542,7 +547,11 @@ class AuraServices {
         MotionSource(),
         HealthSource(),
         AndroidNotificationSource(),
-        MailWatcher(phoneMail, onMail: brain.emailArrived),
+        MailWatcher(
+          phoneMail,
+          onMail: brain.emailArrived,
+          onParcel: (s, t) async => brain.life?.parcelFromMail(s, t),
+        ),
       ],
       models: models,
       tts: tts,

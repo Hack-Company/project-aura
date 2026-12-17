@@ -565,6 +565,90 @@ class LifeKit {
     });
   }
 
+  /// Every parcel followed, with its state ("in attesa", "spedito",
+  /// "in consegna", "consegnato"), the last news and when it came.
+  Future<List<Map<String, Object?>>> parcelList() async {
+    final d = await _doc('parcels').read();
+    return [
+      for (final p
+          in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+        {
+          ...p,
+          'status': p['status'] ?? 'in attesa',
+          'courier': p['courier'] ?? guessCourier('${p['code']}'),
+        },
+    ];
+  }
+
+  /// Sets the state of the parcel [code] (from the panel or an email).
+  Future<void> setParcelStatus(
+    String code,
+    String status, {
+    String? note,
+  }) async {
+    final d = await _doc('parcels').read();
+    await _doc('parcels').write({
+      'items': [
+        for (final p
+            in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+          if ('${p['code']}' == code)
+            {
+              ...p,
+              'status': status,
+              'updated': _now().toIso8601String(),
+              'note': ?note,
+            }
+          else
+            p,
+      ],
+    });
+  }
+
+  /// A courier email: the parcels whose code it names get its news.
+  /// Returns the codes updated.
+  Future<List<String>> parcelFromMail(String subject, String body) async {
+    final text = '$subject\n$body';
+    final low = text.toLowerCase();
+    final status = RegExp(r'consegnat|delivered|ritirat').hasMatch(low)
+        ? 'consegnato'
+        : RegExp(
+            r'in consegna|out for delivery|arriva oggi|consegna oggi',
+          ).hasMatch(low)
+        ? 'in consegna'
+        : RegExp(r'spedit|shipped|in transito|partito').hasMatch(low)
+        ? 'spedito'
+        : null;
+    if (status == null) return const [];
+    final out = <String>[];
+    for (final p in await parcelList()) {
+      final code = '${p['code']}';
+      if (code.length >= 6 && text.contains(code)) {
+        await setParcelStatus(code, status, note: subject);
+        out.add(code);
+      }
+    }
+    return out;
+  }
+
+  /// The courier a tracking code most likely belongs to, or ''.
+  static String guessCourier(String code) {
+    final c = code.trim().toUpperCase();
+    if (RegExp(r'^1Z[0-9A-Z]{16}$').hasMatch(c)) return 'UPS';
+    if (RegExp(r'^TBA\d+').hasMatch(c)) return 'Amazon';
+    if (RegExp(r'^[A-Z]{2}\d{9}IT$').hasMatch(c)) return 'Poste Italiane';
+    if (RegExp(r'^(JJD|JVGL|GM)\w+').hasMatch(c) ||
+        RegExp(r'^\d{10}$').hasMatch(c)) {
+      return 'DHL';
+    }
+    if (RegExp(r'^\d{12}$|^\d{15}$').hasMatch(c)) return 'FedEx';
+    if (RegExp(r'^[A-Z]{2}\d{9}[A-Z]{2}$').hasMatch(c)) return 'Posta';
+    return '';
+  }
+
+  /// A page that tracks [code] with any courier.
+  static String trackingUrl(String code) =>
+      'https://t.17track.net/it#nums=${Uri.encodeComponent(code.trim())}';
+
   /// Courier emails, by sender or subject: delivery news worth a word.
   static String? parcelNews(String from, String subject) {
     final s = '$from $subject'.toLowerCase();

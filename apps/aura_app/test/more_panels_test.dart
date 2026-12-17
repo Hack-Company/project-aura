@@ -424,4 +424,34 @@ void main() {
     await t.pump();
     expect(saved, ['tecnologia', 'Inter']);
   });
+
+  testWidgets('parcels: follow one, a courier email moves it on', (t) async {
+    final store = InMemoryStore();
+    final life = LifeKit(store, Reminders(store));
+    final opened = <String>[];
+    await _show(
+      t,
+      ParcelsPanel(life: life, palette: _p, open: (u) async => opened.add(u)),
+    );
+    await t.enterText(find.byKey(const Key('parcel-code')), 'RR123456785IT');
+    await t.enterText(find.byKey(const Key('parcel-what')), 'Cuffie');
+    await t.runAsync(() async {
+      await t.tap(find.byKey(const Key('parcel-add')));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+    await t.pump();
+    expect(find.text('Cuffie'), findsOneWidget);
+    expect(find.textContaining('Poste Italiane'), findsOneWidget);
+    await t.tap(find.text('Traccia'));
+    expect(opened.single, contains('RR123456785IT'));
+    final updated = await t.runAsync(
+      () => life.parcelFromMail(
+        'La tua spedizione è in consegna oggi',
+        'Codice RR123456785IT',
+      ),
+    );
+    expect(updated, ['RR123456785IT']);
+    final list = await t.runAsync(life.parcelList);
+    expect(list!.single['status'], 'in consegna');
+  });
 }

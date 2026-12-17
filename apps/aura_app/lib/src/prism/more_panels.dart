@@ -130,6 +130,15 @@ List<PaletteEntry> morePanels(
       group: 'Pannelli',
       run: () => unawaited(openNewsPanel(context, d, p)),
     ),
+  if (d.life != null)
+    PaletteEntry(
+      title: 'Pacchi in arrivo',
+      subtitle: 'Le spedizioni che segui e a che punto sono',
+      icon: Icons.local_shipping_outlined,
+      keywords: 'spedizione corriere tracking amazon consegna ordine',
+      group: 'Pannelli',
+      run: () => unawaited(openParcelsPanel(context, d, p)),
+    ),
   if (d.pomodoro != null)
     PaletteEntry(
       title: 'Focus',
@@ -3754,6 +3763,241 @@ class _NewsPanelState extends State<NewsPanel> {
           ),
         ],
       ],
+    );
+  }
+}
+
+// ---- Parcels ---------------------------------------------------------------
+
+Future<void> openParcelsPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Pacchi in arrivo',
+      icon: Icons.local_shipping_outlined,
+      maxWidth: 820,
+      child: (_) => ParcelsPanel(life: d.life!, palette: p),
+    );
+
+class ParcelsPanel extends StatefulWidget {
+  const ParcelsPanel({
+    super.key,
+    required this.life,
+    required this.palette,
+    this.open = openWithWindows,
+  });
+  final LifeKit life;
+  final LookPalette palette;
+  final Future<void> Function(String uri) open;
+
+  @override
+  State<ParcelsPanel> createState() => _ParcelsPanelState();
+}
+
+class _ParcelsPanelState extends State<ParcelsPanel> {
+  final _code = TextEditingController();
+  final _what = TextEditingController();
+  List<Map<String, Object?>> _items = const [];
+
+  static const _steps = ['in attesa', 'spedito', 'in consegna', 'consegnato'];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _code.dispose();
+    _what.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final l = await widget.life.parcelList();
+    if (mounted) setState(() => _items = l.reversed.toList());
+  }
+
+  Future<void> _add() async {
+    final code = _code.text.trim();
+    if (code.isEmpty) return;
+    await widget.life.trackParcel(code, _what.text.trim());
+    _code.clear();
+    _what.clear();
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              flex: 3,
+              child: TextField(
+                key: const Key('parcel-code'),
+                controller: _code,
+                decoration: glassField(
+                  'Codice di spedizione',
+                  icon: Icons.qr_code_2,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 2,
+              child: TextField(
+                key: const Key('parcel-what'),
+                controller: _what,
+                decoration: glassField(
+                  'Cos\'è (facoltativo)',
+                  icon: Icons.inventory_2_outlined,
+                ),
+                onSubmitted: (_) => _add(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              key: const Key('parcel-add'),
+              onPressed: _add,
+              child: const Text('Segui'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: _items.isEmpty
+              ? Center(
+                  child: Text(
+                    'Nessun pacco seguito.\nIncolla un codice, oppure dimmi '
+                    '"segui il pacco …".\nLe email dei corrieri aggiornano '
+                    'lo stato da sole.',
+                    textAlign: TextAlign.center,
+                    style: _muted,
+                  ),
+                )
+              : ListView(children: [for (final it in _items) _card(p, it)]),
+        ),
+      ],
+    );
+  }
+
+  Widget _card(LookPalette p, Map<String, Object?> it) {
+    final code = '${it['code']}';
+    final what = '${it['what'] ?? ''}';
+    final status = '${it['status']}';
+    final step = _steps.indexOf(status).clamp(0, 3);
+    final courier = '${it['courier'] ?? ''}';
+    final done = step == 3;
+    final color = done ? const Color(0xFF7CFFB2) : p.a;
+    return Container(
+      key: Key('parcel-$code'),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(16, 14, 10, 12),
+      decoration: glassPlate(p),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                done ? Icons.check_circle : Icons.local_shipping_outlined,
+                color: color,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      what.isEmpty ? 'Pacco' : what,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    SelectableText(
+                      [code, if (courier.isNotEmpty) courier].join(' · '),
+                      style: _muted.copyWith(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: () => widget.open(LifeKit.trackingUrl(code)),
+                child: const Text('Traccia'),
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Altro',
+                onSelected: (v) async {
+                  if (v == 'remove') {
+                    await widget.life.parcelDelivered(code);
+                  } else {
+                    await widget.life.setParcelStatus(code, v);
+                  }
+                  await _load();
+                },
+                itemBuilder: (_) => [
+                  for (final s in _steps.skip(1))
+                    PopupMenuItem(value: s, child: Text('Segna "$s"')),
+                  const PopupMenuItem(
+                    value: 'remove',
+                    child: Text('Non seguire più'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (var i = 0; i < _steps.length; i++) ...[
+                Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: i <= step ? color : Colors.white12,
+                    boxShadow: i == step
+                        ? [BoxShadow(color: color, blurRadius: 8)]
+                        : null,
+                  ),
+                ),
+                if (i < _steps.length - 1)
+                  Expanded(
+                    child: Container(
+                      height: 2,
+                      color: i < step ? color : Colors.white12,
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              for (var i = 0; i < _steps.length; i++)
+                Text(
+                  _steps[i][0].toUpperCase() + _steps[i].substring(1),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: i == step ? Colors.white : Colors.white38,
+                  ),
+                ),
+            ],
+          ),
+          if (it['note'] case final String n when n.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(n, style: _muted.copyWith(fontSize: 12)),
+            ),
+        ],
+      ),
     );
   }
 }
