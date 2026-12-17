@@ -1,6 +1,6 @@
 import 'chat_panel.dart';
 import 'prism/command_palette.dart';
-import 'prism/dashboard.dart';
+import 'prism/more_panels.dart';
 import 'command_history.dart';
 import 'prism/glass.dart';
 import 'dart:async';
@@ -464,7 +464,7 @@ class _HomePageState extends State<HomePage> {
             group: 'Pannelli',
             run: () => unawaited(w.open!(context, d, p)),
           ),
-      ...extraPanels(context, d, p),
+      ...morePanels(context, d, p),
       PaletteEntry(
         title: 'Impostazioni',
         icon: Icons.tune,
@@ -541,14 +541,6 @@ class _HomePageState extends State<HomePage> {
       say('Come funzioni?', Icons.help_outline, 'aiuto funzioni'),
     ];
   }
-
-  /// Panels with no home widget, registered by the newer features.
-  static List<PaletteEntry> Function(
-    BuildContext context,
-    Dashboard d,
-    LookPalette p,
-  )
-  extraPanels = (_, _, _) => const [];
 
   void _openPalette(BuildContext context) => unawaited(
     showCommandPalette(

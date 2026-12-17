@@ -414,14 +414,10 @@ class AuraServices {
           return parts.join('; ');
         };
         final weather = Weather();
-        dashboard = Dashboard(
-          calendar: calendar,
-          mail: mail,
-          weather: weather,
-          pc: pc,
-        )
-          ..media = MediaBridge.supported ? MediaBridge() : null
-          ..spotify = Spotify();
+        dashboard =
+            Dashboard(calendar: calendar, mail: mail, weather: weather, pc: pc)
+              ..media = MediaBridge.supported ? MediaBridge() : null
+              ..spotify = Spotify();
         features = PcFeatures(brain: brain, pc: pc, voice: () => voiceRef)
           ..onGameMode = (on) async {
             glassBlur.value = !on;
@@ -1011,6 +1007,13 @@ class AuraServices {
     final life = brain.life;
     dashboard.life = life;
     if (life != null) dashboard.readShopping = () => life.listItems('spesa');
+    if (brain.memory case final m?) {
+      final notes = QuickNotes(m);
+      dashboard.notes = notes;
+      if (!brain.tools.any((t) => t.name == 'note_rapide')) {
+        brain.tools.addAll(notes.tools);
+      }
+    }
     dashboard.start();
     if (_desktop && autoInstall) await _startImprover();
     await features?.start();

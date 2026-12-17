@@ -124,7 +124,7 @@ Future<void> openGlassPanel(
 
 /// A clear plate inside the glass (a day, a row of the list): a lighter
 /// pane with a lit top edge.
-BoxDecoration _plate(LookPalette p, {bool on = false}) => BoxDecoration(
+BoxDecoration glassPlate(LookPalette p, {bool on = false}) => BoxDecoration(
   gradient: LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
@@ -153,7 +153,7 @@ class _Plate extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
     type: MaterialType.transparency,
-    child: Ink(decoration: _plate(palette), child: child),
+    child: Ink(decoration: glassPlate(palette), child: child),
   );
 }
 
@@ -441,7 +441,7 @@ class _CalendarPanelState extends State<CalendarPanel> {
         },
         child: Container(
           padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-          decoration: _plate(p, on: today),
+          decoration: glassPlate(p, on: today),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -588,7 +588,7 @@ class _TimeGridState extends State<TimeGrid> {
                       child: Container(
                         margin: const EdgeInsets.symmetric(horizontal: 2),
                         padding: const EdgeInsets.symmetric(vertical: 6),
-                        decoration: _plate(p, on: d == widget.today),
+                        decoration: glassPlate(p, on: d == widget.today),
                         child: Text(
                           '${_days[d.weekday - 1]} ${d.day}',
                           textAlign: TextAlign.center,
@@ -977,7 +977,7 @@ class _WeatherPanelState extends State<WeatherPanel> {
                   width: 62,
                   margin: const EdgeInsets.only(right: 6),
                   padding: const EdgeInsets.symmetric(vertical: 8),
-                  decoration: _plate(p),
+                  decoration: glassPlate(p),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -1019,7 +1019,7 @@ class _WeatherPanelState extends State<WeatherPanel> {
           Container(
             margin: const EdgeInsets.only(bottom: 6),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: _plate(p),
+            decoration: glassPlate(p),
             child: Row(
               children: [
                 SizedBox(
@@ -1667,7 +1667,7 @@ class _AlarmsPanelState extends State<AlarmsPanel> {
           Container(
             margin: const EdgeInsets.only(bottom: 6),
             padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-            decoration: _plate(p),
+            decoration: glassPlate(p),
             child: Row(
               children: [
                 Text(
