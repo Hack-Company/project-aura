@@ -139,6 +139,15 @@ List<PaletteEntry> morePanels(
       group: 'Pannelli',
       run: () => unawaited(openParcelsPanel(context, d, p)),
     ),
+  if (d.life != null)
+    PaletteEntry(
+      title: 'Finanze',
+      subtitle: 'Spese del mese, abbonamenti e bollette',
+      icon: Icons.account_balance_wallet_outlined,
+      keywords: 'soldi spese abbonamenti bollette pagamenti budget conti',
+      group: 'Pannelli',
+      run: () => unawaited(openFinancesPanel(context, d, p)),
+    ),
   if (d.pomodoro != null)
     PaletteEntry(
       title: 'Focus',
@@ -4000,4 +4009,540 @@ class _ParcelsPanelState extends State<ParcelsPanel> {
       ),
     );
   }
+}
+
+// ---- Light finances --------------------------------------------------------
+
+Future<void> openFinancesPanel(BuildContext c, Dashboard d, LookPalette p) =>
+    openGlassPanel(
+      c,
+      palette: p,
+      title: 'Finanze',
+      icon: Icons.account_balance_wallet_outlined,
+      maxWidth: 1040,
+      child: (_) => FinancesPanel(life: d.life!, palette: p),
+    );
+
+String _euro(num v) {
+  final s = v.toStringAsFixed(2).replaceAll('.', ',');
+  return '€ ${s.endsWith(',00') ? s.substring(0, s.length - 3) : s}';
+}
+
+String _dmy(DateTime d) =>
+    '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+
+class FinancesPanel extends StatefulWidget {
+  const FinancesPanel({super.key, required this.life, required this.palette});
+  final LifeKit life;
+  final LookPalette palette;
+
+  @override
+  State<FinancesPanel> createState() => _FinancesPanelState();
+}
+
+class _FinancesPanelState extends State<FinancesPanel> {
+  List<({double amount, String what, String category, DateTime at})> _spent =
+      const [];
+  List<({String name, double cost, bool yearly, DateTime next})> _subs =
+      const [];
+  List<({String name, double amount, DateTime due, bool paid})> _bills =
+      const [];
+  final _amount = TextEditingController();
+  final _what = TextEditingController();
+  String _category = 'cibo';
+
+  static const _categories = [
+    'cibo',
+    'casa',
+    'auto',
+    'svago',
+    'salute',
+    'vestiti',
+    'varie',
+  ];
+  static const _colors = [
+    Color(0xFF5EE7FF),
+    Color(0xFFB57CFF),
+    Color(0xFFFFB454),
+    Color(0xFF7CFFB2),
+    Color(0xFFFF5C7A),
+    Color(0xFFFFE26B),
+    Color(0xFF8FA3C8),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _what.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final l = widget.life;
+    final e = await l.expenses();
+    final s = await l.subscriptions();
+    final b = await l.bills();
+    if (mounted) {
+      setState(() {
+        _spent = e;
+        _subs = s;
+        _bills = b;
+      });
+    }
+  }
+
+  static double? _parse(String s) =>
+      double.tryParse(s.trim().replaceAll('€', '').replaceAll(',', '.'));
+
+  Future<void> _addExpense() async {
+    final v = _parse(_amount.text);
+    if (v == null || v <= 0) return;
+    await widget.life.addExpense(
+      v,
+      _what.text.trim().isEmpty ? _category : _what.text.trim(),
+      _category,
+    );
+    _amount.clear();
+    _what.clear();
+    await _load();
+  }
+
+  Future<void> _addDialog({required bool bill}) async {
+    final name = TextEditingController(), cost = TextEditingController();
+    var day = DateTime.now().add(Duration(days: bill ? 10 : 30));
+    var yearly = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: Text(bill ? 'Nuova bolletta' : 'Nuovo abbonamento'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const Key('fin-name'),
+                controller: name,
+                autofocus: true,
+                decoration: InputDecoration(
+                  hintText: bill ? 'es. Luce, Affitto' : 'es. Netflix',
+                ),
+              ),
+              TextField(
+                key: const Key('fin-cost'),
+                controller: cost,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(hintText: 'Importo in euro'),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Text(bill ? 'Scade il' : 'Prossimo rinnovo'),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () async {
+                      final d = await showDatePicker(
+                        context: c,
+                        initialDate: day,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2100),
+                      );
+                      if (d != null) set(() => day = d);
+                    },
+                    child: Text(_dmy(day)),
+                  ),
+                ],
+              ),
+              if (!bill)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Annuale'),
+                  value: yearly,
+                  onChanged: (v) => set(() => yearly = v),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Annulla'),
+            ),
+            FilledButton(
+              key: const Key('fin-ok'),
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Salva'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final v = _parse(cost.text);
+    final n = name.text.trim();
+    name.dispose();
+    cost.dispose();
+    if (ok != true || v == null || n.isEmpty) return;
+    if (bill) {
+      await widget.life.addBill(n, v, day);
+    } else {
+      await widget.life.addSubscription(n, v, day, yearly);
+    }
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final total = _spent.fold(0.0, (a, e) => a + e.amount);
+    final monthlySubs = _subs.fold(
+      0.0,
+      (a, s) => a + (s.yearly ? s.cost / 12 : s.cost),
+    );
+    final byCat = <String, double>{};
+    for (final e in _spent) {
+      byCat.update(e.category, (x) => x + e.amount, ifAbsent: () => e.amount);
+    }
+    final cats = byCat.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    Color colorOf(String c) {
+      final i = _categories.indexOf(c);
+      return _colors[(i < 0 ? c.hashCode : i) % _colors.length];
+    }
+
+    final toPay = _bills.where((b) => !b.paid).toList();
+    final now = DateTime.now();
+    const months = [
+      'gennaio',
+      'febbraio',
+      'marzo',
+      'aprile',
+      'maggio',
+      'giugno',
+      'luglio',
+      'agosto',
+      'settembre',
+      'ottobre',
+      'novembre',
+      'dicembre',
+    ];
+
+    final summary = Container(
+      padding: const EdgeInsets.all(16),
+      decoration: glassPlate(p),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 120,
+            height: 120,
+            child: CustomPaint(
+              painter: _DonutPainter([
+                for (final c in cats) (c.value, colorOf(c.key)),
+              ]),
+              child: Center(
+                child: Text(
+                  _euro(total),
+                  key: const Key('fin-total'),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 18),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'SPESE DI ${months[now.month - 1].toUpperCase()}',
+                  style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2),
+                ),
+                const SizedBox(height: 6),
+                if (cats.isEmpty)
+                  Text('Ancora niente questo mese.', style: _muted)
+                else
+                  for (final c in cats.take(5))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 9,
+                            height: 9,
+                            decoration: BoxDecoration(
+                              color: colorOf(c.key),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(c.key)),
+                          Text(_euro(c.value)),
+                        ],
+                      ),
+                    ),
+                const SizedBox(height: 6),
+                Text(
+                  'Abbonamenti: ${_euro(monthlySubs)} al mese',
+                  style: TextStyle(color: p.a, fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final add = Container(
+      padding: const EdgeInsets.all(12),
+      decoration: glassPlate(p),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 110,
+                child: TextField(
+                  key: const Key('fin-amount'),
+                  controller: _amount,
+                  keyboardType: TextInputType.number,
+                  decoration: glassField('€', icon: Icons.euro),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  key: const Key('fin-what'),
+                  controller: _what,
+                  decoration: glassField('Per cosa'),
+                  onSubmitted: (_) => _addExpense(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                key: const Key('fin-add'),
+                onPressed: _addExpense,
+                child: const Text('Segna'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final c in _categories)
+                ChoiceChip(
+                  label: Text(c),
+                  selected: _category == c,
+                  onSelected: (_) => setState(() => _category = c),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    Widget section(String title, VoidCallback onAdd, Key key) => Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 6),
+      child: Row(
+        children: [
+          Text(title, style: _muted.copyWith(fontSize: 10.5, letterSpacing: 2)),
+          const Spacer(),
+          IconButton(
+            key: key,
+            tooltip: 'Aggiungi',
+            onPressed: onAdd,
+            icon: const Icon(Icons.add, size: 18),
+          ),
+        ],
+      ),
+    );
+
+    final right = ListView(
+      children: [
+        section(
+          'BOLLETTE DA PAGARE',
+          () => _addDialog(bill: true),
+          const Key('fin-add-bill'),
+        ),
+        if (toPay.isEmpty) Text('Nessuna in sospeso.', style: _muted),
+        for (final b in toPay)
+          _row(
+            p,
+            icon: Icons.receipt_long_outlined,
+            title: b.name,
+            sub: 'scade il ${_dmy(b.due)}',
+            amount: b.amount,
+            warn: b.due.difference(now).inDays < 3,
+            trailing: TextButton(
+              onPressed: () async {
+                await widget.life.payBill(b.name, due: b.due);
+                await _load();
+              },
+              child: const Text('Pagata'),
+            ),
+            onRemove: () async {
+              await widget.life.removeBill(b.name, b.due);
+              await _load();
+            },
+          ),
+        section(
+          'ABBONAMENTI',
+          () => _addDialog(bill: false),
+          const Key('fin-add-sub'),
+        ),
+        if (_subs.isEmpty) Text('Nessun abbonamento segnato.', style: _muted),
+        for (final s in _subs)
+          _row(
+            p,
+            icon: Icons.autorenew,
+            title: s.name,
+            sub:
+                '${s.yearly ? 'annuale' : 'mensile'} · rinnovo il ${_dmy(s.next)}',
+            amount: s.cost,
+            warn: s.next.difference(now).inDays < 3,
+            onRemove: () async {
+              await widget.life.removeSubscription(s.name);
+              await _load();
+            },
+          ),
+      ],
+    );
+
+    final left = ListView(
+      children: [
+        summary,
+        const SizedBox(height: 10),
+        add,
+        const SizedBox(height: 10),
+        for (final e in _spent)
+          _row(
+            p,
+            icon: Icons.shopping_bag_outlined,
+            title: e.what,
+            sub: '${e.category} · ${_dmy(e.at)}',
+            amount: e.amount,
+            dot: colorOf(e.category),
+            onRemove: () async {
+              await widget.life.removeExpense(e.at);
+              await _load();
+            },
+          ),
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, box) => box.maxWidth > 760
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(flex: 3, child: left),
+                const SizedBox(width: 16),
+                Expanded(flex: 2, child: right),
+              ],
+            )
+          : ListView(
+              children: [
+                SizedBox(height: 520, child: left),
+                SizedBox(height: 420, child: right),
+              ],
+            ),
+    );
+  }
+
+  Widget _row(
+    LookPalette p, {
+    required IconData icon,
+    required String title,
+    required String sub,
+    required double amount,
+    required Future<void> Function() onRemove,
+    Widget? trailing,
+    bool warn = false,
+    Color? dot,
+  }) => Container(
+    margin: const EdgeInsets.only(bottom: 6),
+    padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+    decoration: glassPlate(p),
+    child: Row(
+      children: [
+        Icon(
+          icon,
+          size: 18,
+          color: warn ? const Color(0xFFFFB454) : (dot ?? p.a),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(
+                sub,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: warn ? const Color(0xFFFFB454) : Colors.white54,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          _euro(amount),
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        ?trailing,
+        IconButton(
+          tooltip: 'Togli',
+          onPressed: onRemove,
+          icon: const Icon(Icons.close, size: 16),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Slices of a ring, one per category.
+class _DonutPainter extends CustomPainter {
+  _DonutPainter(this.parts);
+  final List<(double, Color)> parts;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(8);
+    final total = parts.fold(0.0, (a, p) => a + p.$1);
+    final base = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 12
+      ..color = Colors.white10;
+    canvas.drawArc(rect, 0, 2 * math.pi, false, base);
+    if (total <= 0) return;
+    var start = -math.pi / 2;
+    for (final (v, c) in parts) {
+      final sweep = v / total * 2 * math.pi;
+      canvas.drawArc(
+        rect,
+        start + 0.03,
+        math.max(0.01, sweep - 0.06),
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 12
+          ..strokeCap = StrokeCap.round
+          ..color = c
+          ..maskFilter = const MaskFilter.blur(BlurStyle.solid, 3),
+      );
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DonutPainter old) => true;
 }

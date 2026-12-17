@@ -286,6 +286,134 @@ class LifeKit {
     }
   }
 
+  /// The expenses of a month (this one by default), newest first.
+  Future<List<({double amount, String what, String category, DateTime at})>>
+  expenses({int? month, int? year}) async {
+    final now = _now();
+    final m = month ?? now.month, y = year ?? now.year;
+    final d = await _doc('expenses').read();
+    return [
+      for (final e
+          in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+        if (DateTime.tryParse('${e['d']}') case final at?
+            when at.month == m && at.year == y)
+          (
+            amount: (e['v'] as num).toDouble(),
+            what: '${e['w']}',
+            category: '${e['c']}',
+            at: at,
+          ),
+    ]..sort((a, b) => b.at.compareTo(a.at));
+  }
+
+  /// Forgets the expense written at [at] (a mistake).
+  Future<void> removeExpense(DateTime at) async {
+    final d = await _doc('expenses').read();
+    await _doc('expenses').write({
+      'items': [
+        for (final e in (d['items'] as List? ?? const []))
+          if (DateTime.tryParse('${(e as Map)['d']}') != at) e,
+      ],
+    });
+  }
+
+  // ---- Bills ----------------------------------------------------------
+
+  /// Bills to pay: name, amount, due day, paid or not; the oldest first.
+  Future<List<({String name, double amount, DateTime due, bool paid})>>
+  bills() async {
+    final d = await _doc('bills').read();
+    return [
+      for (final b
+          in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+        if (DateTime.tryParse('${b['due']}') case final due?)
+          (
+            name: '${b['name']}',
+            amount: (b['amount'] as num?)?.toDouble() ?? 0,
+            due: due,
+            paid: b['paid'] == true,
+          ),
+    ]..sort((a, b) => a.due.compareTo(b.due));
+  }
+
+  Future<String> addBill(String name, double amount, DateTime due) async {
+    final d = await _doc('bills').read();
+    final day = DateTime(due.year, due.month, due.day);
+    final items = [
+      for (final b
+          in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+        if (!(_norm('${b['name']}') == _norm(name) &&
+            DateTime.tryParse('${b['due']}') == day))
+          b,
+      {
+        'name': name.trim(),
+        'amount': amount,
+        'due': day.toIso8601String(),
+        'paid': false,
+      },
+    ];
+    // Paid ones older than three months are of no more use.
+    final old = _now().subtract(const Duration(days: 90));
+    items.removeWhere(
+      (b) =>
+          b['paid'] == true &&
+          (DateTime.tryParse('${b['due']}')?.isBefore(old) ?? true),
+    );
+    await _doc('bills').write({'items': items});
+    final before = DateTime(day.year, day.month, day.day - 3, 9);
+    if (before.isAfter(_now())) {
+      await reminders.add(
+        before,
+        'Tra tre giorni scade la bolletta $name (${_money(amount)}).',
+      );
+    }
+    final onDay = DateTime(day.year, day.month, day.day, 9);
+    if (onDay.isAfter(_now())) {
+      await reminders.add(
+        onDay,
+        'Oggi scade la bolletta $name (${_money(amount)}): pagata?',
+      );
+    }
+    return 'fatto: $name, ${_money(amount)}, scade il ${_day(day)}; '
+        'te lo ricordo tre giorni prima e il giorno stesso';
+  }
+
+  /// Marks the first unpaid bill named like [name] as paid (or not).
+  Future<String> payBill(String name, {bool paid = true, DateTime? due}) async {
+    final d = await _doc('bills').read();
+    var done = '';
+    final items = [
+      for (final b
+          in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+        if (done.isEmpty &&
+            _norm('${b['name']}').contains(_norm(name)) &&
+            (due == null || DateTime.tryParse('${b['due']}') == due) &&
+            (b['paid'] == true) != paid)
+          () {
+            done = '${b['name']}';
+            return {...b, 'paid': paid};
+          }()
+        else
+          b,
+    ];
+    if (done.isEmpty) return 'non trovo una bolletta "$name" da segnare';
+    await _doc('bills').write({'items': items});
+    return paid ? 'fatto: $done pagata' : 'fatto: $done da pagare';
+  }
+
+  Future<void> removeBill(String name, DateTime due) async {
+    final d = await _doc('bills').read();
+    await _doc('bills').write({
+      'items': [
+        for (final b
+            in (d['items'] as List? ?? const []).cast<Map<String, Object?>>())
+          if (!('${b['name']}' == name &&
+              DateTime.tryParse('${b['due']}') == due))
+            b,
+      ],
+    });
+  }
+
   // ---- Habits and goals -----------------------------------------------
 
   String _today() {
@@ -847,6 +975,34 @@ class LifeKit {
         },
       },
       run: (i) => expenseSummary(month: (i['mese'] as num?)?.toInt()),
+    ),
+    FunctionTool(
+      name: 'bolletta',
+      description:
+          'Segna una bolletta o un pagamento da fare (luce, gas, affitto, '
+          'tasse) con importo e scadenza: Aura lo ricorda tre giorni prima. '
+          'Con "pagata" la segna come pagata.',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'nome': {'type': 'string'},
+          'euro': {'type': 'number'},
+          'scadenza': {'type': 'string', 'description': 'AAAA-MM-GG.'},
+          'pagata': {'type': 'boolean'},
+        },
+        'required': ['nome'],
+      },
+      run: (i) async {
+        final name = '${i['nome'] ?? ''}'.trim();
+        if (name.isEmpty) return 'manca il nome';
+        if (i['pagata'] == true) return payBill(name);
+        final amount = _num(i['euro']);
+        final due = DateTime.tryParse('${i['scadenza'] ?? ''}');
+        if (amount == null || due == null) {
+          return 'mi servono importo e scadenza';
+        }
+        return addBill(name, amount, due);
+      },
     ),
     FunctionTool(
       name: 'abbonamento',

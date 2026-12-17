@@ -454,4 +454,33 @@ void main() {
     final list = await t.runAsync(life.parcelList);
     expect(list!.single['status'], 'in consegna');
   });
+
+  testWidgets('finances: write an expense, see the month total', (t) async {
+    final store = InMemoryStore();
+    final life = LifeKit(store, Reminders(store));
+    await t.runAsync(
+      () => life.addSubscription(
+        'Netflix',
+        12,
+        DateTime.now().add(const Duration(days: 20)),
+        false,
+      ),
+    );
+    await _show(t, FinancesPanel(life: life, palette: _p));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.pump();
+    expect(find.text('Netflix'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('fin-amount')), '12,50');
+    await t.enterText(find.byKey(const Key('fin-what')), 'pizza');
+    await t.runAsync(() async {
+      await t.tap(find.byKey(const Key('fin-add')));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+    await t.pump();
+    expect(find.text('pizza'), findsOneWidget);
+    expect(
+      (t.widget(find.byKey(const Key('fin-total'))) as Text).data,
+      '€ 12,50',
+    );
+  });
 }
