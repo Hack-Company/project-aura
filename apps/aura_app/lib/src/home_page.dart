@@ -1,4 +1,6 @@
 import 'chat_panel.dart';
+import 'prism/command_palette.dart';
+import 'prism/dashboard.dart';
 import 'command_history.dart';
 import 'prism/glass.dart';
 import 'dart:async';
@@ -390,6 +392,173 @@ class _HomePageState extends State<HomePage> {
     voiceTrace.mark('risposta completa');
   }
 
+  Future<void> _openWidgets(BuildContext context) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => WidgetsPage(
+        store: widget.services.memory,
+        specs: _specs,
+        layout: _layout,
+      ),
+    ),
+  );
+
+  Future<void> _openSettings(BuildContext context) {
+    final services = widget.services;
+    return Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsPage(
+          brain: _brain,
+          store: services.memory,
+          models: services.models,
+          onVoiceChanged: services.applyVoice,
+          wake: services.wake,
+          onLookChanged: services.setLook,
+          improver: services.improver,
+          adaptation: services.brain.adapt,
+          homeLink: services.homeLink,
+          idleReason: () => services.idleGate?.lastReason,
+          onConnectionsChanged: kIsWeb ? null : services.restartSources,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPrivacy(BuildContext context) async {
+    final services = widget.services;
+    // "Proteggi la memoria": fingerprint, face or PIN first.
+    if (!await AppLock.instance.guardMemory(services.memory)) return;
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            PrivacyPage(store: services.memory, brain: services.brain),
+      ),
+    );
+    await _brain.init();
+  }
+
+  /// The look in use, for what opens from a shortcut.
+  LookPalette _palette = LookPalette.of(AuraLook.prism, 0);
+
+  /// Everything the palette can run: the panels, the pages, the chat, and
+  /// common requests Aura carries out with her own tools.
+  List<PaletteEntry> _paletteEntries(BuildContext context) {
+    final services = widget.services;
+    final d = services.dashboard;
+    final p = _palette;
+    void ask(String t) => unawaited(_ask(t));
+    PaletteEntry say(String t, IconData i, String k) => PaletteEntry(
+      title: t,
+      icon: i,
+      keywords: k,
+      group: 'Chiedi',
+      run: () => ask(t),
+    );
+    return [
+      for (final w in _specs)
+        if (w.open != null)
+          PaletteEntry(
+            title: w.title,
+            subtitle: w.description,
+            icon: w.icon,
+            group: 'Pannelli',
+            run: () => unawaited(w.open!(context, d, p)),
+          ),
+      ...extraPanels(context, d, p),
+      PaletteEntry(
+        title: 'Impostazioni',
+        icon: Icons.tune,
+        keywords: 'voce cervello aspetto collegamenti',
+        group: 'Pagine',
+        run: () => unawaited(_openSettings(context)),
+      ),
+      PaletteEntry(
+        title: 'Widget della home',
+        icon: Icons.dashboard_customize_outlined,
+        keywords: 'pannelli ordina',
+        group: 'Pagine',
+        run: () => unawaited(_openWidgets(context)),
+      ),
+      PaletteEntry(
+        title: 'I miei dati',
+        icon: Icons.shield_outlined,
+        keywords: 'privacy memoria esporta reset',
+        group: 'Pagine',
+        run: () => unawaited(_openPrivacy(context)),
+      ),
+      PaletteEntry(
+        title: 'Apri la chat',
+        icon: Icons.open_in_full,
+        keywords: 'conversazione messaggi',
+        group: 'Chat',
+        run: () => unawaited(
+          openChatPanel(
+            context,
+            log: List.of(_log),
+            palette: p,
+            onClear: _clearChat,
+            onNew: _brain.newConversation,
+          ),
+        ),
+      ),
+      PaletteEntry(
+        title: 'Nuova conversazione',
+        icon: Icons.add_comment_outlined,
+        group: 'Chat',
+        run: _brain.newConversation,
+      ),
+      PaletteEntry(
+        title: 'Svuota la chat',
+        icon: Icons.delete_sweep_outlined,
+        group: 'Chat',
+        run: _clearChat,
+      ),
+      if (services.voice != null)
+        PaletteEntry(
+          title: services.micMuted.value
+              ? 'Riattiva il microfono'
+              : 'Muta il microfono',
+          icon: Icons.mic_off,
+          keywords: 'silenzio ascolto',
+          group: 'Voce',
+          run: () => services.setMicMuted(!services.micMuted.value),
+        ),
+      if (hasAuraFolder)
+        PaletteEntry(
+          title: 'Cartella di Aura (esportazioni e log)',
+          icon: Icons.folder_open,
+          group: 'Pagine',
+          run: () => unawaited(openAuraFolder()),
+        ),
+      say('Cosa c\'è sul mio schermo?', Icons.screen_search_desktop, 'leggi'),
+      say('Riassumi la pagina aperta nel browser', Icons.article, 'web'),
+      say('Le notizie di oggi', Icons.newspaper, 'giornale titoli'),
+      say('Come sta il PC?', Icons.memory, 'temperatura stato'),
+      say('Concentrazione per 25 minuti', Icons.center_focus_strong, 'focus'),
+      say('Riordina la cartella Download', Icons.cleaning_services, 'pulizia'),
+      say('Blocca il PC', Icons.lock_outline, 'schermo'),
+      say('Cosa ho copiato di recente?', Icons.content_paste, 'appunti'),
+      say('Come funzioni?', Icons.help_outline, 'aiuto funzioni'),
+    ];
+  }
+
+  /// Panels with no home widget, registered by the newer features.
+  static List<PaletteEntry> Function(
+    BuildContext context,
+    Dashboard d,
+    LookPalette p,
+  )
+  extraPanels = (_, _, _) => const [];
+
+  void _openPalette(BuildContext context) => unawaited(
+    showCommandPalette(
+      context,
+      palette: _palette,
+      entries: _paletteEntries(context),
+      onAsk: (t) => unawaited(_ask(t)),
+    ),
+  );
+
   /// Esc, or the stop button: Aura stops talking at once.
   Future<void> _hush() async {
     await _brain.interrupt();
@@ -401,6 +570,8 @@ class _HomePageState extends State<HomePage> {
     bindings: {
       const SingleActivator(LogicalKeyboardKey.escape): () =>
           unawaited(_hush()),
+      const SingleActivator(LogicalKeyboardKey.space, control: true): () =>
+          _openPalette(context),
     },
     child: _build(context),
   );
@@ -411,6 +582,7 @@ class _HomePageState extends State<HomePage> {
       valueListenable: services.look,
       builder: (context, look, _) {
         final palette = LookPalette.of(look.$1, look.$2);
+        _palette = palette;
         return LayoutBuilder(
           builder: (context, box) {
             // Dashboard with side panels on a wide window; core and chat
@@ -609,54 +781,19 @@ class _HomePageState extends State<HomePage> {
         IconButton(
           key: const Key('widgets'),
           tooltip: 'Widget',
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => WidgetsPage(
-                store: services.memory,
-                specs: _specs,
-                layout: _layout,
-              ),
-            ),
-          ),
+          onPressed: () => _openWidgets(context),
           icon: const Icon(Icons.dashboard_customize_outlined),
         ),
         IconButton(
           key: const Key('settings'),
           tooltip: 'Impostazioni',
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => SettingsPage(
-                brain: _brain,
-                store: services.memory,
-                models: services.models,
-                onVoiceChanged: services.applyVoice,
-                wake: services.wake,
-                onLookChanged: services.setLook,
-                improver: services.improver,
-                adaptation: services.brain.adapt,
-                homeLink: services.homeLink,
-                idleReason: () => services.idleGate?.lastReason,
-                onConnectionsChanged: kIsWeb ? null : services.restartSources,
-              ),
-            ),
-          ),
+          onPressed: () => _openSettings(context),
           icon: const Icon(Icons.tune),
         ),
         IconButton(
           key: const Key('privacy'),
           tooltip: 'I miei dati',
-          onPressed: () async {
-            // "Proteggi la memoria": fingerprint, face or PIN first.
-            if (!await AppLock.instance.guardMemory(services.memory)) return;
-            if (!context.mounted) return;
-            await Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) =>
-                    PrivacyPage(store: services.memory, brain: services.brain),
-              ),
-            );
-            await _brain.init();
-          },
+          onPressed: () => _openPrivacy(context),
           icon: const Icon(Icons.shield_outlined),
         ),
         const SizedBox(width: 8),
